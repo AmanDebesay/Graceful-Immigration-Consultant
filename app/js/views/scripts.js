@@ -217,9 +217,14 @@ async function editor(el, id) {
     if (!String(s.main_message || '').trim()) return fail(new Error('Write the main message.'));
     if (!s.assignee_id) return fail(new Error('Choose who makes the video (For).'));
     if (!(await confirmBox('Publish to marketing', `Send “${s.title}” to ${staffName(s.assignee_id)}? The PDF is saved in OneDrive, they get a task${s.due_date ? ` due ${fmtDate(s.due_date)}` : ''}, and the video is added to the Marketing content plan.`, 'Publish'))) return;
-    const b = e.currentTarget; b.disabled = true; b.innerHTML = 'Publishing…';
+    const b = e.currentTarget, old = b.innerHTML; b.disabled = true; b.innerHTML = 'Publishing…';
     try {
-      await toDrive();
+      // The OneDrive PDF is a copy for the records: if it can't be made or saved, the script is still published
+      // (she reads it in the dashboard and can download the PDF there), and the reason is shown so you can save it later.
+      let pdfErr = null;
+      b.innerHTML = 'Saving the PDF to OneDrive…';
+      try { await toDrive(); } catch (err) { pdfErr = err; console.warn('script pdf', err); }
+      b.innerHTML = 'Publishing…';
       const { data: task } = await db.from('tasks').insert({ title: `Make video: ${s.title} (${s.number})`, details: `Script ${s.number}: open Video Scripts in the dashboard (#/scripts/${id}). Upload the finished video on the Marketing page for RCIC approval before posting.`,
         due_date: s.due_date || null, assigned_to: s.assignee_id, created_by: state.profile.id, priority: 'high' }).select('id').single();
       const { data: post } = await db.from('content_posts').insert({ title: s.title, kind: 'video',
@@ -228,8 +233,10 @@ async function editor(el, id) {
       if (e2) throw e2;
       import('../notifications.js').then((n) => n.emailAssignee(s.assignee_id, `New video script for you: ${s.title}`,
         [`${s.number} · ${s.title}`, ...(s.main_message ? [`Main message: ${s.main_message}`] : []), ...(s.due_date ? [`Due ${fmtDate(s.due_date)}`] : [])], `#/scripts/${id}`));
-      toast(`Published to ${staffName(s.assignee_id)}. They get a notification and an email.`); reload();
-    } catch (err) { fail(err); b.disabled = false; }
+      toast(`Published to ${staffName(s.assignee_id)}. They get a notification and an email.`);
+      if (pdfErr) fail(new Error(`Published, but the PDF copy wasn't saved in OneDrive (${pdfErr.message || pdfErr}). Click “Save PDF to OneDrive” on the script to try again.`));
+      reload();
+    } catch (err) { fail(err); b.disabled = false; b.innerHTML = old; }
   });
   $('#del')?.addEventListener('click', async () => {
     if (!(await confirmBox('Delete script', `Delete ${s.number}? Its files stay in the OneDrive folder.`, 'Delete', true))) return;
