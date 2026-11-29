@@ -28,7 +28,7 @@ export async function render(el) {
         <td>${roleBadge(p.role)}</td><td>${esc(p.job_title || '—')}</td>
         <td>${!p.active ? '<span class="badge">Deactivated</span>' : never(p) ? '<span class="badge b-AMBER" title="Invited, but has never opened the dashboard">Not seen in the dashboard yet</span>' : '<span class="badge b-GREEN">Active</span>'}</td>
         <td>${mfa.get(p.id) ? '<span class="badge b-GREEN">On</span>' : '<span class="badge b-AMBER" title="They will be asked to set it up at their next sign-in">Not set up</span>'}</td><td>${fmtDate(p.created_at)}</td>
-        <td style="text-align:right;white-space:nowrap">${p.id !== state.profile.id ? `${isOwner && mfa.get(p.id) ? `<button class="btn btn-sm" data-mfa="${p.id}" title="Lost phone: they set up a new authenticator at their next sign-in">Reset two-step</button> ` : ''}${never(p) ? `<button class="btn btn-sm btn-gold" data-resend="${p.id}" title="Email a new link to open the account and choose a password (the old one expired)">${icon('mail')} Resend invite</button> ` : ''}<button class="btn btn-sm" data-edit="${p.id}">Change access</button>` : '<small style="color:var(--muted)">You</small>'}</td></tr>`).join('')}
+        <td style="text-align:right;white-space:nowrap">${p.id !== state.profile.id ? `${isOwner && mfa.get(p.id) ? `<button class="btn btn-sm" data-mfa="${p.id}" title="Lost phone: they set up a new authenticator at their next sign-in">Reset two-step</button> ` : ''}${never(p) ? `<button class="btn btn-sm btn-gold" data-resend="${p.id}" title="Email a new link to open the account and choose a password (the old one expired)">${icon('mail')} Resend invite</button> ` : ''}${p.active ? `<button class="btn btn-sm" data-welcome="${p.id}" title="Send a branded welcome email">🎉 Welcome email</button> ` : ''}<button class="btn btn-sm" data-edit="${p.id}">Change access</button>` : '<small style="color:var(--muted)">You</small>'}</td></tr>`).join('')}
       </tbody></table></div></div>
 
     <div class="card" style="margin-bottom:18px"><div class="card-h"><h3>What each role can do</h3>
@@ -51,6 +51,7 @@ export async function render(el) {
     catch (e) { fail(e); }
     btn.disabled = false;
   };
+  el.querySelectorAll('[data-welcome]').forEach((b) => (b.onclick = async () => (await import('../welcome-email.js')).sendWelcome(staff.find((x) => x.id === b.dataset.welcome)).catch(fail)));
   el.querySelectorAll('[data-resend]').forEach((b) => (b.onclick = () => resend(people.data.find((x) => x.id === b.dataset.resend), b)));
   el.querySelectorAll('[data-mfa]').forEach((b) => (b.onclick = async () => {
     const p = staff.find((x) => x.id === b.dataset.mfa);
