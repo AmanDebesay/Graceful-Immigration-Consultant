@@ -1,8 +1,8 @@
-// Video Scripts: the owner writes a script for the marketing team member (hook, scenes with what to say and what to
-// show, call to action, caption, hashtags, editor notes). The dashboard shows it as a formal document on the letterhead,
-// makes the PDF (the same page you preview, so Tigrinya, Amharic and Arabic text print correctly) and saves it, with any
-// images and videos, in OneDrive: Graceful Marketing / Video Scripts / <VS-number> <title>.
-// Publishing gives the marketing person a task and adds the video to the Marketing content plan.
+// Video Scripts: the owner writes what the marketing team member's video is about: the MAIN MESSAGE, the QUESTIONS
+// the video must answer (any number), and one free text body she organizes into the video herself.
+// The dashboard shows it as a formal document on the letterhead, makes the PDF (the same page you preview, so
+// Tigrinya, Amharic and Arabic text print correctly) and saves it, with any images and videos, in OneDrive:
+// Graceful Marketing / Video Scripts / <VS-number> <title>. Publishing gives her a task and adds it to the content plan.
 import { db, state, can, esc, icon, fmtDate, modal, confirmBox, toast, fail, callFn, rpc, timeAgo } from '../core.js';
 
 const TYPES = [['short', 'Short video (TikTok / Reels / Shorts)'], ['reel', 'Reel'], ['long', 'Long video (YouTube)'], ['story', 'Story'], ['live', 'Live'], ['ad', 'Ad']];
@@ -14,25 +14,16 @@ const LOGO = '../public/img/logo-emblem.png';
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 const staffName = (id) => state.staff.find((x) => x.id === id)?.full_name || '';
 const writer = () => can('marketing.approve');
-const DEFAULT_SCENES = [
-  { heading: 'Introduce yourself', seconds: 5, say: 'Hi, I’m Aman Debesay, a licensed Canadian immigration consultant (RCIC).', show: 'On camera. Lower third: name, “RCIC-IRB · CICC R1056136”.' },
-  { heading: 'The main point', seconds: 30, say: '', show: '' },
-  { heading: 'Tip or example', seconds: 15, say: '', show: '' },
-];
-const DEFAULT_CTA = 'Book a consultation at gracefulimmigration.ca or call (403) 915-4230. We speak English, Tigrinya, Amharic and Arabic.';
-
 let orgCache = null;
 const org = async () => (orgCache = orgCache || (await db.from('org_settings').select('business_name, rcic_name, licence_number, phone, email, address').eq('id', 1).single()).data || {});
 
 /** The formal script document (letterhead). Used for the preview and, as is, for the PDF. */
 export function scriptDoc(s, o, media = []) {
   const e = esc, nl = (t) => e(t || '').replace(/\n/g, '<br>');
-  let t = 0; const rows = (s.scenes || []).map((x, i) => { const a = t; t += Number(x.seconds) || 0; return { ...x, i: i + 1, from: a, to: t }; });
-  const total = rows.length ? t : Number(s.target_seconds) || 0;
-  const box = (label, body, cls = '') => body ? `<div class="vs-box ${cls}"><div class="vs-l">${label}</div><div class="vs-b">${body}</div></div>` : '';
+  const qs = (s.questions || []).map((q) => String(q || '').trim()).filter(Boolean);
   return `<div class="vs-doc">
     <style>
-      .vs-doc{font-family:Georgia,'Times New Roman',serif;color:#1C2333;font-size:13.5px;line-height:1.5;background:#fff}
+      .vs-doc{font-family:Georgia,'Times New Roman',serif;color:#1C2333;font-size:13.5px;line-height:1.6;background:#fff}
       .vs-doc *{box-sizing:border-box}
       .vs-lh{display:flex;gap:16px;align-items:center;padding-bottom:12px;border-bottom:3px solid #D6A23A}
       .vs-lh img{width:74px;height:74px;object-fit:contain}
@@ -42,20 +33,17 @@ export function scriptDoc(s, o, media = []) {
       .vs-title .k{font-family:Arial,sans-serif;font-size:11px;font-weight:700;letter-spacing:.22em;color:#B8861F}
       .vs-title h2{margin:2px 0 0;font-size:26px;color:#0B2A5C;line-height:1.2}
       .vs-title .no{margin-left:auto;text-align:right;font-family:Arial,sans-serif;font-size:11.5px;color:#475467;white-space:nowrap}
-      .vs-grid{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #E3DCCD;border-radius:8px;overflow:hidden;margin-bottom:14px;font-family:Arial,sans-serif}
-      .vs-grid div{padding:8px 12px;border-right:1px solid #EFE6D2;border-bottom:1px solid #EFE6D2}.vs-grid div:nth-child(3n){border-right:0}
+      .vs-grid{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid #E3DCCD;border-radius:8px;overflow:hidden;margin-bottom:16px;font-family:Arial,sans-serif}
+      .vs-grid div{padding:8px 12px;border-right:1px solid #EFE6D2}.vs-grid div:last-child{border-right:0}
       .vs-grid span{display:block;font-size:9.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#9A7420}.vs-grid b{font-size:13px;color:#0B2A5C}
-      .vs-box{border:1px solid #E3DCCD;border-left:4px solid #D6A23A;border-radius:8px;padding:10px 14px;margin:0 0 12px;page-break-inside:avoid;break-inside:avoid}
-      .vs-box.hook{background:#FFF8E8}.vs-box.cta{background:#F3F6FC;border-left-color:#0B2A5C}.vs-box.law{background:#FBFAF7;border-left-color:#8A94A6;font-size:12px}
-      .vs-l{font-family:Arial,sans-serif;font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#9A7420;margin-bottom:4px}
-      .vs-box.cta .vs-l{color:#0B2A5C}
-      .vs-h{font-family:Arial,sans-serif;font-size:11px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:#0B2A5C;margin:16px 0 8px;border-bottom:1px solid #E3DCCD;padding-bottom:4px}
-      .vs-t{width:100%;border-collapse:collapse;font-size:12.5px}
-      .vs-t th{background:#0B2A5C;color:#fff;font-family:Arial,sans-serif;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;text-align:left;padding:7px 9px}
-      .vs-t td{border-bottom:1px solid #EFE6D2;padding:9px;vertical-align:top}.vs-t tr{page-break-inside:avoid;break-inside:avoid}
-      .vs-t tr:nth-child(even) td{background:#FCFAF5}
-      .vs-t .n{width:34px;font-family:Arial,sans-serif;font-weight:700;color:#B8861F}.vs-t .tm{width:76px;font-family:Arial,sans-serif;font-size:11px;color:#475467;white-space:nowrap}
-      .vs-t .sh{color:#475467;font-style:italic}.vs-t .hd{display:block;font-family:Arial,sans-serif;font-weight:700;color:#0B2A5C;font-size:12px;margin-bottom:2px}
+      .vs-main{border:2px solid #D6A23A;border-radius:12px;background:linear-gradient(180deg,#FFF8E8,#FFF3D6);padding:16px 20px;margin:0 0 16px;page-break-inside:avoid;break-inside:avoid}
+      .vs-main .vs-l{color:#93370D}.vs-main .vs-b{font-size:18px;font-weight:700;color:#0B2A5C;line-height:1.45}
+      .vs-l{font-family:Arial,sans-serif;font-size:10.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#9A7420;margin-bottom:6px}
+      .vs-q{border:1px solid #D9E1EE;border-left:4px solid #0B2A5C;border-radius:10px;background:#F6F8FC;padding:12px 18px;margin:0 0 16px;page-break-inside:avoid;break-inside:avoid}
+      .vs-q .vs-l{color:#0B2A5C}.vs-q ol{margin:0;padding-left:22px}.vs-q li{margin:0 0 6px;font-size:14px;font-weight:600;color:#1C2333}
+      .vs-h{font-family:Arial,sans-serif;font-size:11px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:#0B2A5C;margin:18px 0 8px;border-bottom:1px solid #E3DCCD;padding-bottom:4px}
+      .vs-body{white-space:normal;font-size:13.5px}.vs-body p{margin:0 0 10px}
+      .vs-box{border:1px solid #E3DCCD;border-left:4px solid #8A94A6;border-radius:8px;background:#FBFAF7;padding:10px 14px;margin:16px 0 12px;font-size:12px;page-break-inside:avoid;break-inside:avoid}
       .vs-law li{margin:0 0 3px 16px}
       .vs-media{font-family:Arial,sans-serif;font-size:12px}.vs-media li{margin:0 0 3px 16px}
       .vs-sign{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:22px;font-family:Arial,sans-serif;font-size:11px;color:#475467;page-break-inside:avoid}
@@ -63,21 +51,17 @@ export function scriptDoc(s, o, media = []) {
     </style>
     <div class="vs-lh"><img src="${LOGO}" alt="" crossorigin="anonymous"><div><h1>${e(o.business_name || 'Graceful Immigration Consultant Inc.')}</h1><div class="sub">Guide · Support · Belong</div></div>
       <div class="ct">${e(o.address || '')}<br>${e(o.phone || '')} · ${e(o.email || '')}<br>gracefulimmigration.ca<br>${e(o.rcic_name || '')}, RCIC-IRB · CICC Licence ${e(o.licence_number || '')}</div></div>
-    <div class="vs-title"><div><div class="k">Video script</div><h2>${e(s.title || 'Untitled')}</h2></div><div class="no"><b>${e(s.number || '')}</b><br>${fmtDate(s.created_at || new Date())}${s.due_date ? `<br>Due ${fmtDate(s.due_date)}` : ''}</div></div>
-    <div class="vs-grid">
-      <div><span>Platforms</span><b>${e((s.platforms || []).join(', ') || '—')}</b></div><div><span>Format</span><b>${e(TYPE[s.video_type] || s.video_type || '')}</b></div><div><span>Length</span><b>${total ? mmss(total) : '—'}${s.target_seconds && rows.length && Math.abs(total - s.target_seconds) > 5 ? ` (target ${mmss(s.target_seconds)})` : ''}</b></div>
-      <div><span>Language</span><b>${e(s.language || '—')}</b></div><div><span>Assigned to</span><b>${e(staffName(s.assignee_id) || '—')}</b></div><div><span>Due</span><b>${s.due_date ? fmtDate(s.due_date) : '—'}</b></div></div>
-    ${box('Goal of this video', nl(s.goal))}${box('Audience', nl(s.audience))}
-    ${box('Hook (the first 3 seconds)', `<b style="font-size:15px">${nl(s.hook)}</b>`, 'hook')}
-    ${rows.length ? `<div class="vs-h">Scenes</div><table class="vs-t"><thead><tr><th>#</th><th>Time</th><th>What to say</th><th>What to show</th></tr></thead><tbody>
-      ${rows.map((x) => `<tr><td class="n">${x.i}</td><td class="tm">${mmss(x.from)}–${mmss(x.to)}</td><td>${x.heading ? `<span class="hd">${e(x.heading)}</span>` : ''}${nl(x.say)}</td><td class="sh">${nl(x.show)}</td></tr>`).join('')}</tbody></table>` : ''}
-    <div style="height:12px"></div>
-    ${box('Call to action (end of the video)', `<b>${nl(s.cta)}</b>`, 'cta')}
-    ${box('Caption', nl(s.caption))}${box('Hashtags', e(s.hashtags || ''))}${box('Notes for filming and editing', nl(s.notes))}
+    <div class="vs-title"><div><div class="k">Video script</div><h2>${e(s.title || 'Untitled')}</h2></div><div class="no"><b>${e(s.number || '')}</b><br>${fmtDate(s.created_at || new Date())}</div></div>
+    <div class="vs-grid"><div><span>Platforms</span><b>${e((s.platforms || []).join(', ') || '—')}</b></div><div><span>Language</span><b>${e(s.language || '—')}</b></div>
+      <div><span>For</span><b>${e(staffName(s.assignee_id) || '—')}</b></div><div><span>Due</span><b>${s.due_date ? fmtDate(s.due_date) : '—'}</b></div></div>
+    <div class="vs-main"><div class="vs-l">Main message · the one thing viewers must remember</div><div class="vs-b">${nl(s.main_message) || '<span style="color:#9AA3B2">Write the main message</span>'}</div></div>
+    ${qs.length ? `<div class="vs-q"><div class="vs-l">Questions the video must answer</div><ol>${qs.map((q) => `<li>${e(q)}</li>`).join('')}</ol></div>` : ''}
+    ${String(s.body || '').trim() ? `<div class="vs-h">Content: everything to use (organize it into the video)</div><div class="vs-body">${String(s.body).trim().split(/\n{2,}/).map((pp) => `<p>${nl(pp)}</p>`).join('')}</div>` : ''}
     ${media.length ? `<div class="vs-h">Files for this video (in OneDrive)</div><ul class="vs-media">${media.map((m) => `<li>${e(m.name)}${m.note ? ` — ${e(m.note)}` : ''}</li>`).join('')}</ul>` : ''}
-    <div class="vs-box law"><div class="vs-l">Before posting · CICC advertising rules</div><ul class="vs-law">
+    <div class="vs-box"><div class="vs-l">Before posting · CICC advertising rules</div><ul class="vs-law">
       <li>No promises or guarantees of approval, visas, jobs or outcomes.</li><li>Information must be accurate and current; no misleading “limited time” claims.</li>
       <li>Show the consultant’s name, “RCIC” and CICC licence number where required.</li><li>No client stories, photos or testimonials without the client’s written consent.</li>
+      <li>End with how to reach us: gracefulimmigration.ca or (403) 915-4230.</li>
       <li>Upload the finished video to the Marketing page and wait for RCIC approval before posting.</li></ul></div>
     <div class="vs-sign"><div>Approved by ${e(o.rcic_name || 'RCIC')}, RCIC-IRB</div><div>Received by ${e(staffName(s.assignee_id) || 'marketing')}</div></div>
   </div>`;
@@ -97,7 +81,7 @@ export async function makePdf(s, media = []) {
   try {
     await Promise.all([...host.querySelectorAll('img')].map((im) => (im.complete ? 0 : new Promise((r) => { im.onload = im.onerror = r; }))));
     const pdf = await h2p().set({ margin: [12, 12, 16, 12], image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-      jsPDF: { unit: 'mm', format: 'letter', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'], avoid: ['.vs-box', 'tr', '.vs-sign', '.vs-grid'] } }).from(host.firstElementChild).toPdf().get('pdf');
+      jsPDF: { unit: 'mm', format: 'letter', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'], avoid: ['.vs-box', '.vs-main', '.vs-q', '.vs-sign', '.vs-grid', '.vs-body p'] } }).from(host.firstElementChild).toPdf().get('pdf');
     const n = pdf.internal.getNumberOfPages(), W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight();
     for (let i = 1; i <= n; i++) {
       pdf.setPage(i); pdf.setDrawColor(214, 162, 58); pdf.line(12, H - 11, W - 12, H - 11);
@@ -119,20 +103,20 @@ export async function render(el, [id] = []) {
     <div id="list"><div class="loading"><div class="spin"></div></div></div>${CSS}`;
   el.querySelector('#new')?.addEventListener('click', async () => {
     const mk = state.staff.find((x) => x.active && x.role === 'marketing');
-    const { data, error } = await db.from('video_scripts').insert({ scenes: DEFAULT_SCENES, cta: DEFAULT_CTA, assignee_id: mk?.id || null, due_date: new Date(Date.now() + 3 * 864e5).toLocaleDateString('en-CA') }).select('id').single();
+    const { data, error } = await db.from('video_scripts').insert({ scenes: [], questions: [''], assignee_id: mk?.id || null, due_date: new Date(Date.now() + 3 * 864e5).toLocaleDateString('en-CA') }).select('id').single();
     if (error) return fail(error); location.hash = `#/scripts/${data.id}`;
   });
   const draw = async () => {
     el.querySelectorAll('#f button').forEach((b) => b.classList.toggle('on', b.dataset.k === filter));
-    let q = db.from('video_scripts').select('id, number, title, video_type, platforms, due_date, assignee_id, status, scenes, pdf_saved_at, updated_at, video_script_media(count)').order('created_at', { ascending: false }).limit(300);
+    let q = db.from('video_scripts').select('id, number, title, platforms, due_date, assignee_id, status, main_message, questions, pdf_saved_at, updated_at, video_script_media(count)').order('created_at', { ascending: false }).limit(300);
     if (filter === 'draft') q = q.eq('status', 'draft'); else if (filter === 'active') q = q.in('status', ['ready', 'filming', 'editing']); else if (filter === 'done') q = q.eq('status', 'done');
     const { data, error } = await q;
     const box = el.querySelector('#list');
     if (error) { box.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
-    box.innerHTML = data.length ? `<div class="vs-cards">${data.map((s) => { const secs = (s.scenes || []).reduce((n, x) => n + (Number(x.seconds) || 0), 0), late = s.due_date && s.status !== 'done' && s.due_date < new Date().toLocaleDateString('en-CA');
+    box.innerHTML = data.length ? `<div class="vs-cards">${data.map((s) => { const nq = (s.questions || []).filter((x) => String(x || '').trim()).length, late = s.due_date && s.status !== 'done' && s.due_date < new Date().toLocaleDateString('en-CA');
       return `<a class="card vs-card" href="#/scripts/${s.id}"><div class="card-b"><div class="vs-ct"><span class="vs-no">${esc(s.number)}</span><span class="badge ${ST[s.status][1]}">${ST[s.status][0]}</span></div>
-        <h4>${esc(s.title)}</h4><div class="vs-pl">${(s.platforms || []).map((p) => `<span>${esc(p)}</span>`).join('')}</div>
-        <div class="vs-meta"><span>${icon('clock')} ${secs ? mmss(secs) : '—'}</span><span>${icon('layers')} ${(s.scenes || []).length} scenes</span><span>${icon('folder')} ${s.video_script_media?.[0]?.count || 0} files</span></div>
+        <h4>${esc(s.title)}</h4>${s.main_message ? `<p class="vs-mm">${esc(s.main_message.length > 140 ? s.main_message.slice(0, 140) + '…' : s.main_message)}</p>` : ''}<div class="vs-pl">${(s.platforms || []).map((p) => `<span>${esc(p)}</span>`).join('')}</div>
+        <div class="vs-meta"><span>${icon('note')} ${nq} question${nq === 1 ? '' : 's'}</span><span>${icon('folder')} ${s.video_script_media?.[0]?.count || 0} files</span></div>
         <div class="vs-meta"><span>${icon('user')} ${esc(staffName(s.assignee_id) || 'Unassigned')}</span><span style="${late ? 'color:#B42318;font-weight:700' : ''}">${icon('calendar')} ${s.due_date ? 'Due ' + fmtDate(s.due_date, { month: 'short', day: 'numeric' }) : 'No due date'}</span>${s.pdf_saved_at ? `<span style="color:#067647">${icon('check')} PDF in OneDrive</span>` : ''}</div></div></a>`; }).join('')}</div>`
       : `<div class="card"><div class="empty">${icon('video')}<div>${filter === 'all' ? 'No video scripts yet.' : 'Nothing here.'}</div></div></div>`;
   };
@@ -157,20 +141,14 @@ async function editor(el, id) {
     <div class="vs-wrap${W ? '' : ' ro'}">
       ${W ? `<div class="vs-form" id="form">
         <div class="field"><label>Video title</label><input class="input vs-big" data-k="title" value="${esc(s.title)}" maxlength="160"></div>
-        <div class="pf-g2"><div class="field"><label>Format</label><select class="input" data-k="video_type">${TYPES.map(([k, l]) => `<option value="${k}" ${k === s.video_type ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-          <div class="field"><label>Language</label><input class="input" data-k="language" list="vsLangs" value="${esc(s.language || '')}"><datalist id="vsLangs">${LANGS.map((l) => `<option value="${l}">`).join('')}</datalist></div></div>
+        <div class="field"><label>Main message <b style="color:#B42318">*</b> <small class="dk-muted">the one thing viewers must remember</small></label><textarea class="input vs-hook" rows="3" data-k="main_message" placeholder="e.g. You can sponsor your spouse from inside Canada, and they can work while you wait.">${esc(s.main_message || '')}</textarea></div>
+        <div class="vs-sh"><b>${icon('note')} Questions to answer</b><span id="qn"></span></div><div id="qs"></div><button type="button" class="btn btn-sm" id="addQ">${icon('plus')} Add question</button>
+        <div class="field" style="margin-top:14px"><label>Content <small class="dk-muted">paste everything here: notes, facts, examples, links, wording. She organizes it into the video.</small></label>
+          <textarea class="input vs-body-in" rows="14" data-k="body" placeholder="Dump all the text here…">${esc(s.body || '')}</textarea></div>
         <div class="field"><label>Platforms</label><div class="vs-chips" id="plat">${PLATFORMS.map((p) => `<label><input type="checkbox" value="${p}" ${(s.platforms || []).includes(p) ? 'checked' : ''}> ${p}</label>`).join('')}</div></div>
-        <div class="pf-g3"><div class="field"><label>Target length (sec)</label><input class="input" type="number" min="5" step="5" data-k="target_seconds" value="${s.target_seconds ?? ''}"></div>
+        <div class="pf-g3"><div class="field"><label>Language</label><input class="input" data-k="language" list="vsLangs" value="${esc(s.language || '')}"><datalist id="vsLangs">${LANGS.map((l) => `<option value="${l}">`).join('')}</datalist></div>
           <div class="field"><label>Due date</label><input class="input" type="date" data-k="due_date" value="${s.due_date || ''}"></div>
-          <div class="field"><label>Assigned to</label><select class="input" data-k="assignee_id"><option value="">Nobody</option>${state.staff.filter((x) => x.active).map((x) => `<option value="${x.id}" ${x.id === s.assignee_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></div></div>
-        <div class="pf-g2"><div class="field"><label>Goal of the video</label><textarea class="input" rows="2" data-k="goal" placeholder="e.g. Explain who can sponsor a spouse; get calls from people inside Canada">${esc(s.goal || '')}</textarea></div>
-          <div class="field"><label>Audience</label><textarea class="input" rows="2" data-k="audience" placeholder="e.g. Eritrean and Ethiopian families in Canada">${esc(s.audience || '')}</textarea></div></div>
-        <div class="field"><label>Hook: the first 3 seconds</label><textarea class="input vs-hook" rows="2" data-k="hook" placeholder="e.g. Married to someone outside Canada? Here is the fastest way to bring them here.">${esc(s.hook || '')}</textarea></div>
-        <div class="vs-sh"><b>${icon('layers')} Scenes</b><span id="tot"></span></div><div id="scenes"></div><button type="button" class="btn btn-sm" id="addSc">${icon('plus')} Add scene</button>
-        <div class="field" style="margin-top:12px"><label>Call to action</label><textarea class="input" rows="2" data-k="cta">${esc(s.cta || '')}</textarea></div>
-        <div class="field"><label>Caption</label><textarea class="input" rows="3" data-k="caption" placeholder="The text posted with the video">${esc(s.caption || '')}</textarea></div>
-        <div class="field"><label>Hashtags</label><input class="input" data-k="hashtags" value="${esc(s.hashtags || '')}" placeholder="#CanadaImmigration #RCIC #SpousalSponsorship"></div>
-        <div class="field"><label>Notes for filming and editing</label><textarea class="input" rows="3" data-k="notes" placeholder="Music, style, b-roll, text on screen, subtitles…">${esc(s.notes || '')}</textarea></div>
+          <div class="field"><label>For</label><select class="input" data-k="assignee_id"><option value="">Nobody</option>${state.staff.filter((x) => x.active).map((x) => `<option value="${x.id}" ${x.id === s.assignee_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></div></div>
       </div>` : ''}
       <div><div class="vs-sheet" id="prev"></div>
         <div class="card" style="margin-top:14px"><div class="card-h"><h3>${icon('folder')} Images and videos</h3><small class="dk-muted">Saved automatically in OneDrive</small></div><div class="card-b">
@@ -182,20 +160,21 @@ async function editor(el, id) {
   const $ = (q) => el.querySelector(q), prev = $('#prev');
   const paint = () => {
     prev.innerHTML = scriptDoc(s, o, M);
-    const tot = (s.scenes || []).reduce((n, x) => n + (Number(x.seconds) || 0), 0), tg = Number(s.target_seconds) || 0;
-    if ($('#tot')) $('#tot').innerHTML = `${mmss(tot)}${tg ? ` of ${mmss(tg)}` : ''}${tg && tot > tg + 5 ? ' <b style="color:#B42318">· longer than the target</b>' : ''}`;
+    const n = (s.questions || []).filter((x) => String(x || '').trim()).length;
+    if ($('#qn')) $('#qn').textContent = n ? `${n} question${n === 1 ? '' : 's'}` : '';
   };
-  const drawScenes = () => {
-    $('#scenes').innerHTML = (s.scenes || []).map((x, i) => `<div class="vs-sc" data-i="${i}"><div class="vs-sc-h"><span>${i + 1}</span><input class="input" data-f="heading" value="${esc(x.heading || '')}" placeholder="Scene title"><input class="input" data-f="seconds" type="number" min="0" step="1" value="${x.seconds ?? ''}" title="Seconds" style="max-width:80px"><small>sec</small>
-      <button type="button" class="btn btn-sm btn-ghost" data-up title="Move up">${icon('up')}</button><button type="button" class="btn btn-sm btn-ghost" data-rmsc title="Remove">${icon('trash')}</button></div>
-      <div class="pf-g2"><textarea class="input" rows="3" data-f="say" placeholder="What to say">${esc(x.say || '')}</textarea><textarea class="input" rows="3" data-f="show" placeholder="What to show (visuals, text on screen, b-roll)">${esc(x.show || '')}</textarea></div></div>`).join('');
+  if (!Array.isArray(s.questions)) s.questions = [];
+  const drawQs = () => {
+    if (!s.questions.length) s.questions = [''];
+    $('#qs').innerHTML = s.questions.map((q, i) => `<div class="vs-qrow" data-i="${i}"><span>${i + 1}</span><input class="input" data-q value="${esc(q || '')}" placeholder="e.g. Who can sponsor a spouse?" maxlength="300">
+      <button type="button" class="btn btn-sm btn-ghost" data-rmq title="Remove">${icon('trash')}</button></div>`).join('');
   };
   async function save() {
     clearTimeout(timer); timer = null;
     const now = JSON.stringify(s); if (now === saved) return;
     $('#st').textContent = 'Saving…';
-    const { error: e } = await db.from('video_scripts').update({ title: s.title, video_type: s.video_type, platforms: s.platforms, target_seconds: Number(s.target_seconds) || null, language: s.language, audience: s.audience,
-      goal: s.goal, hook: s.hook, scenes: s.scenes, cta: s.cta, caption: s.caption, hashtags: s.hashtags, notes: s.notes, due_date: s.due_date || null, assignee_id: s.assignee_id || null }).eq('id', id);
+    const { error: e } = await db.from('video_scripts').update({ title: s.title, main_message: s.main_message || null, questions: (s.questions || []).map((q) => String(q || '').trim()).filter(Boolean),
+      body: s.body || null, platforms: s.platforms, language: s.language, due_date: s.due_date || null, assignee_id: s.assignee_id || null }).eq('id', id);
     if (e) { $('#st').textContent = 'Not saved'; return fail(e); }
     saved = now; dirtyPdf = true; if ($('#pdfOld')) $('#pdfOld').hidden = false;
     $('#st').textContent = `Saved ${new Date().toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' })}`;
@@ -204,21 +183,18 @@ async function editor(el, id) {
   const onLeave = () => { if (timer) save(); window.removeEventListener('hashchange', onLeave); };
   window.addEventListener('hashchange', onLeave);
   if (W) {
-    drawScenes();
+    drawQs();
     $('#form').addEventListener('input', (ev) => {
-      const k = ev.target.dataset.k, f = ev.target.dataset.f;
+      const k = ev.target.dataset.k;
       if (k) s[k] = ev.target.value;
-      else if (f) { const i = +ev.target.closest('.vs-sc').dataset.i; s.scenes[i][f] = f === 'seconds' ? Number(ev.target.value) || 0 : ev.target.value; }
+      else if (ev.target.matches('[data-q]')) s.questions[+ev.target.closest('.vs-qrow').dataset.i] = ev.target.value;
       else if (ev.target.closest('#plat')) s.platforms = [...el.querySelectorAll('#plat input:checked')].map((x) => x.value);
       else return;
       schedule();
     });
-    $('#scenes').addEventListener('click', (ev) => {
-      const sc = ev.target.closest('.vs-sc'); if (!sc) return; const i = +sc.dataset.i;
-      if (ev.target.closest('[data-rmsc]')) { s.scenes.splice(i, 1); drawScenes(); schedule(); }
-      if (ev.target.closest('[data-up]') && i > 0) { [s.scenes[i - 1], s.scenes[i]] = [s.scenes[i], s.scenes[i - 1]]; drawScenes(); schedule(); }
-    });
-    $('#addSc').onclick = () => { s.scenes = [...(s.scenes || []), { heading: '', seconds: 10, say: '', show: '' }]; drawScenes(); schedule(); el.querySelector('.vs-sc:last-child [data-f=heading]').focus(); };
+    $('#qs').addEventListener('click', (ev) => { if (!ev.target.closest('[data-rmq]')) return; s.questions.splice(+ev.target.closest('.vs-qrow').dataset.i, 1); drawQs(); schedule(); });
+    $('#qs').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.matches('[data-q]')) { ev.preventDefault(); $('#addQ').click(); } });
+    $('#addQ').onclick = () => { s.questions = [...s.questions, '']; drawQs(); schedule(); el.querySelector('.vs-qrow:last-child input').focus(); };
   }
   paint();
 
@@ -231,15 +207,15 @@ async function editor(el, id) {
   $('#pub')?.addEventListener('click', async (e) => {
     await save();
     if (!String(s.title || '').trim() || s.title === 'New video script') return fail(new Error('Give the video a title first.'));
-    if (!String(s.hook || '').trim()) return fail(new Error('Write the hook (the first 3 seconds).'));
-    if (!s.assignee_id) return fail(new Error('Choose who makes the video (Assigned to).'));
+    if (!String(s.main_message || '').trim()) return fail(new Error('Write the main message.'));
+    if (!s.assignee_id) return fail(new Error('Choose who makes the video (For).'));
     if (!(await confirmBox('Publish to marketing', `Send “${s.title}” to ${staffName(s.assignee_id)}? The PDF is saved in OneDrive, they get a task${s.due_date ? ` due ${fmtDate(s.due_date)}` : ''}, and the video is added to the Marketing content plan.`, 'Publish'))) return;
     const b = e.currentTarget; b.disabled = true; b.innerHTML = 'Publishing…';
     try {
       await toDrive();
       const { data: task } = await db.from('tasks').insert({ title: `Make video: ${s.title} (${s.number})`, details: `Script ${s.number}: open Video Scripts in the dashboard (#/scripts/${id}). Upload the finished video on the Marketing page for RCIC approval before posting.`,
         due_date: s.due_date || null, assigned_to: s.assignee_id, created_by: state.profile.id, priority: 'high' }).select('id').single();
-      const { data: post } = await db.from('content_posts').insert({ title: s.title, kind: s.video_type === 'long' ? 'video' : s.video_type === 'story' ? 'story' : s.video_type === 'live' ? 'live' : s.video_type === 'reel' ? 'reel' : 'video',
+      const { data: post } = await db.from('content_posts').insert({ title: s.title, kind: 'video',
         platforms: s.platforms, status: 'editing', planned_on: s.due_date || null, caption: s.caption || null, notes: `From script ${s.number}`, assignee_id: s.assignee_id }).select('id').single();
       const { error: e2 } = await db.from('video_scripts').update({ status: 'ready', published_at: new Date().toISOString(), task_id: task?.id || null, content_post_id: post?.id || null }).eq('id', id);
       if (e2) throw e2;
@@ -285,7 +261,10 @@ const CSS = `<style>
 .vs-meta{display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;color:#475467}.vs-meta span{display:inline-flex;gap:4px;align-items:center}.vs-meta svg{width:14px;height:14px}
 .vs-wrap{display:grid;grid-template-columns:minmax(340px,440px) minmax(0,1fr);gap:16px;align-items:start}.vs-wrap.ro{grid-template-columns:minmax(0,1fr)}
 .vs-form{background:#FFFDF8;border:1px solid #E7DFCC;border-radius:14px;padding:16px;max-height:calc(100vh - 150px);overflow:auto;color:#1C2333}
-.vs-big{font-size:17px !important;font-weight:600}.vs-hook{background:#FFF8E8 !important;font-weight:600}
+.vs-big{font-size:17px !important;font-weight:600}.vs-hook{background:#FFF8E8 !important;font-weight:600;font-size:15px !important;border:1.5px solid #E2AE45 !important}
+.vs-body-in{font-size:13.5px !important;line-height:1.55}
+.vs-qrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}.vs-qrow>span{width:24px;height:24px;border-radius:50%;background:#0B2A5C;color:#fff;display:grid;place-items:center;font-size:11.5px;font-weight:700;flex:none}
+.vs-mm{margin:0;font-size:13px;color:#344054;font-weight:600;line-height:1.4;border-left:3px solid #E2AE45;padding-left:8px}
 .vs-chips{display:flex;flex-wrap:wrap;gap:6px}.vs-chips label{display:flex;gap:5px;align-items:center;font-size:13px;border:1px solid #E4DAC6;border-radius:99px;padding:5px 10px;background:#fff;cursor:pointer}
 .vs-sh{display:flex;justify-content:space-between;align-items:center;margin:6px 0 8px;color:#0B2A5C}.vs-sh b{display:flex;gap:6px;align-items:center}.vs-sh svg{width:16px;height:16px;color:#B8861F}.vs-sh span{font-size:12.5px;color:#475467}
 .vs-sc{background:#fff;border:1px solid #EADFC8;border-radius:12px;padding:10px;margin-bottom:10px}
