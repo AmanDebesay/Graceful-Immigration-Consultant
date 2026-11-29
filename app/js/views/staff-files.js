@@ -32,14 +32,14 @@ export async function render(host) {
 async function folder(host, p) {
   const [{ data: docs, error }, { data: agrs }] = await Promise.all([
     db.from('staff_documents').select('*').eq('profile_id', p.id).order('created_at', { ascending: false }),
-    db.from('staff_agreements').select('id, number, role_title, status, signed_on, sign_method, file_path, file_name, pay, sent_at').eq('profile_id', p.id).neq('status', 'draft').order('created_at', { ascending: false })]);
+    db.from('staff_agreements').select('id, number, role_title, status, signed_on, sign_method, file_path, file_name, pay, sent_at, amends_id').eq('profile_id', p.id).neq('status', 'draft').order('created_at', { ascending: false })]);
   if (error) { host.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
   host.innerHTML = `${CSS}<div class="toolbar"><button class="btn btn-sm" id="back">${icon('arrowL')} All folders</button><div class="grow"></div>
       <button class="btn btn-gold" id="upAgr">${icon('file')} Upload signed agreement</button><button class="btn btn-primary" id="up">${icon('plus')} Upload file</button></div>
     <div class="card" style="margin-bottom:16px"><div class="card-b pf-head">${avatarHtml(p, 'avatar')}<div><h2>${esc(p.full_name || p.email)}</h2><p>${esc(p.job_title || ROLE_LABEL[p.role] || '')} · ${esc(p.email || '')}</p></div></div></div>
     <div class="card" style="margin-bottom:16px"><div class="card-h"><h3>${icon('pen')} Agreements</h3><a class="btn btn-sm" href="#/staff-agreements">New agreement</a></div><div class="table-wrap">
       ${(agrs || []).length ? `<table class="t"><thead><tr><th>Agreement</th><th>Status</th><th>Pay terms</th><th></th></tr></thead><tbody>${agrs.map((a) => `<tr><td><b>${esc(a.number)}</b><br><small>${esc(a.role_title || '')}</small></td>
-        <td>${a.status === 'signed' ? `<span class="badge b-GREEN">Signed</span> <small>${a.signed_on ? fmtDate(a.signed_on) : ''} · ${a.sign_method === 'electronic' ? 'e-signed' : a.sign_method === 'uploaded' ? 'uploaded copy' : 'paper'}</small>` : a.status === 'sent' ? '<span class="badge b-blue">Out for signature</span>' : '<span class="badge">Void</span>'}</td>
+        <td>${a.status === 'signed' ? `<span class="badge b-GREEN">Signed</span> <small>${a.signed_on ? fmtDate(a.signed_on) : ''} · ${a.sign_method === 'electronic' ? 'e-signed' : a.sign_method === 'uploaded' ? 'uploaded copy' : 'paper'}</small>` : a.status === 'sent' ? '<span class="badge b-blue">Out for signature</span>' : a.status === 'superseded' ? '<span class="badge" title="Replaced by a newer version">Replaced</span>' : '<span class="badge">Void</span>'}</td>
         <td>${payText(a.pay)}</td><td style="text-align:right;white-space:nowrap">${a.file_path ? `<button class="btn btn-sm" data-open="${esc(a.file_path)}">${icon('external')} Signed copy</button> ` : ''}${a.sign_method !== 'uploaded' ? `<a class="btn btn-sm" href="#/staff-agreements/${a.id}">Open</a>` : ''}</td></tr>`).join('')}</tbody></table>`
         : `<div class="empty">${icon('pen')}<div>No agreement yet. Send one for e-signature, or upload one already signed.</div></div>`}</div></div>
     <div class="card"><div class="card-h"><h3>${icon('folder')} Files</h3></div><div class="table-wrap">
@@ -69,7 +69,7 @@ async function folder(host, p) {
       const { error: e2 } = await db.from('staff_documents').insert({ profile_id: p.id, kind: m.querySelector('#k').value, title: m.querySelector('#t').value.trim() || f.name, file_path: path, file_name: f.name, size: f.size });
       if (e2) throw e2; toast('Uploaded'); again();
     } }] });
-  host.querySelector('#upAgr').onclick = () => uploadAgreement(p, again);
+  host.querySelector('#upAgr').onclick = () => uploadAgreement(p, again, (agrs || []).filter((a) => a.status === 'signed'));
 }
 
 export const payText = (pay) => {
@@ -78,10 +78,11 @@ export const payText = (pay) => {
   return `$${esc(pay.rate ?? '—')} ${pay.type === 'salary' ? 'a year' : 'an hour'} · ${esc(pay.frequency || '')}${pay.type === 'hourly' ? ` · ${esc(pay.vacation_pct ?? 4)}% vacation` : ''}`;
 };
 
-function uploadAgreement(p, after) {
+function uploadAgreement(p, after, current = []) {
   modal({ title: `Signed agreement: ${p.full_name || ''}`, wide: true,
     body: `<p class="dk-muted" style="margin-bottom:10px">For an agreement already signed on paper or elsewhere. Enter its pay terms exactly as written in it: payroll uses them.</p>
       <div class="field"><label>Signed agreement (PDF or photo)</label><input class="input" type="file" id="f" accept=".pdf,image/*,.doc,.docx"></div>
+      ${current.length ? `<div class="field"><label>This new agreement replaces</label><select class="input" id="rep"><option value="">Nothing (an additional agreement)</option>${current.map((a) => `<option value="${a.id}" selected>${esc(a.number)}${a.role_title ? ' · ' + esc(a.role_title) : ''}${a.signed_on ? ' · signed ' + fmtDate(a.signed_on) : ''}</option>`).join('')}</select><small class="dk-muted">The replaced agreement is kept as the record; payroll switches to the new terms.</small></div>` : ''}
       <div class="pf-g3"><div class="field"><label>Role / job title</label><input class="input" id="role" value="${esc(p.job_title || '')}"></div>
         <div class="field"><label>Date signed</label><input class="input" type="date" id="sd" value="${new Date().toLocaleDateString('en-CA')}"></div>
         <div class="field"><label>Start date</label><input class="input" type="date" id="st"></div></div>
@@ -107,7 +108,7 @@ function uploadAgreement(p, after) {
       const path = `${p.id}/agreements/${Date.now()}-${safe(f.name)}`;
       const { error: e } = await db.storage.from(BUCKET).upload(path, f, { contentType: f.type || undefined }); if (e) throw e;
       const { data: a, error: e2 } = await db.from('staff_agreements').insert({ employee_name: p.full_name || p.email, employee_email: p.email, role_title: v('#role').trim(), profile_id: p.id,
-        status: 'signed', sign_method: 'uploaded', signed_on: v('#sd') || null, file_path: path, file_name: f.name, pay,
+        status: 'signed', sign_method: 'uploaded', signed_on: v('#sd') || null, file_path: path, file_name: f.name, pay, amends_id: m.querySelector('#rep')?.value || null,
         data: { employee_name: p.full_name, employee_email: p.email, role_title: v('#role').trim(), start_date: v('#st') || '', end_date: v('#en') || '', ...(t === 'contract' ? { kind: 'contractor' } : {}) } }).select('id').single();
       if (e2) throw e2;
       await db.from('staff_documents').insert({ profile_id: p.id, kind: 'agreement', title: `Signed agreement${v('#role') ? ': ' + v('#role') : ''}`, file_path: path, file_name: f.name, size: f.size, agreement_id: a.id });

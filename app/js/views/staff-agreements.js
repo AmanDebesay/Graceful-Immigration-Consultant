@@ -4,7 +4,7 @@ import { db, state, esc, icon, fmtDate, timeAgo, modal, confirmBox, toast, fail,
 import { fillSignatures, staffCertificate, signaturePad } from '../staff-sign-common.js';
 import { render as renderDoc, staffDefaults, ROLE_PRESETS, PROVINCES, docTitle, subtitle, endDate, missing } from '../staff-agreement-template.js';
 
-const BADGE = { draft: '<span class="badge b-gold">Draft</span>', sent: '<span class="badge b-blue">Out for signature</span>', signed: '<span class="badge b-GREEN">Signed</span>', void: '<span class="badge">Void</span>' };
+const BADGE = { draft: '<span class="badge b-gold">Draft</span>', sent: '<span class="badge b-blue">Out for signature</span>', signed: '<span class="badge b-GREEN">Signed</span>', void: '<span class="badge">Void</span>', superseded: '<span class="badge" title="Replaced by an amended version">Replaced</span>' };
 const EMPLOYER_KEYS = ['business_name', 'business_address', 'business_phone', 'business_email', 'website', 'rcic_name', 'rcic_id', 'rcic_designation', 'supervisor_name', 'supervisor_id'];
 
 export async function render(el, [id], ctx) {
@@ -101,12 +101,16 @@ async function editor(el, id, { setTitle }) {
   if (error) { el.innerHTML = '<div class="alert err">Agreement not found.</div>'; return; }
   const d = a.data || {};
   const locked = a.status !== 'draft';
+  const { data: newer } = await db.from('staff_agreements').select('id, number, status').eq('amends_id', id).neq('status', 'void').order('created_at', { ascending: false }).limit(1).maybeSingle();
+  const { data: older } = a.amends_id ? await db.from('staff_agreements').select('id, number, signed_on').eq('id', a.amends_id).maybeSingle() : { data: null };
+  const amendNote = (older ? `<div class="alert info">${icon('history')} <b>Amended version of <a href="#/staff-agreements/${older.id}">${esc(older.number)}</a>.</b> ${a.status === 'signed' ? 'It replaced the earlier agreement when it was signed.' : 'Change what you need (for example the start date), then send it for e-signature. When both of you sign, it replaces the earlier agreement and payroll switches to these terms.'}</div>` : '')
+    + (newer ? `<div class="alert ${a.status === 'superseded' ? 'warn' : 'info'}">${icon('history')} ${a.status === 'superseded' ? 'Replaced by' : 'An amended version is in progress:'} <a href="#/staff-agreements/${newer.id}"><b>${esc(newer.number)}</b></a> (${esc(newer.status === 'signed' ? 'signed' : newer.status === 'sent' ? 'out for signature' : 'draft')}).</div>` : '');
   const { data: events } = a.status === 'draft' ? { data: [] } : await db.from('staff_agreement_events').select('event, ip, user_agent, created_at').eq('agreement_id', id).order('created_at');
   let custom = a.body_html || '', editing = false, timer = null, saved = JSON.stringify([d, custom]);
   setTitle(`${a.number} · ${d.employee_name || 'New staff agreement'}`);
 
   el.innerHTML = `${CSS}<div class="toolbar"><a class="btn btn-sm" href="#/staff-agreements">← Staff agreements</a>${BADGE[a.status]}
-      <span id="st" class="dk-muted" style="font-size:13px">${a.status === 'signed' ? `Signed ${a.signed_on ? fmtDate(a.signed_on) : ''} · locked` : a.status === 'void' ? 'Void' : a.status === 'sent' ? 'Locked while out for signature' : 'Saves automatically'}</span><div class="grow"></div>
+      <span id="st" class="dk-muted" style="font-size:13px">${a.status === 'superseded' ? 'Replaced by a newer version · kept as the record' : a.status === 'signed' ? `Signed ${a.signed_on ? fmtDate(a.signed_on) : ''} · locked` : a.status === 'void' ? 'Void' : a.status === 'sent' ? 'Locked while out for signature' : 'Saves automatically'}</span><div class="grow"></div>
       ${locked ? '' : `<button class="btn" id="edit">${icon('edit')} Edit text directly</button>`}
       <button class="btn btn-gold" id="print">${icon('file')} Print / PDF</button>
       ${a.status === 'draft' ? `<button class="btn btn-primary" id="esend">${icon('pen')} Send for e-signature</button>` : ''}
@@ -114,6 +118,7 @@ async function editor(el, id, { setTitle }) {
       ${a.status === 'sent' && !a.employee_signed_at ? `<button class="btn" id="eresend">${icon('mail')} Email link again</button><button class="btn" id="elink">${icon('external')} Copy link</button>` : ''}
       ${a.status === 'sent' ? `<button class="btn" id="erecall" title="Cancel the link and signatures so you can edit">Recall to edit</button>` : ''}
       ${['draft', 'sent'].includes(a.status) ? `<button class="btn" id="sign" title="Both signed a printed copy">${icon('check')} Signed on paper</button>` : ''}
+      ${a.status === 'signed' && a.sign_method !== 'uploaded' ? `<button class="btn btn-primary" id="amend" title="Change a signed agreement: a new version that both of you sign">${icon('edit')} Amend</button>` : ''}
       <button class="btn" id="copy" title="New agreement with the same terms">Copy</button>
       ${a.status === 'sent' || a.status === 'signed' ? `<button class="btn" id="void">Void</button>` : ''}
       ${a.status === 'draft' ? `<button class="btn btn-danger" id="del" aria-label="Delete draft">${icon('trash')}</button>` : ''}</div>
@@ -157,7 +162,7 @@ async function editor(el, id, { setTitle }) {
     const endInput = el.querySelector('[data-k=end_date]'); if (endInput) endInput.placeholder = endDate({ ...d, end_date: '' });
     if (!editing) prev.innerHTML = a.status === 'draft' ? (custom || renderDoc(d)) : fillSignatures(a.body_html || a.sent_html || custom || renderDoc(d), a);
     const miss = missing(d);
-    banner.innerHTML = signPanel() + (custom && !locked ? `<div class="alert info row" style="gap:10px;flex-wrap:wrap">You edited the text directly, so changes in the form are not shown. <button class="btn btn-sm" id="rebuild">Rebuild from the form</button> <small class="dk-muted">(your direct edits will be lost)</small></div>` : '')
+    banner.innerHTML = amendNote + signPanel() + (custom && !locked ? `<div class="alert info row" style="gap:10px;flex-wrap:wrap">You edited the text directly, so changes in the form are not shown. <button class="btn btn-sm" id="rebuild">Rebuild from the form</button> <small class="dk-muted">(your direct edits will be lost)</small></div>` : '')
       + (miss.length && !locked ? `<div class="alert err sa-miss">Still blank: ${miss.map(esc).join(', ')}. Blanks print as lines to fill in by hand.</div>` : '');
     banner.querySelector('#rebuild')?.addEventListener('click', async () => {
       if (!(await confirmBox('Rebuild from the form', 'Replace the text you edited directly with the text built from the form?', 'Rebuild'))) return;
@@ -211,7 +216,7 @@ async function editor(el, id, { setTitle }) {
       paint(); schedule();
     }
   });
-  const html = () => (editing ? prev.innerHTML : a.status === 'draft' ? custom || renderDoc(d) : fillSignatures(a.body_html || a.sent_html || custom || renderDoc(d), a) + (a.status === 'signed' && a.sign_method === 'electronic' ? staffCertificate(a, events || []) : ''));
+  const html = () => (editing ? prev.innerHTML : a.status === 'draft' ? custom || renderDoc(d) : fillSignatures(a.body_html || a.sent_html || custom || renderDoc(d), a) + (['signed', 'superseded'].includes(a.status) && a.sign_method === 'electronic' ? staffCertificate(a, events || []) : ''));
   // Signing progress, who it is shown to, and the pay terms payroll uses.
   function signPanel() {
     if (a.status === 'draft') return '';
@@ -294,6 +299,14 @@ async function editor(el, id, { setTitle }) {
     setStatus({ status: 'void' }, 'Agreement voided');
   });
   el.querySelector('#copy').onclick = () => newAgreement({ data: d }).catch(fail);
+  el.querySelector('#amend')?.addEventListener('click', async () => {
+    if (newer && newer.status !== 'signed') { location.hash = `#/staff-agreements/${newer.id}`; return toast('An amended version is already in progress. Opening it.'); }
+    if (!(await confirmBox('Amend this agreement', `A signed agreement can't be edited, so a new version of ${a.number} is made with the same terms. Change what you need (for example the start date), then send it for e-signature. When both of you sign, it replaces ${a.number} (kept as the record) and payroll uses the new terms.`, 'Make amended version'))) return;
+    const nd = { ...d, agreement_date: new Date().toLocaleDateString('en-CA'), replaces: a.number, replaces_date: a.signed_on || d.agreement_date || '' };
+    const { data: x, error: e } = await db.from('staff_agreements').insert({ data: nd, employee_name: a.employee_name, employee_email: a.employee_email, role_title: a.role_title, profile_id: a.profile_id, amends_id: a.id }).select('id').single();
+    if (e) return fail(e);
+    toast('Amended version created. Make your changes, then send it for e-signature.'); location.hash = `#/staff-agreements/${x.id}`;
+  });
   el.querySelector('#del')?.addEventListener('click', async () => {
     if (!(await confirmBox('Delete draft', `Delete draft ${a.number}? This can't be undone.`, 'Delete', true))) return;
     clearTimeout(timer); timer = null;

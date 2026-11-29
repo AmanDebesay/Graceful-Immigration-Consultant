@@ -6,6 +6,8 @@ const e = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<'
 const lines = (t) => String(t || '').split(/\n+/).map((s) => s.trim()).filter(Boolean);
 const blank = (n = 18) => '_'.repeat(n);
 const val = (v, n) => (String(v ?? '').trim() ? e(v) : blank(n));
+// Amended agreements say which earlier agreement they replace.
+const madeAs = (d) => `<p>This Agreement is made as of ${longDate(d.agreement_date)}.</p>${d.replaces ? `<p><b>Amended agreement.</b> This Agreement replaces the agreement between the parties numbered ${e(d.replaces)}${d.replaces_date ? ` and dated ${longDate(d.replaces_date)}` : ''}. When both parties have signed this Agreement, the earlier agreement ends and this Agreement applies in its place.</p>` : ''}`;
 const longDate = (d, n = 18) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-CA', { year: 'numeric', month: 'long', day: 'numeric' }) : blank(n));
 const money = (n) => (Number(n) ? Number(n).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : blank(8));
 const LOGO = 'https://gracefulimmigration.ca/public/img/logo-emblem.png';
@@ -315,7 +317,7 @@ export function render(d) {
   return `${STYLE}${runningPage(d)}<div class="gi-emp">
     <div class="lh"><img src="${LOGO}" alt="">${wordmark(d.business_name)}<div class="lh-line"><b>${e(d.rcic_name)}</b>, ${e(d.rcic_designation || 'RCIC')} &nbsp;|&nbsp; CICC Licence No. ${e(d.rcic_id)}<br>${[d.business_phone, d.business_email, d.website ? 'https://' + String(d.website).replace(/^https?:\/\//, '') : '', 'Canada'].filter(Boolean).map(e).join(' &nbsp;|&nbsp; ')}</div></div>
     <h1>${e(docTitle(d))}</h1><div class="sub">${e(subtitle(d))}</div>
-    <p>This Agreement is made as of ${longDate(d.agreement_date)}.</p>
+    ${madeAs(d)}
     <p><b>BETWEEN:</b></p><p class="party"><b>${e(String(d.business_name || '').toUpperCase())}</b>, ${e(d.business_address)} (the “Employer”)</p>
     <p><b>AND:</b></p><p class="party">${String(d.employee_name || '').trim() ? `<b>${e(d.employee_name)}</b>` : `${blank(30)} (full legal name)`}, of ${val(d.employee_address, 40)} (the “Employee”)</p>
     ${body}${sig}${schedA}${scheduleC}
@@ -458,7 +460,7 @@ function renderContractor(d) {
   return `${STYLE}${runningPage(d)}<div class="gi-emp">
     <div class="lh"><img src="${LOGO}" alt="">${wordmark(d.business_name)}<div class="lh-line"><b>${e(d.rcic_name)}</b>, ${e(d.rcic_designation || 'RCIC')} &nbsp;|&nbsp; CICC Licence No. ${e(d.rcic_id)}<br>${[d.business_phone, d.business_email, d.website ? 'https://' + String(d.website).replace(/^https?:\/\//, '') : '', 'Canada'].filter(Boolean).map(e).join(' &nbsp;|&nbsp; ')}</div></div>
     <h1>${e(docTitle(d))}</h1><div class="sub">${e(subtitle(d))}</div>
-    <p>This Agreement is made as of ${longDate(d.agreement_date)}.</p>
+    ${madeAs(d)}
     <p><b>BETWEEN:</b></p><p class="party"><b>${e(String(d.business_name || '').toUpperCase())}</b>, ${e(d.business_address)}, Canada (the “Company”)</p>
     <p><b>AND:</b></p><p class="party">${String(d.employee_name || '').trim() ? `<b>${e(d.employee_name)}</b>` : `${blank(30)} (full legal name)`}, of ${val(d.employee_address, 40)}, ${ctry} (the “Contractor”)</p>
     ${body}${sig}${schedA}

@@ -7,7 +7,7 @@ const KIND = { agreement: 'Agreement', id: 'ID / work permit', tax: 'Tax form', 
 export async function render(el) {
   const me = state.profile;
   const [{ data: agrs, error }, { data: docs }, { data: stubs }] = await Promise.all([
-    db.from('staff_agreements').select('*').eq('profile_id', me.id).in('status', ['sent', 'signed']).order('created_at', { ascending: false }),
+    db.from('staff_agreements').select('*').eq('profile_id', me.id).in('status', ['sent', 'signed', 'superseded']).order('created_at', { ascending: false }),
     db.from('staff_documents').select('*').eq('profile_id', me.id).order('created_at', { ascending: false }),
     db.from('payroll_lines').select('*, payroll_runs!inner(id, period_start, period_end, pay_date, status)').eq('profile_id', me.id).order('created_at', { ascending: false }).limit(60)]);
   if (error) { el.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
@@ -19,7 +19,7 @@ export async function render(el) {
     <div class="pf-2col">
       <div class="card"><div class="card-h"><h3>${icon('pen')} My agreements</h3></div><div class="table-wrap">
         ${(agrs || []).length ? `<table class="t"><thead><tr><th>Agreement</th><th>Status</th><th></th></tr></thead><tbody>${agrs.map((a) => `<tr><td><b>${esc(a.number)}</b><br><small>${esc(a.role_title || '')}</small></td>
-          <td>${a.status === 'signed' ? `<span class="badge b-GREEN">Signed</span> <small>${a.signed_on ? fmtDate(a.signed_on) : ''}</small>` : a.employee_signed_at ? '<span class="badge b-blue">Waiting for employer</span>' : '<span class="badge b-gold">To sign</span>'}</td>
+          <td>${a.status === 'superseded' ? '<span class="badge">Replaced by a newer version</span>' : a.status === 'signed' ? `<span class="badge b-GREEN">Signed</span> <small>${a.signed_on ? fmtDate(a.signed_on) : ''}</small>` : a.employee_signed_at ? '<span class="badge b-blue">Waiting for employer</span>' : '<span class="badge b-gold">To sign</span>'}</td>
           <td style="text-align:right;white-space:nowrap">${a.file_path ? `<button class="btn btn-sm" data-file="${esc(a.file_path)}">${icon('external')} Signed copy</button> ` : ''}${a.sent_html || a.body_html ? `<button class="btn btn-sm" data-view="${a.id}">${icon('file')} View</button>` : ''}</td></tr>`).join('')}</tbody></table>`
           : `<div class="empty">${icon('pen')}<div>No agreements yet.</div></div>`}</div></div>
       <div class="card"><div class="card-h"><h3>${icon('folder')} My files</h3></div><div class="table-wrap">
@@ -35,7 +35,7 @@ export async function render(el) {
   el.querySelectorAll('[data-view]').forEach((b) => (b.onclick = async () => {
     const a = agrs.find((x) => x.id === b.dataset.view);
     const { data: ev } = await db.from('staff_agreement_events').select('event, ip, user_agent, created_at').eq('agreement_id', a.id).order('created_at');
-    const html = fillSignatures(a.body_html || a.sent_html, a) + (a.status === 'signed' && a.sign_method === 'electronic' ? staffCertificate(a, ev || []) : '');
+    const html = fillSignatures(a.body_html || a.sent_html, a) + (['signed', 'superseded'].includes(a.status) && a.sign_method === 'electronic' ? staffCertificate(a, ev || []) : '');
     modal({ title: a.number, wide: true, body: `<div style="max-height:65vh;overflow:auto;background:#fff;padding:20px;border-radius:10px">${html}</div>`,
       actions: [{ label: 'Close' }, { label: 'Print / PDF', cls: 'btn-gold', onClick: async () => { const { printDoc } = await import('./agreement.js'); printDoc(html, `${a.number} - ${a.employee_name}`, ''); } }] });
   }));
