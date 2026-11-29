@@ -131,7 +131,7 @@ export async function render(el, [id] = []) {
 
 async function editor(el, id) {
   const [{ data: s, error }, { data: media }, o] = await Promise.all([db.from('video_scripts').select('*').eq('id', id).single(), db.from('video_script_media').select('*').eq('script_id', id).order('created_at'), org()]);
-  if (error) { el.innerHTML = '<div class="alert err">Script not found.</div>'; return; }
+  if (error) { el.innerHTML = `<div class="card"><div class="empty">${icon('video')}<div><b>This script isn't ready for you yet</b><br>The office is still writing it. You'll get a notification and an email as soon as it is published to you.</div><a class="btn btn-sm" href="#/scripts" style="margin-top:10px">${icon('arrowL')} Back to Video Scripts</a></div></div>`; return; }
   const W = writer(), M = media || [];
   let timer = null, saved = JSON.stringify(s), dirtyPdf = false;
   const reload = () => editor(el, id);
@@ -223,7 +223,7 @@ async function editor(el, id) {
       // (she reads it in the dashboard and can download the PDF there), and the reason is shown so you can save it later.
       let pdfErr = null;
       b.innerHTML = 'Saving the PDF to OneDrive…';
-      try { await toDrive(); } catch (err) { pdfErr = err; console.warn('script pdf', err); }
+      try { await Promise.race([toDrive(), new Promise((_, no) => setTimeout(() => no(new Error('it took too long')), 60000))]); } catch (err) { pdfErr = err; console.warn('script pdf', err); }
       b.innerHTML = 'Publishing…';
       const { data: task } = await db.from('tasks').insert({ title: `Make video: ${s.title} (${s.number})`, details: `Script ${s.number}: open Video Scripts in the dashboard (#/scripts/${id}). Upload the finished video on the Marketing page for RCIC approval before posting.`,
         due_date: s.due_date || null, assigned_to: s.assignee_id, created_by: state.profile.id, priority: 'high' }).select('id').single();
