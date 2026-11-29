@@ -1,7 +1,7 @@
 // Client receipts: a receipt for every payment received (PMT-) and every retainer paid into trust (TRD-).
 // Receipts are addressed to whoever paid: the client, or the fee payer named in the agreement / on the invoice.
 // The client stays on the receipt as the person the services are for.
-import { db, state, can, esc, icon, fmtDate, toast, fail, rpc, modal, today, confirmBox } from '../core.js';
+import { db, state, can, esc, icon, fmtDate, toast, fail, rpc, modal, today, confirmBox, callFn } from '../core.js';
 import { receiptHtml, receiptEmailHtml, receiptPdf } from '../receipt-template.js';
 import { money, num, METHOD_LABEL, orgSettings, receivePayment, trustTxn, quickSale, payerFor, downloadCsv, accounts, itemsList, clearFinCache } from '../fin.js';
 
@@ -20,7 +20,7 @@ async function list(el) {
       <div class="grow"></div><button class="btn" id="csv">${icon('file')} Export</button>
       ${manage ? `<button class="btn btn-gold" id="issue">${icon('plus')} Issue a receipt</button>` : ''}</div>
     <div class="alert info" style="margin-bottom:14px">Every payment you record gets a receipt here, addressed to whoever paid. When a fee payer (a spouse, parent or employer) pays for a client, the receipt is issued to the payer and names the client as the person the services are for.</div>
-    <div class="card"><div class="table-wrap" id="tbl"></div></div>`;
+    <div id="pend"></div><div class="card"><div class="table-wrap" id="tbl"></div></div>`;
 
   el.querySelector('#issue')?.addEventListener('click', () => modal({
     title: 'Issue a receipt',
@@ -40,13 +40,14 @@ async function list(el) {
 
   async function load() {
     const [{ data: pays }, { data: trust }] = await Promise.all([
-      db.from('payments').select('id, number, payment_date, amount, method, reference, voided, moved_to_trust, received_from, receipt_sent_at, contacts(full_name), payment_applications(invoices(number, bill_to))')
+      db.from('payments').select('id, number, payment_date, amount, method, reference, voided, moved_to_trust, received_from, receipt_sent_at, receipt_pending, contacts(full_name, email), payment_applications(invoices(number, bill_to))')
         .order('payment_date', { ascending: false }).limit(1000),
       db.from('trust_transactions').select('id, number, txn_date, amount, method, reference, received_from, receipt_sent_at, moved_to_payment, contacts(full_name)')
         .eq('type', 'deposit').order('txn_date', { ascending: false }).limit(1000),
     ]);
     rows = [
       ...(pays || []).map((p) => ({ kind: 'payment', id: p.id, number: p.number, date: p.payment_date, amount: p.amount, method: p.method, ref: p.reference, voided: p.voided, moved: !!p.moved_to_trust, sent: p.receipt_sent_at,
+        pending: p.receipt_pending && !p.receipt_sent_at && !p.voided, email: p.payment_applications?.find((a) => a.invoices?.bill_to?.email)?.invoices.bill_to.email || p.contacts?.email || '',
         client: p.contacts?.full_name || '', from: p.received_from || p.payment_applications?.find((a) => a.invoices?.bill_to?.name)?.invoices.bill_to.name || p.contacts?.full_name || '',
         what: (p.payment_applications || []).map((a) => a.invoices?.number).filter(Boolean).join(', ') })),
       ...(trust || []).map((t) => ({ kind: 'trust', id: t.id, number: t.number, date: t.txn_date, amount: t.amount, method: t.method, ref: t.reference, voided: !!t.moved_to_payment, moved: !!t.moved_to_payment, sent: t.receipt_sent_at,
@@ -54,7 +55,19 @@ async function list(el) {
     ].sort((a, b) => (b.date || '').localeCompare(a.date || '') || String(b.number).localeCompare(String(a.number)));
     draw();
   }
+  function drawPending() {
+    const pend = rows.filter((r) => r.pending), box = el.querySelector('#pend');
+    box.innerHTML = pend.length && manage ? `<div class="card rc-pend"><div class="card-h"><h3>${icon('bell')} Waiting for your OK before sending <span class="badge b-RED">${pend.length}</span></h3><small class="dk-muted">Online card payments: check each receipt, then send it to the client</small></div>
+      <div class="table-wrap"><table class="t"><tbody>${pend.map((r) => `<tr><td><b>${esc(r.number)}</b><br><small class="dk-muted">${fmtDate(r.date)}</small></td><td>${esc(r.from)}<br><small class="dk-muted">${esc(r.email || 'no email on file')}</small></td>
+        <td>${esc(r.what || '')}</td><td style="text-align:right"><b>${money(r.amount)}</b></td>
+        <td style="text-align:right;white-space:nowrap"><a class="btn btn-sm btn-gold" href="#/client-receipts/payment/${r.id}?confirm=1">${icon('check')} Review &amp; send</a> <button class="btn btn-sm" data-skip="${r.id}" title="Remove from this list without sending">Don't send</button></td></tr>`).join('')}</tbody></table></div></div>` : '';
+    box.querySelectorAll('[data-skip]').forEach((b) => (b.onclick = async () => {
+      if (!(await confirmBox('Don’t send this receipt', 'Remove it from the waiting list? You can still open and email it later from the list below.', 'Don’t send'))) return;
+      try { await rpc('receipt_skip', { p_id: b.dataset.skip }); toast('Removed from the waiting list'); window.dispatchEvent(new Event('refresh-counts')); load(); } catch (e) { fail(e); }
+    }));
+  }
   function draw() {
+    drawPending();
     el.querySelectorAll('#flt button').forEach((b) => b.classList.toggle('on', b.dataset.f === filter));
     const shown = rows.filter((r) => (filter === 'all' || (filter === 'unsent' ? !r.sent && !r.voided : r.kind === filter))
       && (!q || [r.number, r.client, r.from].some((x) => String(x || '').toLowerCase().includes(q))));
@@ -62,7 +75,7 @@ async function list(el) {
       ${shown.map((r) => `<tr class="click" data-k="${r.kind}" data-id="${r.id}" style="${r.voided ? 'opacity:.5;text-decoration:line-through' : ''}"><td>${fmtDate(r.date)}</td><td><b>${esc(r.number || '')}</b></td>
         <td>${esc(r.from)}</td><td>${r.from !== r.client ? esc(r.client) : '<span class="dk-muted">same</span>'}</td><td>${esc(r.what || '—')}</td>
         <td>${esc(METHOD_LABEL[r.method] || r.method || '')}</td><td style="text-align:right"><b>${money(r.amount)}</b></td>
-        <td>${r.moved ? '<span class="badge b-blue">Moved</span>' : r.voided ? '<span class="badge">Void</span>' : r.sent ? `<span class="badge b-GREEN" title="${esc(fmtDate(r.sent))}">Sent</span>` : '<span class="badge b-AMBER">Not sent</span>'}</td></tr>`).join('')}</tbody></table>`
+        <td>${r.moved ? '<span class="badge b-blue">Moved</span>' : r.voided ? '<span class="badge">Void</span>' : r.sent ? `<span class="badge b-GREEN" title="${esc(fmtDate(r.sent))}">Sent</span>` : r.pending ? '<span class="badge b-RED">Needs your OK</span>' : '<span class="badge b-AMBER">Not sent</span>'}</td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${icon('dollar')}<div>${rows.length ? 'Nothing matches.' : 'No payments received yet. Use “Issue a receipt” when a client pays you.'}</div></div>`;
     el.querySelectorAll('tr[data-id]').forEach((tr) => (tr.onclick = () => (location.hash = `#/client-receipts/${tr.dataset.k}/${tr.dataset.id}`)));
   }
@@ -135,6 +148,8 @@ async function receipt(el, kind, id, { setTitle } = {}) {
       <button class="btn" id="print">${icon('file')} Print</button><button class="btn" id="pdf">${icon('file')} Download PDF</button>
       ${manage && !r.voided ? `${r.receipt_sent_at ? '' : '<button class="btn" id="given" title="You gave or sent it another way">Mark as sent</button>'}<button class="btn btn-gold" id="mail">${icon('mail')} Email receipt</button>` : ''}
     </div>
+    ${manage && r.receipt_pending && !r.receipt_sent_at && !r.voided ? `<div class="rc-ok"><div><b>${icon('bell')} Online payment: this receipt is waiting for your OK</b><span>Check the receipt below. <b>Confirm &amp; send</b> emails it to <b>${esc(email || 'no email on file')}</b> from the office mailbox, in a formal email with your logo and the PDF receipt attached.</span></div>
+      <div class="rc-ok-b"><button class="btn btn-gold" id="okSend" ${email ? '' : 'disabled'}>${icon('check')} Confirm &amp; send</button><button class="btn" id="okEdit">${icon('edit')} Edit message first</button><button class="btn" id="okSkip">Don't send</button></div></div>` : ''}
     ${movedBanner}${r.voided && !movedBanner ? '<div class="alert err">This payment was voided, so this receipt is no longer valid.</div>' : ''}
     ${!r.voided ? `<div class="row" style="gap:8px;margin-bottom:12px;font-size:14px"><span class="dk-muted">Held in:</span><b>${esc(heldIn)}</b>${manage ? `<button class="btn btn-sm" id="move">${icon('wallet')} Change account</button>` : ''}</div>` : ''}
     ${!mine?.signature && !r.voided ? `<div class="alert info">Your handwritten signature isn't saved yet, so your name is printed in script. <button class="btn btn-sm" id="addSig">Add my signature</button></div>` : ''}
@@ -271,6 +286,24 @@ async function receipt(el, kind, id, { setTitle } = {}) {
       await rpc('update_receipt', { p_kind: kind, p_id: id, p_received_from: v }); toast('Saved'); again();
     } }],
   }));
+  // One click: the formal email with the PDF receipt, from the office mailbox.
+  el.querySelector('#okSend')?.addEventListener('click', async (ev) => {
+    if (!email) return fail(new Error('There is no email address for whoever paid. Add it on the contact, or use “Email receipt”.'));
+    const b = ev.currentTarget, old = b.innerHTML; b.disabled = true; b.innerHTML = 'Sending…';
+    try {
+      const pdf = await receiptPdf(html), first = String(fromName).split(' ')[0] || 'there';
+      const text = `Hello ${first},\n\nThank you for your payment of ${money(r.amount)} received on ${fmtDate(model.date, { year: 'numeric', month: 'long', day: 'numeric' })}${model.client ? ` on behalf of ${model.client}` : ''}. Your official receipt is attached as a PDF, and the details are below.\n\nIf you have any questions, please reply to this email or call ${s.phone}.`;
+      await callFn('comms', { action: 'send', contact_id: c.id || null, from: 'shared', to: email, subject: `Official receipt ${model.number} · ${s.business_name}`, body: text,
+        html: receiptEmailHtml(model, text), attachments: [{ name: fileName, contentType: 'application/pdf', contentBytes: pdf.base64 }] });
+      await rpc('update_receipt', { p_kind: kind, p_id: id, p_sent: true });
+      toast(`Receipt sent to ${email}`); window.dispatchEvent(new Event('refresh-counts')); again();
+    } catch (e) { fail(e); b.disabled = false; b.innerHTML = old; }
+  });
+  el.querySelector('#okEdit')?.addEventListener('click', () => el.querySelector('#mail')?.click());
+  el.querySelector('#okSkip')?.addEventListener('click', async () => {
+    if (!(await confirmBox('Don’t send this receipt', 'Remove it from the waiting list without sending? You can still email it later.', 'Don’t send'))) return;
+    try { await rpc('receipt_skip', { p_id: id }); toast('Removed from the waiting list'); window.dispatchEvent(new Event('refresh-counts')); again(); } catch (e) { fail(e); }
+  });
   el.querySelector('#mail')?.addEventListener('click', async (ev) => {
     const b = ev.currentTarget; b.disabled = true; toast('Preparing the PDF receipt…');
     let pdf;
@@ -280,6 +313,14 @@ async function receipt(el, kind, id, { setTitle } = {}) {
     const body = `Hello ${first},\n\nThank you for your payment of ${money(r.amount)} received on ${fmtDate(model.date, { year: 'numeric', month: 'long', day: 'numeric' })}${model.client ? ` on behalf of ${model.client}` : ''}. Your official receipt is attached as a PDF, and the details are below.\n\nIf you have any questions, please reply to this email or call ${s.phone}.`;
     (await import('../crm.js')).composeEmail({ contact: { ...c, email }, to: email || '', subject: `Official receipt ${model.number} · ${s.business_name}`, body,
       html: (text) => receiptEmailHtml(model, text), files: [{ name: fileName, contentType: 'application/pdf', contentBytes: pdf.base64 }],
-      onSent: async () => { await rpc('update_receipt', { p_kind: kind, p_id: id, p_sent: true }).catch(() => {}); again(); } });
+      onSent: async () => { await rpc('update_receipt', { p_kind: kind, p_id: id, p_sent: true }).catch(() => {}); window.dispatchEvent(new Event('refresh-counts')); again(); } });
   });
 }
+
+// Styles for the approval list and banner.
+document.head.insertAdjacentHTML('beforeend', `<style id="rc-ok-css">
+.rc-pend{margin-bottom:16px;border:1.5px solid #E2AE45 !important}
+.rc-ok{display:flex;gap:14px;align-items:center;flex-wrap:wrap;border:1.5px solid #E2AE45;border-radius:16px;padding:14px 16px;margin-bottom:14px;background:linear-gradient(180deg,#FFFBEF,#FFF3D6);color:#2A1C04}
+.rc-ok>div:first-child{flex:1;min-width:260px;display:flex;flex-direction:column;gap:4px}.rc-ok b svg{width:16px;height:16px;vertical-align:-3px}
+.rc-ok-b{display:flex;gap:8px;flex-wrap:wrap}
+</style>`);

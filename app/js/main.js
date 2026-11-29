@@ -42,7 +42,7 @@ const NAV = [
   { group: 'Accounting' },
   { path: '/accounting', label: 'Overview', icon: 'dollar', show: () => can('finance.view') },
   { path: '/invoices', label: 'Sales & Invoices', icon: 'file', show: () => can('finance.view') },
-  { path: '/client-receipts', label: 'Client Receipts', icon: 'dollar', show: () => can('finance.view') },
+  { path: '/client-receipts', label: 'Client Receipts', icon: 'dollar', show: () => can('finance.view'), count: 'receipts_pending', red: true },
   { path: '/expenses', label: 'Expenses & Bills', icon: 'briefcase', show: () => can('finance.view') },
   { path: '/receipts', label: 'Expense Receipts', icon: 'camera', show: () => can('finance.view') },
   { path: '/banking', label: 'Banking', icon: 'home', show: () => can('finance.view') },
@@ -343,15 +343,16 @@ export async function refreshCounts() {
   try {
     const me = state.profile.id;
     const soon = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-CA');
-    const [s, u, cl, ar, pm, dl, bd, mt, ds] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
+    const [s, u, cl, ar, pm, dl, bd, mt, ds, rp] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
       db.from('case_checklists').select('id', { count: 'exact', head: true }).eq('assigned_to', me).neq('stage', 'approved'),
       can('agreements.manage') ? db.from('agreements').select('id', { count: 'exact', head: true }).eq('status', 'draft').eq('reviewer_id', me).not('review_requested_at', 'is', null) : { count: 0 },
       can('crm.view') ? db.from('portal_messages').select('id', { count: 'exact', head: true }).eq('from_client', true).is('read_by_staff_at', null) : { count: 0 },
       can('crm.view') ? db.from('deadlines').select('id', { count: 'exact', head: true }).eq('done', false).lte('due_on', soon) : { count: 0 },
       can('settings.manage') ? db.from('business_documents').select('id', { count: 'exact', head: true }).lte('expires_on', new Date(Date.now() + 30 * 86400000).toLocaleDateString('en-CA')) : { count: 0 },
       db.from('meeting_attendees').select('meeting_id, meetings!inner(id)', { count: 'exact', head: true }).eq('user_id', me).is('read_at', null).eq('meetings.status', 'published').gte('meetings.starts_at', new Date(Date.now() - 2 * 3600e3).toISOString()),
-      db.from('staff_agreements').select('id', { count: 'exact', head: true }).eq('profile_id', me).eq('status', 'sent').is('employee_signed_at', null)]);
-    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: mt.count || 0, docs_to_sign: ds.count || 0 };
+      db.from('staff_agreements').select('id', { count: 'exact', head: true }).eq('profile_id', me).eq('status', 'sent').is('employee_signed_at', null),
+      can('finance.manage') ? db.from('payments').select('id', { count: 'exact', head: true }).eq('receipt_pending', true) : { count: 0 }]);
+    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: mt.count || 0, docs_to_sign: ds.count || 0, receipts_pending: rp.count || 0 };
   } catch { counts = {}; }
   if (shellBuilt) {
     renderNav();

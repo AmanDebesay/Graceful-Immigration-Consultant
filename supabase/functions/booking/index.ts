@@ -401,7 +401,7 @@ Deno.serve(async (req) => {
           <p>Our office will contact you shortly to book a new time or refund you in full. Questions? Reply to this email or call (403) 915-4230.</p>`,
           { title: "Payment received", sub: "We will contact you to confirm a time", pre: "We received your payment and will contact you shortly." }));
         await notifyTeams(admin, late ? "⚠️ Paid after the booking was released" : `💳 Booking paid: ${service.name}`,
-          `${d.name} · ${d.email}\n${fmtAB(d.start)} (Alberta time)\n${cad((Number(d.net ?? 0) + Number(d.gst ?? 0)))} paid by card${late ? "\nThe time was already released. Please rebook the client or refund them in Stripe." : ""}`, HUB, late);
+          `${d.name} · ${d.email}\n${fmtAB(d.start)} (Alberta time)\n${cad((Number(d.net ?? 0) + Number(d.gst ?? 0)))} paid by card${late ? "\nThe time was already released. Please rebook the client or refund them in Stripe." : ""}\nThe receipt is ready and waiting for your OK in Client Receipts.`, `${HUB}#/client-receipts`, late);
       }
       return { ok: true, paid: true, late, ...r };
     };
