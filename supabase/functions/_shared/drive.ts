@@ -36,7 +36,7 @@ export async function driveConfig(admin: SupabaseClient) {
 }
 const base = (u: string) => `/users/${enc(u)}/drive`;
 
-async function ensureFolder(user: string, parentId: string | null, name: string): Promise<string> {
+export async function ensureFolder(user: string, parentId: string | null, name: string): Promise<string> {
   const at = parentId ? `${base(user)}/items/${parentId}:/${enc(name)}` : `${base(user)}/root:/${enc(name)}`;
   const found = await g(at, {}, true);
   if (found?.folder) return found.id;

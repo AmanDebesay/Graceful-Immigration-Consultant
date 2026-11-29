@@ -56,6 +56,7 @@ const NAV = [
   { path: '/newsletter', label: 'Newsletter', icon: 'mail', show: () => can('newsletter.view') },
   { path: '/agreements', label: 'Agreements', icon: 'file', show: () => canDraftAgreements() || can('crm.view'), count: 'agr_review' },
   { path: '/marketing', label: 'Marketing', icon: 'video', show: () => can('marketing.view') },
+  { path: '/scripts', label: 'Video Scripts', icon: 'pen', show: () => can('marketing.view') || can('marketing.approve') },
   { group: 'Resources' },
   { path: '/resources', label: 'Legal & Research', icon: 'book', show: () => isStaff() },
   { path: '/file-prep', label: 'File Prep (Upload Limits)', icon: 'layers', show: () => isStaff() },
@@ -69,7 +70,7 @@ const NAV = [
 ];
 
 // Pages the marketing role sees (everything else is hidden and redirected to Marketing).
-const MARKETING_PAGES = new Set(['/marketing', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents']);
+const MARKETING_PAGES = new Set(['/marketing', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents', '/scripts']);
 const marketingAllowed = (p) => MARKETING_PAGES.has(p) || [...MARKETING_PAGES].some((x) => p.startsWith(x + '/'));
 const isMarketingOnly = () => state.profile?.role === 'marketing';
 
@@ -111,6 +112,8 @@ const ROUTES = [
   [/^\/calls$/, 'calls', 'Call Log'],
   [/^\/flags$/, 'flags', 'Flagged'],
   [/^\/marketing$/, 'marketing', 'Marketing'],
+  [/^\/scripts$/, 'scripts', 'Video Scripts'],
+  [/^\/scripts\/([\w-]+)$/, 'scripts', 'Video script'],
   [/^\/cases$/, 'cases', 'Cases'],
   [/^\/cases\/([\w-]+)$/, 'case', 'Case'],
   [/^\/letters$/, 'letters', 'Submission Letters'],
