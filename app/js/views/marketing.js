@@ -29,7 +29,8 @@ export async function render(el, _p, { setTitle } = {}) {
   const editor = can('marketing.edit') || can('marketing.approve'), approver = can('marketing.approve');
   el.innerHTML = `${CSS}<div class="toolbar"><div class="seg" id="mt"><button data-k="content">Content plan</button><button data-k="calls">Calls overview</button></div><span id="ctools"><div class="seg" id="f"><button data-k="active">In progress</button><button data-k="for_approval">Needs approval</button><button data-k="posted">Posted</button><button data-k="all">All</button></div>
     </span><span id="otools"><div class="seg" id="ov">${[[1, 'Today'], [2, 'Yesterday + today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '12 months']].map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('')}</div></span>
-    <div class="grow"></div>${editor ? `<button class="btn btn-primary" id="new">${icon('plus')} New content</button>` : ''}</div><div id="body"><div class="loading"><div class="spin"></div></div></div>`;
+    <div class="grow"></div>${editor ? `<button class="btn btn-primary" id="new">${icon('plus')} New content</button>` : ''}</div><div id="mkPerf"></div><div id="body"><div class="loading"><div class="spin"></div></div></div>`;
+  import('./goals.js').then((g) => g.perfStrip(el.querySelector('#mkPerf'))).catch(() => {});
   el.querySelector('#f').onclick = (e) => { if (e.target.dataset.k) { filter = e.target.dataset.k; draw(); } };
   el.querySelector('#mt').onclick = (e) => { if (e.target.dataset.k) { tab = e.target.dataset.k; draw(); } };
   el.querySelector('#ov').onclick = (e) => { if (e.target.dataset.k) { ovDays = Number(e.target.dataset.k); overview(); } };

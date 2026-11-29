@@ -14,6 +14,8 @@ const NAV = [
   { path: '/web-bookings', label: 'Online Bookings', icon: 'calendar', show: () => can('finance.view') || can('crm.view') },
   { path: '/chat', label: 'Team Chat', icon: 'chat', show: () => isStaff(), count: 'chat_unread' },
   { path: '/worktime', label: 'Work Time', icon: 'clock', show: () => isStaff() },
+  { path: '/goals', label: 'Goals & KPIs', icon: 'award', show: () => isStaff() },
+  { path: '/meetings', label: 'Meetings', icon: 'users', show: () => isStaff(), count: 'meetings_new', red: true },
   { group: 'IRCC' },
   { path: '/ircc', label: 'IRCC Portal', icon: 'globe', show: () => can('crm.view') },
   { path: '/forms', label: 'IRCC Forms', icon: 'note', show: () => isStaff() },
@@ -61,10 +63,12 @@ const NAV = [
   { path: '/settings', label: 'Business Settings', icon: 'settings', show: () => can('settings.manage') },
   { path: '/business-files', label: 'Business Files', icon: 'folder', show: () => can('settings.manage'), count: 'bizdocs_due', red: true },
   { path: '/audit', label: 'Audit Log', icon: 'history', show: () => can('audit.view') },
+  { path: '/activity-log', label: 'Staff Activity', icon: 'pulse', show: () => can('staff.manage') },
 ];
 
 // Pages the marketing role sees (everything else is hidden and redirected to Marketing).
-const MARKETING_PAGES = new Set(['/marketing', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar']);
+const MARKETING_PAGES = new Set(['/marketing', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log']);
+const marketingAllowed = (p) => MARKETING_PAGES.has(p) || [...MARKETING_PAGES].some((x) => p.startsWith(x + '/'));
 const isMarketingOnly = () => state.profile?.role === 'marketing';
 
 const ROUTES = [
@@ -73,6 +77,10 @@ const ROUTES = [
   [/^\/assistant$/, 'assistant', 'AI Assistant'],
   [/^\/chat$/, 'chat', 'Team Chat'],
   [/^\/worktime$/, 'worktime', 'Work Time'],
+  [/^\/goals$/, 'goals', 'Goals & KPIs'],
+  [/^\/meetings$/, 'meetings', 'Meetings'],
+  [/^\/meetings\/([\w-]+)$/, 'meetings', 'Meeting'],
+  [/^\/activity-log$/, 'activity-log', 'Staff Activity'],
   [/^\/email$/, 'email', 'Email'],
   [/^\/calendar$/, 'calendar', 'Calendar'],
   [/^\/web-bookings$/, 'web-bookings', 'Online Bookings'],
@@ -222,7 +230,7 @@ function buildShell() {
     const d = document.createElement('div'); d.className = 'dropdown';
     d.innerHTML = `<a href="#/account">${icon('user')} My profile &amp; photo</a><a href="#/guide">${icon('book')} How it works</a><a href="#/resources">${icon('book')} Resources</a><button id="lo">${icon('logout')} Sign out</button>`;
     e.currentTarget.appendChild(d);
-    d.querySelector('#lo').onclick = async () => { await db.auth.signOut(); location.hash = ''; location.reload(); };
+    d.querySelector('#lo').onclick = async () => { try { const w = await import('./worktime.js'); w.track('signout', 'Signed out'); await w.flushActivity(); } catch { /* sign out anyway */ } await db.auth.signOut(); location.hash = ''; location.reload(); };
     setTimeout(() => document.addEventListener('click', () => d.remove(), { once: true }));
   };
   setupSearch();
@@ -230,6 +238,7 @@ function buildShell() {
   setupBell();
   setupChatAlerts();
   refreshCounts();
+  import('./views/meetings.js').then((m) => setTimeout(m.checkNewAgendas, 1500)).catch(() => {});
   // Catch online card payments (invoices and paid bookings) whose page was closed before they were confirmed.
   if (can('finance.view')) import('./core.js').then((c) => c.callFn('pay', { action: 'sync' })).then((r) => { if (r?.recorded) toast(`${r.recorded} online card payment${r.recorded > 1 ? 's' : ''} recorded`); }).catch(() => {});
 }
@@ -326,13 +335,14 @@ export async function refreshCounts() {
   try {
     const me = state.profile.id;
     const soon = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-CA');
-    const [s, u, cl, ar, pm, dl, bd] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
+    const [s, u, cl, ar, pm, dl, bd, mt] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
       db.from('case_checklists').select('id', { count: 'exact', head: true }).eq('assigned_to', me).neq('stage', 'approved'),
       can('agreements.manage') ? db.from('agreements').select('id', { count: 'exact', head: true }).eq('status', 'draft').eq('reviewer_id', me).not('review_requested_at', 'is', null) : { count: 0 },
       can('crm.view') ? db.from('portal_messages').select('id', { count: 'exact', head: true }).eq('from_client', true).is('read_by_staff_at', null) : { count: 0 },
       can('crm.view') ? db.from('deadlines').select('id', { count: 'exact', head: true }).eq('done', false).lte('due_on', soon) : { count: 0 },
-      can('settings.manage') ? db.from('business_documents').select('id', { count: 'exact', head: true }).lte('expires_on', new Date(Date.now() + 30 * 86400000).toLocaleDateString('en-CA')) : { count: 0 }]);
-    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0 };
+      can('settings.manage') ? db.from('business_documents').select('id', { count: 'exact', head: true }).lte('expires_on', new Date(Date.now() + 30 * 86400000).toLocaleDateString('en-CA')) : { count: 0 },
+      db.from('meeting_attendees').select('meeting_id, meetings!inner(id)', { count: 'exact', head: true }).eq('user_id', me).is('read_at', null).eq('meetings.status', 'published').gte('meetings.starts_at', new Date(Date.now() - 2 * 3600e3).toISOString())]);
+    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: mt.count || 0 };
   } catch { counts = {}; }
   if (shellBuilt) {
     renderNav();
@@ -394,7 +404,7 @@ async function route() {
   const match = ROUTES.map(([re, mod, title]) => [path.match(re), mod, title]).find(([m]) => m);
   if (!match) { location.hash = '#/'; return; }
   // The marketing team member only works in marketing pages (no client information).
-  if (isMarketingOnly() && !MARKETING_PAGES.has(path) && path !== '/account') { location.hash = '#/marketing'; return; }
+  if (isMarketingOnly() && !marketingAllowed(path) && path !== '/account') { location.hash = '#/marketing'; return; }
   const [m, mod, title] = match;
   { // Page title with the page's own menu icon (e.g. Contacts → people), in gold.
     const nav = NAV.filter((n) => n.path && n.path !== '/' && (path === n.path || path.startsWith(n.path + '/'))).sort((x, y) => y.path.length - x.path.length)[0];

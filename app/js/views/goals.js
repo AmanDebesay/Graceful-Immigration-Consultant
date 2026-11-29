@@ -1,0 +1,404 @@
+// Goals & KPIs: targets per employee (e.g. TikTok 10,000 followers this month), progress against the clock,
+// a weighted score per person, and Excel / PDF scorecards. The owner (staff.manage) sets goals for everyone;
+// each person sees their own and records progress. Some goals count themselves from data already in the hub.
+import { db, state, can, esc, icon, modal, toast, fail, fmtDate, confirmBox, avatarHtml, rpc, ROLE_LABEL } from '../core.js';
+import { abDate } from '../calls-common.js';
+
+export const CHANNELS = [['TikTok', '#111111'], ['YouTube', '#E62117'], ['Instagram', '#C13584'], ['Facebook', '#1877F2'], ['LinkedIn', '#0A66C2'],
+  ['WhatsApp', '#1FA855'], ['Telegram', '#229ED9'], ['X', '#111111'], ['Website', '#0B2A5C'], ['Google', '#4285F4']];
+const CH = Object.fromEntries(CHANNELS);
+const GRAD = { TikTok: ['#25F4EE', '#FE2C55'], YouTube: ['#FF5A4F', '#C4120A'], Instagram: ['#F58529', '#DD2A7B'], Facebook: ['#5AA2FF', '#1877F2'],
+  LinkedIn: ['#3D8FD6', '#0A66C2'], WhatsApp: ['#5BE38A', '#1FA855'], Telegram: ['#5BC2F0', '#229ED9'] };
+const CATS = [['growth', 'Audience growth'], ['content', 'Content'], ['leads', 'Leads & calls'], ['sales', 'Sales'], ['clients', 'Client service'],
+  ['quality', 'Quality'], ['learning', 'Learning'], ['admin', 'Admin & time'], ['other', 'Other']];
+const CAT = Object.fromEntries(CATS);
+const SRC = [['manual', 'Entered by the employee (they update the number)'], ['posts_published', 'Counts itself: posts marked Posted in the Marketing content plan'],
+  ['new_followers', 'Counts itself: “new followers” added up from posts in the Marketing plan'], ['social_calls', 'Counts itself: calls from social media in the Call Log'],
+  ['calls_logged', 'Counts itself: calls this person logged in the Call Log'], ['tasks_done', 'Counts itself: tasks this person completed'],
+  ['active_hours', 'Counts itself: this person’s active hours in the dashboard'], ['consults_paid', 'Counts itself: paid consultations booked online (whole business)']];
+const SRC_SHORT = { manual: 'Updated by hand', posts_published: 'Marketing plan: posts', new_followers: 'Marketing plan: followers', social_calls: 'Call Log: social media calls',
+  calls_logged: 'Call Log: calls logged', tasks_done: 'Tasks completed', active_hours: 'Work Time: active hours', consults_paid: 'Online bookings: paid' };
+const MEASURE = [['total', 'Reach a total of'], ['gain', 'Grow by'], ['max', 'Stay at or below']];
+export const ST_LABEL = { achieved: 'Achieved', on_track: 'On track', behind: 'Behind', at_risk: 'At risk', missed: 'Missed', cancelled: 'Cancelled', upcoming: 'Starts soon' };
+const ST_COLOR = { achieved: '#12B76A', on_track: '#2F64C4', behind: '#F79009', at_risk: '#F04438', missed: '#F04438', cancelled: '#98A2B3', upcoming: '#98A2B3' };
+const TEMPLATES = [
+  { k: 'TikTok followers', title: 'Grow TikTok followers', channel: 'TikTok', unit: 'followers', category: 'growth', target: 10000 },
+  { k: 'YouTube subscribers', title: 'Grow YouTube subscribers', channel: 'YouTube', unit: 'subscribers', category: 'growth', target: 5000 },
+  { k: 'Instagram followers', title: 'Grow Instagram followers', channel: 'Instagram', unit: 'followers', category: 'growth', target: 5000 },
+  { k: 'Facebook followers', title: 'Grow Facebook page followers', channel: 'Facebook', unit: 'followers', category: 'growth', target: 5000 },
+  { k: 'Videos published', title: 'Publish edited videos', unit: 'videos', category: 'content', source: 'posts_published', target: 12 },
+  { k: 'Calls from social media', title: 'Calls from social media', unit: 'calls', category: 'leads', source: 'social_calls', target: 150 },
+  { k: 'Paid consultations', title: 'Paid consultations booked online', unit: 'consultations', category: 'sales', source: 'consults_paid', target: 20 },
+  { k: 'Views', title: 'Total video views', unit: 'views', category: 'growth', target: 100000 },
+  { k: 'Tasks completed', title: 'Complete assigned tasks', unit: 'tasks', category: 'admin', source: 'tasks_done', target: 40 },
+  { k: 'Active hours', title: 'Active hours in the dashboard', unit: 'hours', category: 'admin', source: 'active_hours', target: 80 },
+  { k: 'Custom KPI', title: '', unit: '', category: 'other', target: null },
+];
+
+// ── dates (Alberta) ──
+const D = (s) => new Date(s + 'T12:00:00');
+const ymd = (d) => d.toLocaleDateString('en-CA');
+export const addDays = (s, n) => { const d = D(s); d.setDate(d.getDate() + n); return ymd(d); };
+const monthStart = (s) => s.slice(0, 8) + '01';
+const monthEnd = (s) => { const d = D(monthStart(s)); d.setMonth(d.getMonth() + 1); d.setDate(0); return ymd(d); };
+const days = (a, b) => Math.round((D(b) - D(a)) / 864e5);
+export function periods() {
+  const t = abDate(), lm = addDays(monthStart(t), -1), nm = addDays(monthEnd(t), 1);
+  const q = Math.floor((+t.slice(5, 7) - 1) / 3) * 3 + 1, qs = `${t.slice(0, 4)}-${String(q).padStart(2, '0')}-01`;
+  return { month: ['This month', monthStart(t), monthEnd(t)], next: ['Next month', nm, monthEnd(nm)], last: ['Last month', monthStart(lm), lm],
+    quarter: ['This quarter', qs, monthEnd(addDays(qs, 70))], year: ['This year', t.slice(0, 4) + '-01-01', t.slice(0, 4) + '-12-31'], all: ['All goals', '2000-01-01', '2100-12-31'] };
+}
+const range = (a, b) => (a.slice(0, 7) === b.slice(0, 7) && a.endsWith('-01') && b === monthEnd(a)
+  ? D(a).toLocaleDateString('en-CA', { month: 'long', year: 'numeric' })
+  : `${fmtDate(a, { month: 'short', day: 'numeric' })} – ${fmtDate(b, { month: 'short', day: 'numeric', year: 'numeric' })}`);
+export const num = (v) => (v == null || Number.isNaN(+v) ? '—' : Number(v).toLocaleString('en-CA', { maximumFractionDigits: 1 }));
+
+/** Progress of one goal against the clock. */
+export function calc(g, auto = {}) {
+  const autoOn = g.source !== 'manual';
+  const base = autoOn ? 0 : Number(g.baseline || 0);
+  const val = autoOn ? Number(auto[g.id] ?? 0) : Number(g.current ?? g.baseline ?? 0);
+  const tgt = Number(g.target || 0), goalTotal = g.measure === 'gain' ? base + tgt : tgt;
+  let pct;
+  if (g.measure === 'max') pct = val <= tgt ? 1 : (val ? tgt / val : 0);
+  else { const span = goalTotal - base; pct = span > 0 ? (val - base) / span : (val >= goalTotal ? 1 : 0); }
+  pct = Math.max(0, pct);
+  const t = abDate(), total = days(g.period_start, g.period_end) + 1, gone = Math.min(total, Math.max(0, days(g.period_start, t) + 1));
+  const expected = g.measure === 'max' ? null : gone / total, left = Math.max(0, days(t, g.period_end));
+  let st;
+  if (g.status === 'cancelled') st = 'cancelled';
+  else if (g.status === 'achieved' || (g.measure !== 'max' && pct >= 1)) st = 'achieved';
+  else if (t < g.period_start) st = 'upcoming';
+  else if (g.measure === 'max') st = t > g.period_end ? (val <= tgt ? 'achieved' : 'missed') : (val <= tgt ? 'on_track' : 'at_risk');
+  else if (g.status === 'missed' || t > g.period_end) st = 'missed';
+  else if (expected < 0.08) st = 'on_track';
+  else { const r = pct / expected; st = r >= 0.95 ? 'on_track' : r >= 0.7 ? 'behind' : 'at_risk'; }
+  const projected = g.measure !== 'max' && gone >= 3 && gone < total && st !== 'achieved' ? base + ((val - base) * total) / gone : null;
+  const perDay = g.measure !== 'max' && !['achieved', 'missed', 'cancelled'].includes(st) && t >= g.period_start ? Math.max(0, goalTotal - val) / (left + 1) : null;
+  return { val, base, goalTotal, pct, expected, st, projected, perDay, left, total, gone };
+}
+/** Weighted score 0–100 of the goals that have started (each goal counts up to 100%). */
+export function score(list) {
+  const on = list.filter(([g, c]) => g.status !== 'cancelled' && c.st !== 'upcoming');
+  const w = on.reduce((n, [g]) => n + (g.weight || 1), 0);
+  return w ? Math.round((on.reduce((n, [g, c]) => n + Math.min(1, c.pct) * (g.weight || 1), 0) / w) * 100) : null;
+}
+export const ring = (p, size = 64, color) => `<span class="pf-ring" style="--p:${p ?? 0};--s:${size}px;--c:${color || (p == null ? '#C9D2E0' : p >= 90 ? '#12B76A' : p >= 70 ? '#E2AE45' : p >= 45 ? '#F79009' : '#F04438')}"><b>${p == null ? '—' : p}<small>${p == null ? '' : '%'}</small></b></span>`;
+const grad = (g) => GRAD[g.channel] || (CH[g.channel] ? [CH[g.channel], '#0B2A5C'] : ['#2F64C4', '#0B2A5C']);
+export const bar = (g, c, big) => `<div class="pf-bar${big ? ' big' : ''}"><i style="width:${Math.min(100, c.pct * 100)}%;--c1:${grad(g)[0]};--c2:${grad(g)[1]}"></i>${c.expected != null && !['achieved', 'upcoming', 'cancelled'].includes(c.st) ? `<em style="left:${Math.min(100, c.expected * 100)}%" title="Where it should be today"></em>` : ''}</div>`;
+function spark(ups) {
+  if (!ups || ups.length < 2) return '';
+  const v = ups.map((u) => Number(u.value)), lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
+  const pts = v.map((x, i) => `${((i / (v.length - 1)) * 100).toFixed(1)},${(34 - ((x - lo) / span) * 30).toFixed(1)}`).join(' ');
+  return `<svg class="pf-spark" viewBox="0 0 100 38" preserveAspectRatio="none" aria-label="Progress over time"><polyline points="0,38 ${pts} 100,38" fill="rgba(226,174,69,.18)" stroke="none"/><polyline points="${pts}" fill="none" stroke="#B8861F" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
+}
+const staffList = () => state.staff.filter((s) => s.active && /@gracefulimmigration\.ca$/i.test(s.email || ''));
+const personOf = (id) => state.staff.find((s) => s.id === id) || {};
+const nameOf = (id) => personOf(id).full_name || personOf(id).email || '—';
+
+async function loadGoals({ from, to, user }) {
+  let q = db.from('staff_goals').select('*').lte('period_start', to).gte('period_end', from).order('period_start', { ascending: false }).order('created_at').limit(1000);
+  if (user) q = q.eq('user_id', user);
+  const { data: goals, error } = await q;
+  if (error) throw error;
+  const ids = goals.map((g) => g.id), autoIds = goals.filter((g) => g.source !== 'manual').map((g) => g.id);
+  const [u, a] = await Promise.all([ids.length ? db.from('goal_updates').select('*').in('goal_id', ids).order('recorded_on').order('created_at') : { data: [] },
+    autoIds.length ? rpc('goal_auto_values', { p_ids: autoIds }) : {}]);
+  const ups = {};
+  for (const x of u.data || []) (ups[x.goal_id] = ups[x.goal_id] || []).push(x);
+  return goals.map((g) => [g, calc(g, a || {}), ups[g.id] || []]);
+}
+
+export async function render(el) {
+  const me = state.profile, boss = can('staff.manage'), P = periods();
+  const qs = new URLSearchParams(location.hash.split('?')[1] || '');
+  let per = sessionStorage.getItem('gi_goal_per') || 'month', who = boss ? (qs.get('u') || 'all') : me.id, rows = [];
+  if (!P[per]) per = 'month';
+  el.innerHTML = `<div class="toolbar">
+      <div class="seg" id="per">${Object.entries(P).map(([k, [l]]) => `<button data-k="${k}">${l}</button>`).join('')}</div>
+      ${boss ? `<select class="input" id="who" style="max-width:250px"><option value="all">Everyone (team scorecard)</option>${staffList().map((s) => `<option value="${s.id}">${esc(s.full_name || s.email)}${s.id === me.id ? ' (me)' : ''}</option>`).join('')}</select>` : ''}
+      <div class="grow"></div>
+      <button class="btn" id="xl">${icon('file')} Excel</button><button class="btn" id="pdf">${icon('file')} PDF</button>
+      ${boss ? `<button class="btn btn-gold" id="new">${icon('plus')} New goal</button>` : ''}</div>
+    <div id="body"><div class="loading"><div class="spin"></div></div></div>`;
+  const $ = (s) => el.querySelector(s);
+  const sync = () => { el.querySelectorAll('#per button').forEach((b) => b.classList.toggle('on', b.dataset.k === per)); if (boss) $('#who').value = who; };
+  $('#per').onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return; per = k; sessionStorage.setItem('gi_goal_per', k); sync(); load(); };
+  if (boss) $('#who').onchange = (e) => { who = e.target.value; load(); };
+  $('#new')?.addEventListener('click', () => editGoal({ user_id: who !== 'all' ? who : null }, load));
+  $('#xl').onclick = (e) => exportXlsx(e.currentTarget);
+  $('#pdf').onclick = (e) => exportPdf(e.currentTarget);
+
+  let seq = 0;
+  async function load() {
+    const my = ++seq;
+    $('#body').innerHTML = '<div class="loading" style="min-height:160px"><div class="spin"></div></div>';
+    try {
+      const [, from, to] = P[per];
+      rows = await loadGoals({ from, to, user: who === 'all' ? null : who });
+      if (my === seq) draw();
+    } catch (err) { $('#body').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
+  }
+
+  function tiles(list, label) {
+    const cnt = (s) => list.filter(([, c]) => c.st === s).length, sc = score(list);
+    return `<div class="pf-strip">
+      <div class="pf-tile">${ring(sc, 56)}<div><small>${label}</small><b>${sc == null ? '—' : sc + ' / 100'}</b><span class="pf-sub">weighted by importance</span></div></div>
+      <div class="pf-tile">${icon('award')}<div><small>Goals</small><b>${list.filter(([g]) => g.status !== 'cancelled').length}</b><span class="pf-sub">${P[per][0].toLowerCase()}</span></div></div>
+      <div class="pf-tile">${icon('check')}<div><small>Achieved</small><b>${cnt('achieved')}</b></div></div>
+      <div class="pf-tile">${icon('trend')}<div><small>On track</small><b>${cnt('on_track')}</b></div></div>
+      <div class="pf-tile">${icon('alert')}<div><small>Behind / at risk</small><b>${cnt('behind') + cnt('at_risk') + cnt('missed')}</b></div></div></div>`;
+  }
+
+  function goalCard([g, c, ups]) {
+    const mine = g.user_id === me.id, manual = g.source === 'manual', u = g.unit ? ' ' + esc(g.unit) : '';
+    const facts = [
+      `<span>${icon('calendar')} ${range(g.period_start, g.period_end)}</span>`,
+      c.st !== 'upcoming' && c.left && !['achieved', 'missed', 'cancelled'].includes(c.st) ? `<span><b>${c.left}</b> day${c.left === 1 ? '' : 's'} left</span>` : '',
+      c.perDay != null && c.perDay > 0 ? `<span>Needs <b>${num(Math.ceil(c.perDay * 10) / 10)}</b>${u} a day</span>` : '',
+      c.projected != null ? `<span>At this pace: <b>${num(Math.round(c.projected))}</b></span>` : '',
+      manual && g.baseline ? `<span>Started at <b>${num(g.baseline)}</b></span>` : '',
+      (g.weight || 1) > 1 ? `<span>Importance <b>×${g.weight}</b></span>` : '',
+    ].filter(Boolean).join('');
+    return `<div class="card pf-goal" data-id="${g.id}"><div class="card-b">
+      <div class="pf-gh">${g.channel ? `<span class="pf-ch" style="--cc:${CH[g.channel] || '#0B2A5C'}">${esc(g.channel)}</span>` : `<span class="pf-ch" style="--cc:#B8861F">${esc(CAT[g.category] || 'Goal')}</span>`}
+        <h4>${esc(g.title)}</h4><span class="pf-st ${c.st}">${ST_LABEL[c.st]}</span></div>
+      ${who === 'all' ? `<div class="cell-name" style="font-size:12.5px;color:#667085">${avatarHtml(personOf(g.user_id), 'avatar')}<span>${esc(nameOf(g.user_id))}</span></div>` : ''}
+      <div class="pf-num"><b>${num(c.val)}</b><span>/ ${g.measure === 'max' ? 'at most ' : ''}${num(c.goalTotal)}${u}</span><span style="margin-left:auto;font-weight:700;color:#0B2A5C;font-size:15px">${Math.round(c.pct * 100)}%</span></div>
+      ${bar(g, c, true)}
+      <div class="pf-facts">${facts}</div>
+      ${spark(ups)}
+      ${g.description ? `<div style="font-size:12.5px;color:#475467;white-space:pre-wrap">${esc(g.description)}</div>` : ''}
+      <div class="pf-gf">${manual ? '' : `<span class="pf-auto">${icon('sparkle')} Counts itself · ${esc(SRC_SHORT[g.source])}</span>`}<div class="grow" style="flex:1"></div>
+        ${manual && (mine || boss) && g.status !== 'cancelled' ? `<button class="btn btn-sm btn-gold" data-up>${icon('trend')} Update progress</button>` : ''}
+        ${manual ? `<button class="btn btn-sm" data-hist>${icon('history')} History${ups.length ? ` (${ups.length})` : ''}</button>` : ''}
+        ${boss ? `<button class="btn btn-sm" data-edit>${icon('edit')}</button><button class="btn btn-sm btn-danger" data-del title="Delete">${icon('trash')}</button>` : ''}</div>
+    </div></div>`;
+  }
+
+  function draw() {
+    const body = $('#body');
+    if (who === 'all') {
+      const team = staffList(), by = {};
+      for (const r of rows) (by[r[0].user_id] = by[r[0].user_id] || []).push(r);
+      body.innerHTML = tiles(rows, 'Team score') + `<div class="pf-sec">${icon('users')}<h3>Scorecards</h3><small>${esc(P[per][0])} · click a person to see their goals</small></div>
+        <div class="pf-people">${team.map((s) => {
+          const list = by[s.id] || [], sc = score(list), bad = list.filter(([, c]) => ['behind', 'at_risk', 'missed'].includes(c.st)).length;
+          return `<div class="card pf-person" data-u="${s.id}"><div class="card-b"><div class="pf-ph">${avatarHtml(s, 'avatar')}<div><b>${esc(s.full_name || s.email)}</b><small>${esc(s.job_title || ROLE_LABEL[s.role] || '')}</small></div>${ring(sc, 58)}</div>
+            ${list.length ? `<div class="pf-mini">${list.slice(0, 4).map(([g, c]) => `<div><span title="${esc(g.title)}">${g.channel ? `<b style="color:${CH[g.channel] || '#0B2A5C'}">${esc(g.channel)}</b> · ` : ''}${esc(g.title)}</span><b style="text-align:right;color:${ST_COLOR[c.st]}">${Math.round(c.pct * 100)}%</b>${bar(g, c)}</div>`).join('')}</div>
+              <div style="font-size:12.5px;color:#667085">${list.length} goal${list.length > 1 ? 's' : ''} · ${list.filter(([, c]) => c.st === 'achieved').length} achieved${bad ? ` · <b style="color:#B42318">${bad} need attention</b>` : ''}</div>`
+              : `<div style="font-size:13px;color:#667085">No goals for this period yet.</div><button class="btn btn-sm btn-gold" data-set="${s.id}" style="align-self:flex-start">${icon('plus')} Set goals</button>`}
+          </div></div>`; }).join('')}</div>`;
+      body.querySelectorAll('[data-u]').forEach((c) => c.onclick = (e) => {
+        if (e.target.closest('[data-set]')) return editGoal({ user_id: e.target.closest('[data-set]').dataset.set }, load);
+        who = c.dataset.u; sync(); load();
+      });
+      return;
+    }
+    const p = personOf(who).id ? personOf(who) : me, sc = score(rows);
+    body.innerHTML = `<div class="card" style="margin-bottom:16px"><div class="card-b pf-head">${avatarHtml(p, 'avatar')}<div style="flex:1;min-width:200px"><h2>${esc(p.full_name || p.email)}</h2>
+        <p>${esc(p.job_title || ROLE_LABEL[p.role] || '')} · ${esc(P[per][0])}${per !== 'all' ? ` (${range(P[per][1], P[per][2])})` : ''}</p></div>
+        ${boss && rows.length ? `<button class="btn btn-sm" id="copy">${icon('history')} Copy to next period</button>` : ''}${ring(sc, 78)}</div></div>
+      ${tiles(rows, who === me.id ? 'My score' : 'Score')}
+      ${rows.length ? `<div class="pf-goals">${rows.map(goalCard).join('')}</div>`
+        : `<div class="card"><div class="empty">${icon('award')}<div>${boss ? 'No goals for this period yet. Set the first one: for example “TikTok: 10,000 followers this month”.' : 'No goals have been set for you in this period yet.'}</div>${boss ? `<button class="btn btn-gold" id="first">${icon('plus')} New goal</button>` : ''}</div></div>`}`;
+    body.querySelector('#first')?.addEventListener('click', () => editGoal({ user_id: who }, load));
+    body.querySelector('#copy')?.addEventListener('click', () => copyNext(rows.filter(([g]) => g.status !== 'cancelled').map(([g, c]) => [g, c]), load));
+    body.querySelectorAll('.pf-goal').forEach((card) => {
+      const r = rows.find(([g]) => g.id === card.dataset.id); if (!r) return;
+      card.querySelector('[data-up]')?.addEventListener('click', () => updateProgress(r, load));
+      card.querySelector('[data-hist]')?.addEventListener('click', () => history(r, load));
+      card.querySelector('[data-edit]')?.addEventListener('click', () => editGoal(r[0], load));
+      card.querySelector('[data-del]')?.addEventListener('click', async () => {
+        if (!(await confirmBox('Delete goal', `Delete “${r[0].title}” and its progress history? To keep the record, edit it and set the status to Cancelled instead.`, 'Delete', true))) return;
+        const { error } = await db.from('staff_goals').delete().eq('id', r[0].id); if (error) return fail(error);
+        toast('Goal deleted'); load();
+      });
+    });
+  }
+
+  // ── exports ──
+  const label = () => (who === 'all' ? 'Team' : nameOf(who));
+  const fileBase = () => `goals-${label().toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${P[per][1] === '2000-01-01' ? 'all' : P[per][1]}`;
+  const goalRow = ([g, c]) => [nameOf(g.user_id), g.title, g.channel || '', CAT[g.category] || g.category, (MEASURE.find((m) => m[0] === g.measure) || [, ''])[1],
+    g.source === 'manual' ? Number(g.baseline || 0) : 0, Number(g.target), c.val, g.unit || '', Math.round(c.pct * 100), c.expected == null ? '' : Math.round(c.expected * 100),
+    ST_LABEL[c.st], g.period_start, g.period_end, c.left, c.perDay == null ? '' : Math.ceil(c.perDay * 10) / 10, c.projected == null ? '' : Math.round(c.projected), SRC_SHORT[g.source], g.weight || 1];
+  const byPerson = () => { const m = {}; for (const r of rows) (m[r[0].user_id] = m[r[0].user_id] || []).push(r); return Object.entries(m); };
+  async function exportXlsx(btn) {
+    btn.disabled = true;
+    try {
+      const { downloadXlsx } = await import('../fin.js');
+      await downloadXlsx(`${fileBase()}.xlsx`, [
+        ['Scorecard', [['Graceful Immigration Consultant Inc. — Goals & KPI scorecard'], [`${P[per][0]}${per !== 'all' ? `: ${P[per][1]} to ${P[per][2]}` : ''}`], [`Downloaded ${new Date().toLocaleString('en-CA')} by ${me.full_name || me.email}`], [],
+          ['Person', 'Score (0-100)', 'Goals', 'Achieved', 'On track', 'Behind', 'At risk / missed'],
+          ...byPerson().map(([u, l]) => [nameOf(u), score(l) ?? '', l.length, ...['achieved', 'on_track', 'behind'].map((s) => l.filter(([, c]) => c.st === s).length), l.filter(([, c]) => ['at_risk', 'missed'].includes(c.st)).length])], [26, 14, 8, 10, 10, 9, 15]],
+        ['Goals', [['Person', 'Goal', 'Channel', 'Category', 'Measure', 'Start value', 'Target', 'Current', 'Unit', 'Progress %', 'Expected by today %', 'Status', 'Period start', 'Period end', 'Days left', 'Needed per day', 'Projection at this pace', 'How measured', 'Importance'],
+          ...rows.map(goalRow)], [22, 30, 11, 15, 15, 11, 10, 10, 12, 10, 12, 11, 12, 12, 9, 12, 14, 26, 10]],
+        ['Progress history', [['Person', 'Goal', 'Date', 'Value', 'Note', 'Recorded by'],
+          ...rows.flatMap(([g, , ups]) => ups.map((u) => [nameOf(g.user_id), g.title, u.recorded_on, Number(u.value), u.note || '', nameOf(u.created_by)]))], [22, 30, 12, 12, 40, 20]],
+      ]);
+    } catch (err) { fail(err); }
+    btn.disabled = false;
+  }
+  async function exportPdf(btn) {
+    const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = 'Preparing…';
+    try {
+      const { pdfReport } = await import('../report-pdf.js');
+      const cnt = (s) => rows.filter(([, c]) => c.st === s).length, sc = score(rows);
+      const blocks = [{ type: 'kpis', items: [[who === 'all' ? 'Team score' : 'Score', sc == null ? '—' : `${sc} / 100`, 'weighted by importance'], ['Goals', String(rows.length)], ['Achieved', String(cnt('achieved'))],
+        ['On track', String(cnt('on_track'))], ['Behind', String(cnt('behind'))], ['At risk / missed', String(cnt('at_risk') + cnt('missed'))]] }];
+      for (const [u, l] of byPerson()) {
+        const s2 = score(l);
+        blocks.push({ type: 'heading', text: nameOf(u), sub: `Score ${s2 == null ? '—' : s2 + ' / 100'} · ${l.length} goal${l.length > 1 ? 's' : ''}` });
+        blocks.push({ type: 'progress', items: l.map(([g, c]) => ({ label: `${g.channel ? g.channel + ': ' : ''}${g.title}`, pct: c.pct, expected: ['achieved', 'upcoming', 'cancelled'].includes(c.st) ? null : c.expected,
+          value: `${num(c.val)} / ${num(c.goalTotal)}${g.unit ? ' ' + g.unit : ''} (${Math.round(c.pct * 100)}%)`, status: ST_LABEL[c.st], color: ST_COLOR[c.st] })) });
+      }
+      blocks.push({ type: 'heading', text: 'Goal details' });
+      blocks.push({ type: 'table', head: ['Person', 'Goal', 'Period', 'Start', 'Target', 'Now', '%', 'Status', 'Pace'], fontSize: 7.6,
+        body: rows.map(([g, c]) => [nameOf(g.user_id), `${g.channel ? g.channel + ': ' : ''}${g.title}${g.source !== 'manual' ? ' (counts itself)' : ''}`, `${g.period_start} to ${g.period_end}`,
+          g.source === 'manual' ? num(g.baseline) : '0', `${g.measure === 'max' ? 'max ' : g.measure === 'gain' ? '+' : ''}${num(g.target)} ${g.unit || ''}`, num(c.val), `${Math.round(c.pct * 100)}%`, ST_LABEL[c.st],
+          c.projected != null ? `-> ${num(Math.round(c.projected))}` : c.perDay ? `${num(Math.ceil(c.perDay * 10) / 10)}/day` : '']),
+        rowStyle: (i) => ({ textColor: { achieved: [6, 118, 71], at_risk: [180, 35, 24], missed: [180, 35, 24], behind: [147, 55, 13] }[rows[i][1].st] }) });
+      blocks.push({ type: 'text', text: 'Progress % compares the current value with the target. The thin line on each bar is where the goal should be today if progress were even across the period. "Pace" is where the goal ends up if the current speed continues. Goals marked "counts itself" are measured automatically from the dashboard records.' });
+      await pdfReport({ title: 'Goals & KPI Scorecard', subtitle: `${label()} · ${P[per][0]}${per !== 'all' ? ` (${range(P[per][1], P[per][2])})` : ''}`, file: `${fileBase()}.pdf`, by: me.full_name || me.email, blocks });
+    } catch (err) { fail(err); }
+    btn.disabled = false; btn.innerHTML = old;
+  }
+
+  sync(); load();
+}
+
+// ── New / edit goal ──
+export function editGoal(g0 = {}, after) {
+  const P = periods(), isNew = !g0.id;
+  const g = { category: 'growth', measure: 'total', source: 'manual', baseline: 0, weight: 1, status: 'active', period_start: P.month[1], period_end: P.month[2], ...g0 };
+  const opt = (list, v) => list.map(([k, l]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  modal({
+    title: isNew ? 'New goal' : 'Edit goal', wide: true,
+    body: `${isNew ? `<div class="pf-hint">Quick start:</div><div class="pf-tpl" id="tpl">${TEMPLATES.map((t, i) => `<button type="button" data-i="${i}">${t.channel ? `<b style="color:${CH[t.channel]}">●</b> ` : ''}${esc(t.k)}</button>`).join('')}</div>` : ''}
+      <div class="pf-g2"><div class="field"><label>Employee</label><select class="input" id="g_u">${staffList().map((s) => `<option value="${s.id}" ${s.id === g.user_id ? 'selected' : ''}>${esc(s.full_name || s.email)}</option>`).join('')}</select></div>
+        <div class="field"><label>Goal name</label><input class="input" id="g_t" value="${esc(g.title || '')}" placeholder="e.g. Grow TikTok followers" maxlength="200"></div></div>
+      <div class="pf-g3"><div class="field"><label>Category</label><select class="input" id="g_c">${opt(CATS, g.category)}</select></div>
+        <div class="field"><label>Channel / platform</label><select class="input" id="g_ch"><option value="">None</option>${opt(CHANNELS.map(([k]) => [k, k]), g.channel)}</select></div>
+        <div class="field"><label>Unit</label><input class="input" id="g_un" value="${esc(g.unit || '')}" placeholder="followers, videos, calls, %" maxlength="40"></div></div>
+      <div class="field"><label>How it is measured</label><select class="input" id="g_s">${opt(SRC, g.source)}</select></div>
+      <div class="pf-g3"><div class="field"><label>Target type</label><select class="input" id="g_m">${opt(MEASURE, g.measure)}</select></div>
+        <div class="field"><label>Target number</label><input class="input" id="g_tg" type="number" step="any" min="0" value="${g.target ?? ''}" placeholder="10000"></div>
+        <div class="field" id="g_bw"><label>Starting value (today)</label><input class="input" id="g_b" type="number" step="any" min="0" value="${g.baseline ?? 0}"></div></div>
+      <div class="pf-hint" id="g_mh"></div>
+      <div class="field"><label>Period</label><div class="seg" id="g_ps" style="margin-bottom:8px">${['month', 'next', 'quarter'].map((k) => `<button type="button" data-k="${k}">${P[k][0]}</button>`).join('')}<button type="button" data-k="custom">Custom dates</button></div>
+        <div style="display:flex;gap:8px;align-items:center"><input class="input" type="date" id="g_from" value="${g.period_start}"> to <input class="input" type="date" id="g_to" value="${g.period_end}"></div></div>
+      <div class="pf-g2"><div class="field"><label>Importance (weight in the score)</label><select class="input" id="g_w">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === (g.weight || 1) ? 'selected' : ''}>${['', 'Normal', 'Important', 'High', 'Very high', 'Top priority'][n]} (×${n})</option>`).join('')}</select></div>
+        ${isNew ? '<div></div>' : `<div class="field"><label>Status</label><select class="input" id="g_st">${opt([['active', 'Active (status follows the numbers)'], ['achieved', 'Mark as achieved'], ['missed', 'Mark as missed'], ['cancelled', 'Cancelled (not counted in the score)']], g.status)}</select></div>`}</div>
+      <div class="field"><label>Notes for the employee: what counts, how to report it</label><textarea class="input" id="g_d" rows="3" placeholder="e.g. Count followers on the business TikTok account (@gracefulimmigration). Update the number every Monday with a screenshot in Team Chat.">${esc(g.description || '')}</textarea></div>
+      <div class="pf-push" id="g_prev"></div>`,
+    onOpen: (m) => {
+      const $ = (s) => m.querySelector(s);
+      const syncPer = () => { const f = $('#g_from').value, t = $('#g_to').value, k = ['month', 'next', 'quarter'].find((x) => P[x][1] === f && P[x][2] === t) || 'custom'; m.querySelectorAll('#g_ps button').forEach((b) => b.classList.toggle('on', b.dataset.k === k)); };
+      const preview = () => {
+        const auto = $('#g_s').value !== 'manual'; $('#g_bw').style.display = auto ? 'none' : '';
+        const ms = $('#g_m').value, tg = $('#g_tg').value, b = Number($('#g_b').value || 0), un = $('#g_un').value, ch = $('#g_ch').value;
+        $('#g_mh').textContent = auto ? 'This goal counts itself from the dashboard records, so nobody has to type the number.' : ms === 'gain' ? `Example: starting at ${num(b)}, “grow by ${num(tg || 0)}” means the goal is reached at ${num(b + Number(tg || 0))}.`
+          : ms === 'max' ? 'Use for things that should stay low, e.g. “hours to reply to a lead: at most 4”.' : 'Example: “reach a total of 10,000 followers”. Put today’s follower count as the starting value so progress is measured from there.';
+        const who = staffList().find((s) => s.id === $('#g_u').value);
+        $('#g_prev').innerHTML = `<b>${esc(who?.full_name || 'Employee')}</b> will see: <b>${esc($('#g_t').value || 'Goal')}</b>: ${esc((MEASURE.find((x) => x[0] === ms) || [, ''])[1].toLowerCase())} <b>${num(tg || 0)}${un ? ' ' + esc(un) : ''}</b>${ch ? ` on ${esc(ch)}` : ''}, ${esc(range($('#g_from').value || P.month[1], $('#g_to').value || P.month[2]))}${!auto && b ? ` (starting at ${num(b)})` : ''}. ${auto ? 'Counted automatically.' : 'They update the number as it grows.'}`;
+        syncPer();
+      };
+      m.querySelectorAll('input,select,textarea').forEach((x) => x.addEventListener('input', preview));
+      $('#g_ps').onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k || k === 'custom') return; $('#g_from').value = P[k][1]; $('#g_to').value = P[k][2]; preview(); };
+      $('#tpl')?.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-i]'); if (!b) return; const t = TEMPLATES[+b.dataset.i];
+        m.querySelectorAll('#tpl button').forEach((x) => x.classList.toggle('on', x === b));
+        $('#g_t').value = t.title; $('#g_ch').value = t.channel || ''; $('#g_un').value = t.unit || ''; $('#g_c').value = t.category; $('#g_s').value = t.source || 'manual';
+        $('#g_m').value = 'total'; $('#g_tg').value = t.target ?? ''; $('#g_b').value = 0; preview(); (t.title ? $('#g_tg') : $('#g_t')).focus();
+      });
+      if (!g.user_id && staffList().length) $('#g_u').value = (staffList().find((s) => s.role === 'marketing') || staffList()[0]).id;
+      preview();
+    },
+    actions: [{ label: 'Cancel' }, { label: isNew ? 'Create goal' : 'Save', cls: 'btn-gold', onClick: async (m) => {
+      const v = (s) => m.querySelector(s)?.value ?? '';
+      const row = { user_id: v('#g_u'), title: v('#g_t').trim(), category: v('#g_c'), channel: v('#g_ch') || null, unit: v('#g_un').trim() || null, source: v('#g_s'), measure: v('#g_m'),
+        target: Number(v('#g_tg')), baseline: v('#g_s') === 'manual' ? Number(v('#g_b') || 0) : 0, period_start: v('#g_from'), period_end: v('#g_to'), weight: Number(v('#g_w')) || 1, description: v('#g_d').trim() || null };
+      if (!row.user_id) throw new Error('Choose the employee.');
+      if (!row.title) throw new Error('Give the goal a name.');
+      if (!v('#g_tg') || !(row.target >= 0)) throw new Error('Enter the target number.');
+      if (!row.period_start || !row.period_end || row.period_end < row.period_start) throw new Error('Check the period dates.');
+      if (!isNew) row.status = v('#g_st') || 'active';
+      if (isNew && row.source === 'manual') row.current = row.baseline;
+      const { error } = isNew ? await db.from('staff_goals').insert(row) : await db.from('staff_goals').update(row).eq('id', g.id);
+      if (error) throw error;
+      toast(isNew ? 'Goal created. The employee sees it on their dashboard.' : 'Goal saved');
+      after?.();
+    } }],
+  });
+}
+
+function updateProgress([g, c], after) {
+  modal({
+    title: `Update: ${g.title}`,
+    body: `<div class="pf-push" style="margin-bottom:12px">Target: <b>${g.measure === 'max' ? 'at most ' : ''}${num(c.goalTotal)}${g.unit ? ' ' + esc(g.unit) : ''}</b> by ${fmtDate(g.period_end)} · now <b>${num(c.val)}</b> (${Math.round(c.pct * 100)}%)</div>
+      <div class="pf-g2"><div class="field"><label>New total ${g.unit ? `(${esc(g.unit)})` : ''}</label><input class="input" id="u_v" type="number" step="any" min="0" value="${c.val}"></div>
+        <div class="field"><label>Date</label><input class="input" id="u_d" type="date" value="${abDate()}" max="${abDate()}"></div></div>
+      <div class="field"><label>Note (optional)</label><input class="input" id="u_n" maxlength="1000" placeholder="e.g. Video on study permits went viral (85k views)"></div>
+      <div class="pf-hint">Enter the full number as it is now (e.g. total followers), not just what was added.</div>`,
+    actions: [{ label: 'Cancel' }, { label: 'Save progress', cls: 'btn-gold', onClick: async (m) => {
+      const value = Number(m.querySelector('#u_v').value);
+      if (m.querySelector('#u_v').value === '' || !(value >= 0)) throw new Error('Enter the number.');
+      const { error } = await db.from('goal_updates').insert({ goal_id: g.id, value, recorded_on: m.querySelector('#u_d').value || abDate(), note: m.querySelector('#u_n').value.trim() || null, created_by: state.profile.id });
+      if (error) throw error;
+      const nc = calc({ ...g, current: value });
+      toast(nc.pct >= 1 && c.pct < 1 ? '🎉 Goal achieved! Great work.' : 'Progress saved');
+      after?.();
+    } }],
+  });
+}
+
+function history([g, , ups], after) {
+  const boss = can('staff.manage');
+  modal({
+    title: `History: ${g.title}`,
+    body: ups.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Date</th><th>Value</th><th>Change</th><th>Note</th><th>By</th><th></th></tr></thead><tbody>
+      ${ups.slice().reverse().map((u, i, a) => { const prev = a[i + 1], d = prev ? Number(u.value) - Number(prev.value) : null;
+        return `<tr><td>${fmtDate(u.recorded_on)}</td><td><b>${num(u.value)}</b></td><td style="color:${d > 0 ? '#067647' : d < 0 ? '#B42318' : '#667085'}">${d == null ? '' : (d > 0 ? '+' : '') + num(d)}</td><td>${esc(u.note || '')}</td><td>${esc(nameOf(u.created_by))}</td>
+          <td>${boss || u.created_by === state.profile.id ? `<button class="btn btn-sm btn-ghost" data-del="${u.id}" title="Delete">${icon('trash')}</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`
+      : '<div class="empty">No updates yet.</div>',
+    onOpen: (m) => m.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+      const { error } = await db.from('goal_updates').delete().eq('id', b.dataset.del); if (error) return fail(error);
+      b.closest('tr').remove(); toast('Update deleted'); after?.();
+    }),
+  });
+}
+
+async function copyNext(list, after) {
+  if (!list.length) return;
+  const nxt = ([g]) => { const s = addDays(g.period_end, 1), full = g.period_start.endsWith('-01') && g.period_end === monthEnd(g.period_start);
+    return [s, full ? monthEnd(addDays(s, (days(g.period_start, g.period_end) > 40 ? 70 : 0))) : addDays(s, days(g.period_start, g.period_end))]; };
+  const [s, e] = nxt(list[0]);
+  if (!(await confirmBox('Copy goals to the next period', `Copy ${list.length} goal${list.length > 1 ? 's' : ''} to ${range(s, e)}? Manual goals start from their current number. You can change the targets afterwards.`, 'Copy goals'))) return;
+  const rows = list.map(([g, c]) => { const [ps, pe] = nxt([g]); const b = g.source === 'manual' ? c.val : 0;
+    return { user_id: g.user_id, title: g.title, description: g.description, category: g.category, channel: g.channel, unit: g.unit, measure: g.measure, source: g.source,
+      baseline: b, current: g.source === 'manual' ? b : null, target: g.target, weight: g.weight, period_start: ps, period_end: pe }; });
+  const { error } = await db.from('staff_goals').insert(rows); if (error) return fail(error);
+  toast(`${rows.length} goal${rows.length > 1 ? 's' : ''} copied. Open the next period to adjust the targets.`); after?.();
+}
+
+/** Compact “My goals” + “Next meeting” cards for the home dashboard and the Marketing page. */
+export async function perfStrip(host) {
+  if (!host) return;
+  try {
+    const me = state.profile, P = periods(), t = abDate();
+    const [rows, mt] = await Promise.all([loadGoals({ from: t, to: t, user: me.id }),
+      db.from('meeting_attendees').select('read_at, meetings!inner(id, title, starts_at, status, join_url)').eq('user_id', me.id).eq('meetings.status', 'published').gte('meetings.starts_at', new Date(Date.now() - 3600e3).toISOString()).limit(20)]);
+    const next = (mt.data || []).map((r) => ({ ...r.meetings, read_at: r.read_at })).sort((a, b) => (a.starts_at < b.starts_at ? -1 : 1))[0];
+    if (!rows.length && !next) { host.innerHTML = ''; return; }
+    const sc = score(rows);
+    host.innerHTML = `<div class="pf-2col" style="margin-bottom:18px">
+      <div class="card"><div class="card-h"><h3>${icon('award')} My goals · ${esc(P.month[0].toLowerCase())}</h3><a href="#/goals" class="btn btn-sm">Open ${icon('arrowr')}</a></div><div class="card-b" style="display:flex;gap:18px;align-items:center">
+        ${rows.length ? `${ring(sc, 74)}<div class="pf-mini" style="flex:1;min-width:0">${rows.slice(0, 5).map(([g, c]) => `<div><span>${g.channel ? `<b style="color:${CH[g.channel] || '#0B2A5C'}">${esc(g.channel)}</b> · ` : ''}${esc(g.title)} <small style="color:#667085">${num(c.val)} / ${num(c.goalTotal)}</small></span><b style="text-align:right;color:${ST_COLOR[c.st]}">${Math.round(c.pct * 100)}%</b>${bar(g, c)}</div>`).join('')}</div>`
+          : '<div style="color:#667085">No goals set for this month yet.</div>'}</div></div>
+      <div class="card"><div class="card-h"><h3>${icon('calendar')} Next meeting</h3><a href="#/meetings" class="btn btn-sm">Meetings ${icon('arrowr')}</a></div><div class="card-b">
+        ${next ? `<a href="#/meetings/${next.id}" style="display:flex;gap:14px;align-items:center;color:inherit"><span class="pf-date"><small>${new Date(next.starts_at).toLocaleDateString('en-CA', { month: 'short', timeZone: 'America/Edmonton' }).toUpperCase()}</small><b>${new Date(next.starts_at).toLocaleDateString('en-CA', { day: 'numeric', timeZone: 'America/Edmonton' })}</b></span>
+          <span style="min-width:0"><b style="color:#0B2A5C;display:block">${esc(next.title)}</b><small style="color:#667085">${new Date(next.starts_at).toLocaleString('en-CA', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Edmonton' })} Alberta time</small>
+          ${next.read_at ? '<br><small style="color:#067647">✓ Agenda read</small>' : '<br><span class="pf-st behind">New agenda: please read</span>'}</span></a>` : '<div style="color:#667085">No upcoming meetings.</div>'}</div></div></div>`;
+  } catch { host.innerHTML = ''; }
+}

@@ -66,6 +66,7 @@ export async function render(el) {
       <div class="seg" id="per">${Object.entries(P).map(([k, [l]]) => `<button data-k="${k}">${l}</button>`).join('')}<button data-k="custom">Custom</button></div>
       <span id="range" style="display:flex;gap:6px;align-items:center"><input class="input" type="date" id="from" style="max-width:160px"> to <input class="input" type="date" id="to" style="max-width:160px"></span>
       <div class="grow"></div>
+      <a class="btn" href="#/activity-log">${icon('pulse')} ${boss ? 'Staff activity (every click)' : 'My click history'}</a>
       <button class="btn btn-gold" id="xl">${icon('file')} Download Excel</button>
       ${boss ? `<button class="btn" id="xlAll">${icon('users')} Whole team (Excel)</button>` : ''}</div>
     <div class="alert info">Only <b>active</b> time is counted: the dashboard is on screen and in front, and you moved, clicked, scrolled or typed in the last 5 minutes. Minimized, another tab or app, or away from the keyboard is not counted. ${boss ? 'You can see everyone; each staff member sees only their own.' : 'You see only your own record. The owner can also see it.'}</div>

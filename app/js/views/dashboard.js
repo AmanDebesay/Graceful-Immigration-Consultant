@@ -126,6 +126,7 @@ export async function render(el, _params, ctx) {
       </div>
     </div>
 
+    <div id="dkPerf"></div>
     ${crm ? `<div class="dk-row r3">
       <div class="dk-card"><div class="dk-h">${H3('layers', 'Case Types')}<small>All cases</small></div>
         <div class="donut-wrap"><div class="donut" style="background:conic-gradient(${stops})"><div><b>${K.length}</b><span>${K.length === 1 ? 'Case' : 'Cases'}</span></div></div>
@@ -177,6 +178,7 @@ export async function render(el, _params, ctx) {
       <a class="dk-banner" href="../public/index.html" target="_blank" rel="noopener"><div><h3>Guiding<br>Brighter Futures</h3><p>Immigration solutions for individuals, families and businesses.</p></div><span>${icon('arrowr')}</span></a>
     </div>` : ''}`;
 
+  import('./goals.js').then((g) => g.perfStrip(el.querySelector('#dkPerf'))).catch(() => {});
   el.querySelector('#bookC')?.addEventListener('click', () => editAppointment({ kind: 'consultation', title: 'Initial consultation' }));
   el.querySelector('#addAppt')?.addEventListener('click', () => editAppointment());
   el.querySelector('#addDoc')?.addEventListener('click', () => editKeyDate());
