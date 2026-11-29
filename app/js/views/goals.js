@@ -12,28 +12,68 @@ const GRAD = { TikTok: ['#25F4EE', '#FE2C55'], YouTube: ['#FF5A4F', '#C4120A'], 
 const CATS = [['growth', 'Audience growth'], ['content', 'Content'], ['leads', 'Leads & calls'], ['sales', 'Sales'], ['clients', 'Client service'],
   ['quality', 'Quality'], ['learning', 'Learning'], ['admin', 'Admin & time'], ['other', 'Other']];
 const CAT = Object.fromEntries(CATS);
-const SRC = [['manual', 'Entered by the employee (they update the number)'], ['posts_published', 'Counts itself: posts marked Posted in the Marketing content plan'],
-  ['new_followers', 'Counts itself: “new followers” added up from posts in the Marketing plan'], ['social_calls', 'Counts itself: calls from social media in the Call Log'],
-  ['calls_logged', 'Counts itself: calls this person logged in the Call Log'], ['tasks_done', 'Counts itself: tasks this person completed'],
-  ['active_hours', 'Counts itself: this person’s active hours in the dashboard'], ['consults_paid', 'Counts itself: paid consultations booked online (whole business)']];
-const SRC_SHORT = { manual: 'Updated by hand', posts_published: 'Marketing plan: posts', new_followers: 'Marketing plan: followers', social_calls: 'Call Log: social media calls',
-  calls_logged: 'Call Log: calls logged', tasks_done: 'Tasks completed', active_hours: 'Work Time: active hours', consults_paid: 'Online bookings: paid' };
+const SRC = [['manual', 'The employee updates the number'],
+  ['client_calls', 'Counts itself: calls to clients logged on their file (Log activity → Call)'], ['emails_sent', 'Counts itself: emails to clients logged on their file'],
+  ['tasks_done', 'Counts itself: tasks they completed'], ['tasks_assigned', 'Counts itself: tasks they assigned to someone else'],
+  ['checklists_done', 'Counts itself: document checklists they finished (approved)'], ['deadlines_met', 'Counts itself: deadlines done on or before the due date'],
+  ['cases_submitted', 'Counts itself: applications assigned to them marked Submitted'], ['cases_opened', 'Counts itself: new client files opened'],
+  ['invoices_sent', 'Counts itself: invoices they sent'], ['payments_recorded', 'Counts itself: payments they recorded'], ['expenses_recorded', 'Counts itself: expenses they recorded'],
+  ['calls_logged', 'Counts itself: calls they logged in the Call Log'], ['active_hours', 'Counts itself: their active hours in the dashboard'],
+  ['posts_published', 'Counts itself: posts marked Posted in the Marketing plan'], ['new_followers', 'Counts itself: new followers added up from posts in the Marketing plan'],
+  ['social_calls', 'Counts itself: calls from social media in the Call Log'], ['consults_paid', 'Counts itself: paid consultations booked online (whole business)']];
+const SRC_SHORT = { manual: 'Updated by hand', client_calls: 'Client calls logged', emails_sent: 'Client emails logged', tasks_done: 'Tasks completed', tasks_assigned: 'Tasks assigned to others',
+  checklists_done: 'Checklists approved', deadlines_met: 'Deadlines met on time', cases_submitted: 'Applications submitted', cases_opened: 'Files opened', invoices_sent: 'Invoices sent',
+  payments_recorded: 'Payments recorded', expenses_recorded: 'Expenses recorded', calls_logged: 'Call Log: calls logged', active_hours: 'Work Time: active hours',
+  posts_published: 'Marketing plan: posts', new_followers: 'Marketing plan: followers', social_calls: 'Call Log: social media calls', consults_paid: 'Online bookings: paid' };
 const MEASURE = [['total', 'Reach a total of'], ['gain', 'Grow by'], ['max', 'Stay at or below']];
 export const ST_LABEL = { achieved: 'Achieved', on_track: 'On track', behind: 'Behind', at_risk: 'At risk', missed: 'Missed', cancelled: 'Cancelled', upcoming: 'Starts soon' };
 const ST_COLOR = { achieved: '#12B76A', on_track: '#2F64C4', behind: '#F79009', at_risk: '#F04438', missed: '#F04438', cancelled: '#98A2B3', upcoming: '#98A2B3' };
-const TEMPLATES = [
-  { k: 'TikTok followers', title: 'Grow TikTok followers', channel: 'TikTok', unit: 'followers', category: 'growth', target: 10000 },
-  { k: 'YouTube subscribers', title: 'Grow YouTube subscribers', channel: 'YouTube', unit: 'subscribers', category: 'growth', target: 5000 },
-  { k: 'Instagram followers', title: 'Grow Instagram followers', channel: 'Instagram', unit: 'followers', category: 'growth', target: 5000 },
-  { k: 'Facebook followers', title: 'Grow Facebook page followers', channel: 'Facebook', unit: 'followers', category: 'growth', target: 5000 },
-  { k: 'Videos published', title: 'Publish edited videos', unit: 'videos', category: 'content', source: 'posts_published', target: 12 },
-  { k: 'Calls from social media', title: 'Calls from social media', unit: 'calls', category: 'leads', source: 'social_calls', target: 150 },
-  { k: 'Paid consultations', title: 'Paid consultations booked online', unit: 'consultations', category: 'sales', source: 'consults_paid', target: 20 },
-  { k: 'Views', title: 'Total video views', unit: 'views', category: 'growth', target: 100000 },
-  { k: 'Tasks completed', title: 'Complete assigned tasks', unit: 'tasks', category: 'admin', source: 'tasks_done', target: 40 },
-  { k: 'Active hours', title: 'Active hours in the dashboard', unit: 'hours', category: 'admin', source: 'active_hours', target: 80 },
-  { k: 'Custom KPI', title: '', unit: '', category: 'other', target: null },
-];
+// Suggested goals for each role: what that person is responsible for. ico = icon, d = what the employee is asked to do.
+const G = (title, unit, target, source, category, ico, d, extra = {}) => ({ title, unit, target, source, category, ico, d, ...extra });
+const ROLE_GOALS = {
+  assistant: ['Office assistant', [
+    G('Call clients for missing documents', 'calls', 60, 'client_calls', 'clients', 'phone', 'Call clients whose files are missing documents. Log every call on the client’s file (Log activity → Call) so it counts.'),
+    G('Follow-up emails to clients', 'emails', 40, 'emails_sent', 'clients', 'mail', 'Send reminders and updates from the client’s file so they are logged.'),
+    G('Assign tasks to the team', 'tasks', 20, 'tasks_assigned', 'admin', 'users', 'Turn calls, emails and requests into tasks for the right person, with a due date.'),
+    G('Complete my tasks', 'tasks', 40, 'tasks_done', 'admin', 'checksq', 'Finish the tasks assigned to you and tick them done.'),
+    G('Answer and log incoming calls', 'calls', 100, 'calls_logged', 'leads', 'phone', 'Log every incoming call in the Call Log with who called and why.'),
+    G('Document checklists completed', 'checklists', 8, 'checklists_done', 'clients', 'clipboard', 'Collect and check the documents on the checklists assigned to you.'),
+    G('New client files opened', 'files', 5, 'cases_opened', 'clients', 'folder', 'Open the client file and case as soon as a client signs.'),
+  ]],
+  case_manager: ['Case manager', [
+    G('Applications submitted', 'applications', 6, 'cases_submitted', 'clients', 'briefcase', 'Submit complete applications and mark the case Submitted.'),
+    G('Document checklists completed', 'checklists', 10, 'checklists_done', 'clients', 'clipboard', 'Finish the document checklists assigned to you.'),
+    G('Deadlines met on time', 'deadlines', 15, 'deadlines_met', 'quality', 'clock', 'Complete each deadline on or before its due date.'),
+    G('Client update calls', 'calls', 40, 'client_calls', 'clients', 'phone', 'Call clients with updates. Log each call on the client’s file.'),
+    G('Complete my tasks', 'tasks', 40, 'tasks_done', 'admin', 'checksq', 'Finish the tasks assigned to you and tick them done.'),
+  ]],
+  bookkeeper: ['Bookkeeper', [
+    G('Invoices sent', 'invoices', 30, 'invoices_sent', 'sales', 'file', 'Invoice every completed service within 2 days.'),
+    G('Payments recorded', 'payments', 30, 'payments_recorded', 'sales', 'dollar', 'Record every payment received the same day.'),
+    G('Expenses recorded', 'expenses', 50, 'expenses_recorded', 'admin', 'briefcase', 'Record expenses with their receipts.'),
+    G('Follow up unpaid invoices', 'calls', 20, 'client_calls', 'sales', 'phone', 'Call clients with overdue invoices. Log each call on the client’s file.'),
+    G('Month-end reconciliation done', 'months', 1, 'manual', 'quality', 'checksq', 'Reconcile the bank and trust accounts and sign off the month in Weekly Report.'),
+  ]],
+  marketing: ['Marketing & social media', [
+    G('Grow TikTok followers', 'followers', 10000, 'manual', 'growth', 'trend', 'Update the follower count every Monday.', { channel: 'TikTok' }),
+    G('Grow YouTube subscribers', 'subscribers', 5000, 'manual', 'growth', 'trend', 'Update the subscriber count every Monday.', { channel: 'YouTube' }),
+    G('Grow Instagram followers', 'followers', 5000, 'manual', 'growth', 'trend', 'Update the follower count every Monday.', { channel: 'Instagram' }),
+    G('Grow Facebook followers', 'followers', 5000, 'manual', 'growth', 'trend', 'Update the follower count every Monday.', { channel: 'Facebook' }),
+    G('Publish edited videos', 'videos', 12, 'posts_published', 'content', 'video', 'Mark each video Posted in the Marketing content plan (after RCIC approval).'),
+    G('Calls from social media', 'calls', 150, 'social_calls', 'leads', 'phone', 'Counted from the Call Log where the caller found us on social media.'),
+    G('Total video views', 'views', 100000, 'manual', 'growth', 'bars', 'Add up the views from all platforms every Monday.'),
+  ]],
+  rcic: ['RCIC', [
+    G('Paid consultations', 'consultations', 20, 'consults_paid', 'sales', 'calendar', 'Paid consultations booked online.'),
+    G('Applications submitted', 'applications', 8, 'cases_submitted', 'clients', 'briefcase', 'Applications reviewed, signed and submitted.'),
+    G('New retained files', 'files', 6, 'cases_opened', 'sales', 'folder', 'New client files opened after a signed retainer.'),
+    G('Deadlines met on time', 'deadlines', 15, 'deadlines_met', 'quality', 'clock', 'Every deadline done on or before its due date.'),
+  ]],
+};
+ROLE_GOALS.owner = ['Owner', [...ROLE_GOALS.rcic[1], G('Calls from social media', 'calls', 150, 'social_calls', 'leads', 'phone', 'Leads from social media in the Call Log.')]];
+const ANY_GOALS = [G('Complete my tasks', 'tasks', 40, 'tasks_done', 'admin', 'checksq', 'Finish the tasks assigned to you and tick them done.'),
+  G('Active hours in the dashboard', 'hours', 120, 'active_hours', 'admin', 'clock', 'Active working time in the dashboard.')];
+const roleGoals = (p) => ROLE_GOALS[p?.role] || ['Team member', ANY_GOALS];
 
 // ── dates (Alberta) ──
 const D = (s) => new Date(s + 'T12:00:00');
@@ -290,69 +330,90 @@ export async function render(el) {
   sync(); load();
 }
 
-// ── New / edit goal ──
+// ── New / edit goal: simple, based on the person's role ──
 export function editGoal(g0 = {}, after) {
   const P = periods(), isNew = !g0.id, boss = can('staff.manage');
-  const g = { kind: boss ? 'standard' : 'personal', category: 'growth', measure: 'total', source: 'manual', baseline: 0, weight: 1, status: 'active', period_start: P.month[1], period_end: P.month[2], ...g0 };
+  const g = { kind: boss ? 'standard' : 'personal', category: 'other', measure: 'total', source: 'manual', baseline: 0, weight: 1, status: 'active', period_start: P.month[1], period_end: P.month[2], ...g0 };
+  const team = boss ? staffList() : [state.profile];
+  if (!g.user_id) g.user_id = (team.find((s) => s.role === 'marketing') || team.find((s) => s.id !== state.profile.id) || team[0])?.id;
   const opt = (list, v) => list.map(([k, l]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  let tpls = [];
   modal({
-    title: isNew ? 'New goal' : 'Edit goal', wide: true,
-    body: `${isNew ? `<div class="pf-hint">Quick start:</div><div class="pf-tpl" id="tpl">${TEMPLATES.map((t, i) => `<button type="button" data-i="${i}">${t.channel ? `<b style="color:${CH[t.channel]}">●</b> ` : ''}${esc(t.k)}</button>`).join('')}</div>` : ''}
-      <div class="pf-g2"><div class="field" ${boss ? '' : 'style="display:none"'}><label>Employee</label><select class="input" id="g_u">${(boss ? staffList() : [state.profile]).map((s) => `<option value="${s.id}" ${s.id === g.user_id ? 'selected' : ''}>${esc(s.full_name || s.email)}</option>`).join('')}</select></div>
-        <div class="field"><label>Goal name</label><input class="input" id="g_t" value="${esc(g.title || '')}" placeholder="e.g. Grow TikTok followers" maxlength="200"></div></div>
-      <div class="pf-g3"><div class="field"><label>Category</label><select class="input" id="g_c">${opt(CATS, g.category)}</select></div>
-        <div class="field"><label>Channel / platform</label><select class="input" id="g_ch"><option value="">None</option>${opt(CHANNELS.map(([k]) => [k, k]), g.channel)}</select></div>
-        <div class="field"><label>Unit</label><input class="input" id="g_un" value="${esc(g.unit || '')}" placeholder="followers, videos, calls, %" maxlength="40"></div></div>
-      <div class="field"><label>How it is measured</label><select class="input" id="g_s">${opt(SRC, g.source)}</select></div>
-      <div class="pf-g3"><div class="field"><label>Target type</label><select class="input" id="g_m">${opt(MEASURE, g.measure)}</select></div>
-        <div class="field"><label>Target number</label><input class="input" id="g_tg" type="number" step="any" min="0" value="${g.target ?? ''}" placeholder="10000"></div>
-        <div class="field" id="g_bw"><label>Starting value (today)</label><input class="input" id="g_b" type="number" step="any" min="0" value="${g.baseline ?? 0}"></div></div>
-      <div class="pf-hint" id="g_mh"></div>
-      <div class="field"><label>Period</label><div class="seg" id="g_ps" style="margin-bottom:8px">${['month', 'next', 'quarter'].map((k) => `<button type="button" data-k="${k}">${P[k][0]}</button>`).join('')}<button type="button" data-k="custom">Custom dates</button></div>
-        <div style="display:flex;gap:8px;align-items:center"><input class="input" type="date" id="g_from" value="${g.period_start}"> to <input class="input" type="date" id="g_to" value="${g.period_end}"></div></div>
-      ${boss ? `<div class="field"><label>Goal type</label><select class="input" id="g_k">${opt([['standard', 'Standard: what I expect (counts in their score)'], ['personal', 'Personal goal (their own)']], g.kind)}</select></div>` : '<div class="pf-hint">This is your own personal goal. You can change or delete it any time; the owner can see it.</div>'}
-      <div class="pf-g2"><div class="field"><label>Importance (weight in the score)</label><select class="input" id="g_w">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === (g.weight || 1) ? 'selected' : ''}>${['', 'Normal', 'Important', 'High', 'Very high', 'Top priority'][n]} (×${n})</option>`).join('')}</select></div>
-        ${isNew ? '<div></div>' : `<div class="field"><label>Status</label><select class="input" id="g_st">${opt([['active', 'Active (status follows the numbers)'], ['achieved', 'Mark as achieved'], ['missed', 'Mark as missed'], ['cancelled', 'Cancelled (not counted in the score)']], g.status)}</select></div>`}</div>
-      <div class="field"><label>Notes for the employee: what counts, how to report it</label><textarea class="input" id="g_d" rows="3" placeholder="e.g. Count followers on the business TikTok account (@gracefulimmigration). Update the number every Monday with a screenshot in Team Chat.">${esc(g.description || '')}</textarea></div>
-      <div class="pf-push" id="g_prev"></div>`,
+    title: isNew ? (boss ? 'New goal' : 'Add my own goal') : 'Edit goal', wide: true,
+    body: `<div class="gf">
+      ${boss ? `<div class="gf-who"><label>For</label><select class="input" id="g_u">${opt(team.map((s) => [s.id, `${s.full_name || s.email}${s.job_title ? ' · ' + s.job_title : ''}`]), g.user_id)}</select><span class="gf-role" id="g_role"></span></div>`
+        : `<input type="hidden" id="g_u" value="${state.profile.id}">`}
+      ${isNew ? `<div class="gf-step">1 · Pick a goal for this role <small>or write your own below</small></div><div class="gf-tpls" id="tpl"></div>` : ''}
+      <div class="gf-step">${isNew ? '2 · ' : ''}The goal</div>
+      <div class="gf-main">
+        <div class="field gf-title"><label>Goal</label><input class="input" id="g_t" value="${esc(g.title || '')}" placeholder="e.g. Call clients for missing documents" maxlength="200"></div>
+        <div class="field gf-target"><label>Target</label><div class="gf-num"><input class="input" id="g_tg" type="number" step="any" min="0" value="${g.target ?? ''}" placeholder="60"><input class="input" id="g_un" value="${esc(g.unit || '')}" placeholder="calls" maxlength="40" title="Unit"></div></div>
+      </div>
+      <div class="field"><label>Period</label><div class="seg" id="g_ps">${['month', 'next', 'quarter'].map((k) => `<button type="button" data-k="${k}">${P[k][0]}</button>`).join('')}<button type="button" data-k="custom">Custom dates</button></div>
+        <div id="g_dates" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input class="input" type="date" id="g_from" value="${g.period_start}"> to <input class="input" type="date" id="g_to" value="${g.period_end}"></div></div>
+      <div class="gf-how" id="g_how"></div>
+      <div class="field" id="g_bw"><label>Number today (starting point)</label><input class="input" id="g_b" type="number" step="any" min="0" value="${g.baseline ?? 0}" style="max-width:220px"></div>
+      <div class="field"><label>What to do, and how it is counted</label><textarea class="input" id="g_d" rows="2" placeholder="e.g. Call every client with missing documents. Log each call on the client’s file.">${esc(g.description || '')}</textarea></div>
+      <details class="gf-more"${isNew ? '' : ''}><summary>${icon('settings')} More options</summary><div class="gf-more-b">
+        <div class="pf-g3"><div class="field"><label>Counted by</label><select class="input" id="g_s">${opt(SRC, g.source)}</select></div>
+          <div class="field"><label>Target type</label><select class="input" id="g_m">${opt(MEASURE, g.measure)}</select></div>
+          <div class="field"><label>Importance</label><select class="input" id="g_w">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === (g.weight || 1) ? 'selected' : ''}>${['', 'Normal', 'Important', 'High', 'Very high', 'Top priority'][n]} (×${n})</option>`).join('')}</select></div></div>
+        <div class="pf-g3"><div class="field"><label>Category</label><select class="input" id="g_c">${opt(CATS, g.category)}</select></div>
+          <div class="field"><label>Channel (social media)</label><select class="input" id="g_ch"><option value="">None</option>${opt(CHANNELS.map(([k]) => [k, k]), g.channel)}</select></div>
+          ${boss ? `<div class="field"><label>Goal type</label><select class="input" id="g_k">${opt([['standard', 'Standard: what I expect (in the score)'], ['personal', 'Personal (their own)']], g.kind)}</select></div>` : '<div></div>'}</div>
+        ${isNew ? '' : `<div class="field" style="max-width:320px"><label>Status</label><select class="input" id="g_st">${opt([['active', 'Active (follows the numbers)'], ['achieved', 'Mark as achieved'], ['missed', 'Mark as missed'], ['cancelled', 'Cancelled (not in the score)']], g.status)}</select></div>`}
+      </div></details>
+      <div class="pf-push" id="g_prev"></div></div>`,
     onOpen: (m) => {
       const $ = (s) => m.querySelector(s);
-      const syncPer = () => { const f = $('#g_from').value, t = $('#g_to').value, k = ['month', 'next', 'quarter'].find((x) => P[x][1] === f && P[x][2] === t) || 'custom'; m.querySelectorAll('#g_ps button').forEach((b) => b.classList.toggle('on', b.dataset.k === k)); };
+      const person = () => team.find((s) => s.id === $('#g_u').value) || state.profile;
+      const drawTpls = () => {
+        if (!$('#tpl')) return;
+        const [label, list] = roleGoals(person());
+        tpls = [...list, G('Custom goal', '', null, 'manual', 'other', 'edit', '')];
+        if ($('#g_role')) $('#g_role').textContent = `${label} goals`;
+        $('#tpl').innerHTML = tpls.map((t, i) => `<button type="button" class="gf-tpl" data-i="${i}"><span class="gf-ti">${icon(t.ico)}</span><span><b>${esc(t.title)}</b>
+          <small>${t.target ? `${num(t.target)} ${esc(t.unit)} / month` : 'Write your own'}${t.source !== 'manual' ? ' · <em>counts itself</em>' : ''}</small></span></button>`).join('');
+      };
+      const syncPer = () => { const f = $('#g_from').value, t = $('#g_to').value, k = ['month', 'next', 'quarter'].find((x) => P[x][1] === f && P[x][2] === t) || 'custom';
+        m.querySelectorAll('#g_ps button').forEach((b) => b.classList.toggle('on', b.dataset.k === k)); $('#g_dates').style.display = k === 'custom' ? 'flex' : 'none'; };
       const preview = () => {
-        const auto = $('#g_s').value !== 'manual'; $('#g_bw').style.display = auto ? 'none' : '';
-        const ms = $('#g_m').value, tg = $('#g_tg').value, b = Number($('#g_b').value || 0), un = $('#g_un').value, ch = $('#g_ch').value;
-        $('#g_mh').textContent = auto ? 'This goal counts itself from the dashboard records, so nobody has to type the number.' : ms === 'gain' ? `Example: starting at ${num(b)}, “grow by ${num(tg || 0)}” means the goal is reached at ${num(b + Number(tg || 0))}.`
-          : ms === 'max' ? 'Use for things that should stay low, e.g. “hours to reply to a lead: at most 4”.' : 'Example: “reach a total of 10,000 followers”. Put today’s follower count as the starting value so progress is measured from there.';
-        const who = staffList().find((s) => s.id === $('#g_u').value);
-        $('#g_prev').innerHTML = `<b>${esc(who?.full_name || 'Employee')}</b> will see: <b>${esc($('#g_t').value || 'Goal')}</b>: ${esc((MEASURE.find((x) => x[0] === ms) || [, ''])[1].toLowerCase())} <b>${num(tg || 0)}${un ? ' ' + esc(un) : ''}</b>${ch ? ` on ${esc(ch)}` : ''}, ${esc(range($('#g_from').value || P.month[1], $('#g_to').value || P.month[2]))}${!auto && b ? ` (starting at ${num(b)})` : ''}. ${auto ? 'Counted automatically.' : 'They update the number as it grows.'}`;
+        const src = $('#g_s').value, auto = src !== 'manual', ms = $('#g_m').value, tg = $('#g_tg').value, un = $('#g_un').value.trim(), b = Number($('#g_b').value || 0);
+        $('#g_bw').style.display = auto || ms === 'max' ? 'none' : '';
+        $('#g_how').innerHTML = auto ? `<span class="pf-auto">${icon('sparkle')} Counts itself</span> ${esc((SRC.find((x) => x[0] === src) || [, ''])[1].replace(/^Counts itself: /, ''))}. Nobody has to type the number.`
+          : `${icon('edit')} ${boss && person().id !== state.profile.id ? esc(first(person())) + ' updates' : 'You update'} the number with “Update progress”.`;
+        const per = range($('#g_from').value || P.month[1], $('#g_to').value || P.month[2]);
+        $('#g_prev').innerHTML = `<b>${esc(person().full_name || 'Employee')}</b> will see: <b>${esc($('#g_t').value || 'Goal')}</b> · ${ms === 'max' ? 'at most ' : ms === 'gain' ? 'grow by ' : ''}<b>${num(tg || 0)}${un ? ' ' + esc(un) : ''}</b> · ${esc(per)}${!auto && b && ms !== 'max' ? ` (starting at ${num(b)})` : ''}`;
         syncPer();
       };
+      const first = (p) => (p.full_name || '').split(' ')[0] || 'They';
       m.querySelectorAll('input,select,textarea').forEach((x) => x.addEventListener('input', preview));
-      $('#g_ps').onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k || k === 'custom') return; $('#g_from').value = P[k][1]; $('#g_to').value = P[k][2]; preview(); };
+      $('#g_u').addEventListener?.('change', () => { drawTpls(); preview(); });
+      $('#g_ps').onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return; if (k === 'custom') { $('#g_dates').style.display = 'flex'; m.querySelectorAll('#g_ps button').forEach((b) => b.classList.toggle('on', b.dataset.k === k)); return; }
+        $('#g_from').value = P[k][1]; $('#g_to').value = P[k][2]; preview(); };
       $('#tpl')?.addEventListener('click', (e) => {
-        const b = e.target.closest('[data-i]'); if (!b) return; const t = TEMPLATES[+b.dataset.i];
-        m.querySelectorAll('#tpl button').forEach((x) => x.classList.toggle('on', x === b));
-        $('#g_t').value = t.title; $('#g_ch').value = t.channel || ''; $('#g_un').value = t.unit || ''; $('#g_c').value = t.category; $('#g_s').value = t.source || 'manual';
-        $('#g_m').value = 'total'; $('#g_tg').value = t.target ?? ''; $('#g_b').value = 0; preview(); (t.title ? $('#g_tg') : $('#g_t')).focus();
+        const b = e.target.closest('[data-i]'); if (!b) return; const t = tpls[+b.dataset.i];
+        m.querySelectorAll('.gf-tpl').forEach((x) => x.classList.toggle('on', x === b));
+        $('#g_t').value = t.title === 'Custom goal' ? '' : t.title; $('#g_tg').value = t.target ?? ''; $('#g_un').value = t.unit || ''; $('#g_d').value = t.d || '';
+        $('#g_s').value = t.source || 'manual'; $('#g_c').value = t.category || 'other'; $('#g_ch').value = t.channel || ''; $('#g_m').value = 'total'; $('#g_b').value = 0;
+        preview(); (t.title === 'Custom goal' ? $('#g_t') : $('#g_tg')).focus();
       });
-      if (!g.user_id && staffList().length) $('#g_u').value = (staffList().find((s) => s.role === 'marketing') || staffList()[0]).id;
-      preview();
+      drawTpls(); preview();
     },
     actions: [{ label: 'Cancel' }, { label: isNew ? 'Create goal' : 'Save', cls: 'btn-gold', onClick: async (m) => {
       const v = (s) => m.querySelector(s)?.value ?? '';
-      const row = { user_id: v('#g_u'), title: v('#g_t').trim(), category: v('#g_c'), channel: v('#g_ch') || null, unit: v('#g_un').trim() || null, source: v('#g_s'), measure: v('#g_m'),
-        target: Number(v('#g_tg')), baseline: v('#g_s') === 'manual' ? Number(v('#g_b') || 0) : 0, period_start: v('#g_from'), period_end: v('#g_to'), weight: Number(v('#g_w')) || 1, description: v('#g_d').trim() || null };
-      if (!row.user_id) throw new Error('Choose the employee.');
-      if (!row.title) throw new Error('Give the goal a name.');
+      const row = { user_id: boss ? v('#g_u') : state.profile.id, title: v('#g_t').trim(), category: v('#g_c'), channel: v('#g_ch') || null, unit: v('#g_un').trim() || null, source: v('#g_s'), measure: v('#g_m'),
+        target: Number(v('#g_tg')), baseline: v('#g_s') === 'manual' ? Number(v('#g_b') || 0) : 0, period_start: v('#g_from'), period_end: v('#g_to'), weight: Number(v('#g_w')) || 1,
+        description: v('#g_d').trim() || null, kind: boss ? (v('#g_k') || 'standard') : 'personal' };
+      if (!row.user_id) throw new Error('Choose the person.');
+      if (!row.title) throw new Error('Pick a goal or write one.');
       if (!v('#g_tg') || !(row.target >= 0)) throw new Error('Enter the target number.');
       if (!row.period_start || !row.period_end || row.period_end < row.period_start) throw new Error('Check the period dates.');
       if (!isNew) row.status = v('#g_st') || 'active';
-      row.kind = boss ? (v('#g_k') || 'standard') : 'personal';
-      if (!boss) row.user_id = state.profile.id;
       if (isNew && row.source === 'manual') row.current = row.baseline;
       const { error } = isNew ? await db.from('staff_goals').insert(row) : await db.from('staff_goals').update(row).eq('id', g.id);
       if (error) throw error;
-      toast(isNew ? (row.kind === 'personal' && row.user_id === state.profile.id ? 'Your goal is added.' : 'Goal created. The employee sees it on their dashboard.') : 'Goal saved');
+      toast(isNew ? (row.user_id === state.profile.id ? 'Your goal is added.' : 'Goal created. They see it on their dashboard.') : 'Goal saved');
       after?.();
     } }],
   });
