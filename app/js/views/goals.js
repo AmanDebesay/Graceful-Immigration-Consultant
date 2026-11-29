@@ -92,6 +92,8 @@ function spark(ups) {
   const pts = v.map((x, i) => `${((i / (v.length - 1)) * 100).toFixed(1)},${(34 - ((x - lo) / span) * 30).toFixed(1)}`).join(' ');
   return `<svg class="pf-spark" viewBox="0 0 100 38" preserveAspectRatio="none" aria-label="Progress over time"><polyline points="0,38 ${pts} 100,38" fill="rgba(226,174,69,.18)" stroke="none"/><polyline points="${pts}" fill="none" stroke="#B8861F" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
 }
+const std = (list) => list.filter(([g]) => g.kind !== 'personal');
+const own = (list) => list.filter(([g]) => g.kind === 'personal');
 const staffList = () => state.staff.filter((s) => s.active && /@gracefulimmigration\.ca$/i.test(s.email || ''));
 const personOf = (id) => state.staff.find((s) => s.id === id) || {};
 const nameOf = (id) => personOf(id).full_name || personOf(id).email || '—';
@@ -119,24 +121,25 @@ export async function render(el) {
       ${boss ? `<select class="input" id="who" style="max-width:250px"><option value="all">Everyone (team scorecard)</option>${staffList().map((s) => `<option value="${s.id}">${esc(s.full_name || s.email)}${s.id === me.id ? ' (me)' : ''}</option>`).join('')}</select>` : ''}
       <div class="grow"></div>
       <button class="btn" id="xl">${icon('file')} Excel</button><button class="btn" id="pdf">${icon('file')} PDF</button>
-      ${boss ? `<button class="btn btn-gold" id="new">${icon('plus')} New goal</button>` : ''}</div>
+      <span id="live" class="pf-kind open" title="Changes made by anyone appear here within a second">● Live</span>
+      <button class="btn btn-gold" id="new">${icon('plus')} ${boss ? 'New goal' : 'Add my own goal'}</button></div>
     <div id="body"><div class="loading"><div class="spin"></div></div></div>`;
   const $ = (s) => el.querySelector(s);
   const sync = () => { el.querySelectorAll('#per button').forEach((b) => b.classList.toggle('on', b.dataset.k === per)); if (boss) $('#who').value = who; };
   $('#per').onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return; per = k; sessionStorage.setItem('gi_goal_per', k); sync(); load(); };
   if (boss) $('#who').onchange = (e) => { who = e.target.value; load(); };
-  $('#new')?.addEventListener('click', () => editGoal({ user_id: who !== 'all' ? who : null }, load));
+  $('#new').addEventListener('click', () => editGoal(boss ? { user_id: who !== 'all' ? who : null, kind: 'standard' } : { user_id: me.id, kind: 'personal' }, load));
   $('#xl').onclick = (e) => exportXlsx(e.currentTarget);
   $('#pdf').onclick = (e) => exportPdf(e.currentTarget);
 
   let seq = 0;
-  async function load() {
+  async function load(silent) {
     const my = ++seq;
-    $('#body').innerHTML = '<div class="loading" style="min-height:160px"><div class="spin"></div></div>';
+    if (!silent) $('#body').innerHTML = '<div class="loading" style="min-height:160px"><div class="spin"></div></div>';
     try {
       const [, from, to] = P[per];
       rows = await loadGoals({ from, to, user: who === 'all' ? null : who });
-      if (my === seq) draw();
+      if (my === seq) { draw(); $('#live').title = `Live · updated ${new Date().toLocaleTimeString('en-CA')}`; }
     } catch (err) { $('#body').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
   }
 
@@ -151,7 +154,7 @@ export async function render(el) {
   }
 
   function goalCard([g, c, ups]) {
-    const mine = g.user_id === me.id, manual = g.source === 'manual', u = g.unit ? ' ' + esc(g.unit) : '';
+    const mine = g.user_id === me.id, manual = g.source === 'manual', u = g.unit ? ' ' + esc(g.unit) : '', canEdit = boss || (mine && g.kind === 'personal');
     const facts = [
       `<span>${icon('calendar')} ${range(g.period_start, g.period_end)}</span>`,
       c.st !== 'upcoming' && c.left && !['achieved', 'missed', 'cancelled'].includes(c.st) ? `<span><b>${c.left}</b> day${c.left === 1 ? '' : 's'} left</span>` : '',
@@ -162,7 +165,7 @@ export async function render(el) {
     ].filter(Boolean).join('');
     return `<div class="card pf-goal" data-id="${g.id}"><div class="card-b">
       <div class="pf-gh">${g.channel ? `<span class="pf-ch" style="--cc:${CH[g.channel] || '#0B2A5C'}">${esc(g.channel)}</span>` : `<span class="pf-ch" style="--cc:#B8861F">${esc(CAT[g.category] || 'Goal')}</span>`}
-        <h4>${esc(g.title)}</h4><span class="pf-st ${c.st}">${ST_LABEL[c.st]}</span></div>
+        <h4>${esc(g.title)}${g.kind === 'personal' ? ' <span class="pf-st upcoming" title="Set by the employee">Personal</span>' : ''}</h4><span class="pf-st ${c.st}">${ST_LABEL[c.st]}</span></div>
       ${who === 'all' ? `<div class="cell-name" style="font-size:12.5px;color:#667085">${avatarHtml(personOf(g.user_id), 'avatar')}<span>${esc(nameOf(g.user_id))}</span></div>` : ''}
       <div class="pf-num"><b>${num(c.val)}</b><span>/ ${g.measure === 'max' ? 'at most ' : ''}${num(c.goalTotal)}${u}</span><span style="margin-left:auto;font-weight:700;color:#0B2A5C;font-size:15px">${Math.round(c.pct * 100)}%</span></div>
       ${bar(g, c, true)}
@@ -172,7 +175,7 @@ export async function render(el) {
       <div class="pf-gf">${manual ? '' : `<span class="pf-auto">${icon('sparkle')} Counts itself · ${esc(SRC_SHORT[g.source])}</span>`}<div class="grow" style="flex:1"></div>
         ${manual && (mine || boss) && g.status !== 'cancelled' ? `<button class="btn btn-sm btn-gold" data-up>${icon('trend')} Update progress</button>` : ''}
         ${manual ? `<button class="btn btn-sm" data-hist>${icon('history')} History${ups.length ? ` (${ups.length})` : ''}</button>` : ''}
-        ${boss ? `<button class="btn btn-sm" data-edit>${icon('edit')}</button><button class="btn btn-sm btn-danger" data-del title="Delete">${icon('trash')}</button>` : ''}</div>
+        ${canEdit ? `<button class="btn btn-sm" data-edit>${icon('edit')}</button><button class="btn btn-sm btn-danger" data-del title="Delete">${icon('trash')}</button>` : ''}</div>
     </div></div>`;
   }
 
@@ -181,28 +184,33 @@ export async function render(el) {
     if (who === 'all') {
       const team = staffList(), by = {};
       for (const r of rows) (by[r[0].user_id] = by[r[0].user_id] || []).push(r);
-      body.innerHTML = tiles(rows, 'Team score') + `<div class="pf-sec">${icon('users')}<h3>Scorecards</h3><small>${esc(P[per][0])} · click a person to see their goals</small></div>
+      body.innerHTML = tiles(std(rows), 'Team score') + `<div class="pf-sec">${icon('users')}<h3>Scorecards</h3><small>${esc(P[per][0])} · click a person to see their goals</small></div>
         <div class="pf-people">${team.map((s) => {
-          const list = by[s.id] || [], sc = score(list), bad = list.filter(([, c]) => ['behind', 'at_risk', 'missed'].includes(c.st)).length;
+          const all = by[s.id] || [], list = std(all).concat(own(all)), sc = score(std(all)), np = own(all).length, bad = list.filter(([, c]) => ['behind', 'at_risk', 'missed'].includes(c.st)).length;
           return `<div class="card pf-person" data-u="${s.id}"><div class="card-b"><div class="pf-ph">${avatarHtml(s, 'avatar')}<div><b>${esc(s.full_name || s.email)}</b><small>${esc(s.job_title || ROLE_LABEL[s.role] || '')}</small></div>${ring(sc, 58)}</div>
             ${list.length ? `<div class="pf-mini">${list.slice(0, 4).map(([g, c]) => `<div><span title="${esc(g.title)}">${g.channel ? `<b style="color:${CH[g.channel] || '#0B2A5C'}">${esc(g.channel)}</b> · ` : ''}${esc(g.title)}</span><b style="text-align:right;color:${ST_COLOR[c.st]}">${Math.round(c.pct * 100)}%</b>${bar(g, c)}</div>`).join('')}</div>
-              <div style="font-size:12.5px;color:#667085">${list.length} goal${list.length > 1 ? 's' : ''} · ${list.filter(([, c]) => c.st === 'achieved').length} achieved${bad ? ` · <b style="color:#B42318">${bad} need attention</b>` : ''}</div>`
+              <div style="font-size:12.5px;color:#667085">${list.length} goal${list.length > 1 ? 's' : ''} · ${list.filter(([, c]) => c.st === 'achieved').length} achieved${np ? ` · ${np} personal` : ''}${bad ? ` · <b style="color:#B42318">${bad} need attention</b>` : ''}</div>`
               : `<div style="font-size:13px;color:#667085">No goals for this period yet.</div><button class="btn btn-sm btn-gold" data-set="${s.id}" style="align-self:flex-start">${icon('plus')} Set goals</button>`}
           </div></div>`; }).join('')}</div>`;
       body.querySelectorAll('[data-u]').forEach((c) => c.onclick = (e) => {
-        if (e.target.closest('[data-set]')) return editGoal({ user_id: e.target.closest('[data-set]').dataset.set }, load);
+        if (e.target.closest('[data-set]')) return editGoal({ user_id: e.target.closest('[data-set]').dataset.set, kind: 'standard' }, load);
         who = c.dataset.u; sync(); load();
       });
       return;
     }
-    const p = personOf(who).id ? personOf(who) : me, sc = score(rows);
+    const p = personOf(who).id ? personOf(who) : me, S = std(rows), O = own(rows), sc = score(S), self = who === me.id;
     body.innerHTML = `<div class="card" style="margin-bottom:16px"><div class="card-b pf-head">${avatarHtml(p, 'avatar')}<div style="flex:1;min-width:200px"><h2>${esc(p.full_name || p.email)}</h2>
         <p>${esc(p.job_title || ROLE_LABEL[p.role] || '')} · ${esc(P[per][0])}${per !== 'all' ? ` (${range(P[per][1], P[per][2])})` : ''}</p></div>
         ${boss && rows.length ? `<button class="btn btn-sm" id="copy">${icon('history')} Copy to next period</button>` : ''}${ring(sc, 78)}</div></div>
-      ${tiles(rows, who === me.id ? 'My score' : 'Score')}
-      ${rows.length ? `<div class="pf-goals">${rows.map(goalCard).join('')}</div>`
-        : `<div class="card"><div class="empty">${icon('award')}<div>${boss ? 'No goals for this period yet. Set the first one: for example “TikTok: 10,000 followers this month”.' : 'No goals have been set for you in this period yet.'}</div>${boss ? `<button class="btn btn-gold" id="first">${icon('plus')} New goal</button>` : ''}</div></div>`}`;
-    body.querySelector('#first')?.addEventListener('click', () => editGoal({ user_id: who }, load));
+      ${tiles(S, self ? 'My score' : 'Score')}
+      <div class="pf-sec">${icon('award')}<h3>Standard goals</h3><small>what ${self ? 'is expected of you' : 'you expect'}, set by the owner · this is the score</small></div>
+      ${S.length ? `<div class="pf-goals">${S.map(goalCard).join('')}</div>`
+        : `<div class="card"><div class="empty">${icon('award')}<div>${boss ? 'No standard goals for this period yet. Set the first one: for example “TikTok: 10,000 followers this month”.' : 'No standard goals have been set for you in this period yet.'}</div>${boss ? `<button class="btn btn-gold" id="first">${icon('plus')} New goal</button>` : ''}</div></div>`}
+      <div class="pf-sec">${icon('sparkle')}<h3>Personal goals</h3><small>set by ${self ? 'you' : esc((p.full_name || '').split(' ')[0] || 'them')}${O.length ? ` · ${score(O) ?? 0}% overall` : ''}</small>${self ? `<div class="grow" style="flex:1"></div><button class="btn btn-sm btn-gold" id="addOwn">${icon('plus')} Add my own goal</button>` : ''}</div>
+      ${O.length ? `<div class="pf-goals">${O.map(goalCard).join('')}</div>`
+        : `<div class="card"><div class="empty">${icon('sparkle')}<div>${self ? 'Set your own goals too: for example “Learn CapCut transitions” or “Post 2 extra shorts a week”. You update them yourself, and the owner can see them.' : 'No personal goals yet.'}</div></div></div>`}`;
+    body.querySelector('#first')?.addEventListener('click', () => editGoal({ user_id: who, kind: 'standard' }, load));
+    body.querySelector('#addOwn')?.addEventListener('click', () => editGoal({ user_id: me.id, kind: 'personal' }, load));
     body.querySelector('#copy')?.addEventListener('click', () => copyNext(rows.filter(([g]) => g.status !== 'cancelled').map(([g, c]) => [g, c]), load));
     body.querySelectorAll('.pf-goal').forEach((card) => {
       const r = rows.find(([g]) => g.id === card.dataset.id); if (!r) return;
@@ -222,7 +230,7 @@ export async function render(el) {
   const fileBase = () => `goals-${label().toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${P[per][1] === '2000-01-01' ? 'all' : P[per][1]}`;
   const goalRow = ([g, c]) => [nameOf(g.user_id), g.title, g.channel || '', CAT[g.category] || g.category, (MEASURE.find((m) => m[0] === g.measure) || [, ''])[1],
     g.source === 'manual' ? Number(g.baseline || 0) : 0, Number(g.target), c.val, g.unit || '', Math.round(c.pct * 100), c.expected == null ? '' : Math.round(c.expected * 100),
-    ST_LABEL[c.st], g.period_start, g.period_end, c.left, c.perDay == null ? '' : Math.ceil(c.perDay * 10) / 10, c.projected == null ? '' : Math.round(c.projected), SRC_SHORT[g.source], g.weight || 1];
+    ST_LABEL[c.st], g.period_start, g.period_end, c.left, c.perDay == null ? '' : Math.ceil(c.perDay * 10) / 10, c.projected == null ? '' : Math.round(c.projected), SRC_SHORT[g.source], g.weight || 1, g.kind === 'personal' ? 'Personal' : 'Standard'];
   const byPerson = () => { const m = {}; for (const r of rows) (m[r[0].user_id] = m[r[0].user_id] || []).push(r); return Object.entries(m); };
   async function exportXlsx(btn) {
     btn.disabled = true;
@@ -232,7 +240,7 @@ export async function render(el) {
         ['Scorecard', [['Graceful Immigration Consultant Inc. — Goals & KPI scorecard'], [`${P[per][0]}${per !== 'all' ? `: ${P[per][1]} to ${P[per][2]}` : ''}`], [`Downloaded ${new Date().toLocaleString('en-CA')} by ${me.full_name || me.email}`], [],
           ['Person', 'Score (0-100)', 'Goals', 'Achieved', 'On track', 'Behind', 'At risk / missed'],
           ...byPerson().map(([u, l]) => [nameOf(u), score(l) ?? '', l.length, ...['achieved', 'on_track', 'behind'].map((s) => l.filter(([, c]) => c.st === s).length), l.filter(([, c]) => ['at_risk', 'missed'].includes(c.st)).length])], [26, 14, 8, 10, 10, 9, 15]],
-        ['Goals', [['Person', 'Goal', 'Channel', 'Category', 'Measure', 'Start value', 'Target', 'Current', 'Unit', 'Progress %', 'Expected by today %', 'Status', 'Period start', 'Period end', 'Days left', 'Needed per day', 'Projection at this pace', 'How measured', 'Importance'],
+        ['Goals', [['Person', 'Goal', 'Channel', 'Category', 'Measure', 'Start value', 'Target', 'Current', 'Unit', 'Progress %', 'Expected by today %', 'Status', 'Period start', 'Period end', 'Days left', 'Needed per day', 'Projection at this pace', 'How measured', 'Importance', 'Type'],
           ...rows.map(goalRow)], [22, 30, 11, 15, 15, 11, 10, 10, 12, 10, 12, 11, 12, 12, 9, 12, 14, 26, 10]],
         ['Progress history', [['Person', 'Goal', 'Date', 'Value', 'Note', 'Recorded by'],
           ...rows.flatMap(([g, , ups]) => ups.map((u) => [nameOf(g.user_id), g.title, u.recorded_on, Number(u.value), u.note || '', nameOf(u.created_by)]))], [22, 30, 12, 12, 40, 20]],
@@ -265,18 +273,32 @@ export async function render(el) {
     btn.disabled = false; btn.innerHTML = old;
   }
 
+  // Live: any change to goals or progress (that this person may see) refreshes the page within a second.
+  let t = null;
+  const soon = () => { clearTimeout(t); t = setTimeout(() => { if (el.isConnected) load(true); }, 700); };
+  const ch = db.channel(`goals-live-${Math.random().toString(36).slice(2)}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'staff_goals' }, soon)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'goal_updates' }, ({ new: u }) => {
+      if (u.created_by && u.created_by !== me.id) { const g = rows.find(([x]) => x.id === u.goal_id)?.[0]; toast(`${nameOf(u.created_by)} updated ${g ? `“${g.title}”` : 'a goal'}: ${num(u.value)}`); }
+      soon();
+    }).subscribe();
+  const poll = setInterval(() => { if (!el.isConnected) return stop(); if (document.visibilityState === 'visible') load(true); }, 60000); // self-counting goals
+  const stop = () => { clearInterval(poll); db.removeChannel(ch); window.removeEventListener('hashchange', onHash); };
+  const onHash = () => setTimeout(() => { if (!el.isConnected) stop(); }, 0);
+  window.addEventListener('hashchange', onHash);
+
   sync(); load();
 }
 
 // ── New / edit goal ──
 export function editGoal(g0 = {}, after) {
-  const P = periods(), isNew = !g0.id;
-  const g = { category: 'growth', measure: 'total', source: 'manual', baseline: 0, weight: 1, status: 'active', period_start: P.month[1], period_end: P.month[2], ...g0 };
+  const P = periods(), isNew = !g0.id, boss = can('staff.manage');
+  const g = { kind: boss ? 'standard' : 'personal', category: 'growth', measure: 'total', source: 'manual', baseline: 0, weight: 1, status: 'active', period_start: P.month[1], period_end: P.month[2], ...g0 };
   const opt = (list, v) => list.map(([k, l]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
   modal({
     title: isNew ? 'New goal' : 'Edit goal', wide: true,
     body: `${isNew ? `<div class="pf-hint">Quick start:</div><div class="pf-tpl" id="tpl">${TEMPLATES.map((t, i) => `<button type="button" data-i="${i}">${t.channel ? `<b style="color:${CH[t.channel]}">●</b> ` : ''}${esc(t.k)}</button>`).join('')}</div>` : ''}
-      <div class="pf-g2"><div class="field"><label>Employee</label><select class="input" id="g_u">${staffList().map((s) => `<option value="${s.id}" ${s.id === g.user_id ? 'selected' : ''}>${esc(s.full_name || s.email)}</option>`).join('')}</select></div>
+      <div class="pf-g2"><div class="field" ${boss ? '' : 'style="display:none"'}><label>Employee</label><select class="input" id="g_u">${(boss ? staffList() : [state.profile]).map((s) => `<option value="${s.id}" ${s.id === g.user_id ? 'selected' : ''}>${esc(s.full_name || s.email)}</option>`).join('')}</select></div>
         <div class="field"><label>Goal name</label><input class="input" id="g_t" value="${esc(g.title || '')}" placeholder="e.g. Grow TikTok followers" maxlength="200"></div></div>
       <div class="pf-g3"><div class="field"><label>Category</label><select class="input" id="g_c">${opt(CATS, g.category)}</select></div>
         <div class="field"><label>Channel / platform</label><select class="input" id="g_ch"><option value="">None</option>${opt(CHANNELS.map(([k]) => [k, k]), g.channel)}</select></div>
@@ -288,6 +310,7 @@ export function editGoal(g0 = {}, after) {
       <div class="pf-hint" id="g_mh"></div>
       <div class="field"><label>Period</label><div class="seg" id="g_ps" style="margin-bottom:8px">${['month', 'next', 'quarter'].map((k) => `<button type="button" data-k="${k}">${P[k][0]}</button>`).join('')}<button type="button" data-k="custom">Custom dates</button></div>
         <div style="display:flex;gap:8px;align-items:center"><input class="input" type="date" id="g_from" value="${g.period_start}"> to <input class="input" type="date" id="g_to" value="${g.period_end}"></div></div>
+      ${boss ? `<div class="field"><label>Goal type</label><select class="input" id="g_k">${opt([['standard', 'Standard: what I expect (counts in their score)'], ['personal', 'Personal goal (their own)']], g.kind)}</select></div>` : '<div class="pf-hint">This is your own personal goal. You can change or delete it any time; the owner can see it.</div>'}
       <div class="pf-g2"><div class="field"><label>Importance (weight in the score)</label><select class="input" id="g_w">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === (g.weight || 1) ? 'selected' : ''}>${['', 'Normal', 'Important', 'High', 'Very high', 'Top priority'][n]} (×${n})</option>`).join('')}</select></div>
         ${isNew ? '<div></div>' : `<div class="field"><label>Status</label><select class="input" id="g_st">${opt([['active', 'Active (status follows the numbers)'], ['achieved', 'Mark as achieved'], ['missed', 'Mark as missed'], ['cancelled', 'Cancelled (not counted in the score)']], g.status)}</select></div>`}</div>
       <div class="field"><label>Notes for the employee: what counts, how to report it</label><textarea class="input" id="g_d" rows="3" placeholder="e.g. Count followers on the business TikTok account (@gracefulimmigration). Update the number every Monday with a screenshot in Team Chat.">${esc(g.description || '')}</textarea></div>
@@ -324,10 +347,12 @@ export function editGoal(g0 = {}, after) {
       if (!v('#g_tg') || !(row.target >= 0)) throw new Error('Enter the target number.');
       if (!row.period_start || !row.period_end || row.period_end < row.period_start) throw new Error('Check the period dates.');
       if (!isNew) row.status = v('#g_st') || 'active';
+      row.kind = boss ? (v('#g_k') || 'standard') : 'personal';
+      if (!boss) row.user_id = state.profile.id;
       if (isNew && row.source === 'manual') row.current = row.baseline;
       const { error } = isNew ? await db.from('staff_goals').insert(row) : await db.from('staff_goals').update(row).eq('id', g.id);
       if (error) throw error;
-      toast(isNew ? 'Goal created. The employee sees it on their dashboard.' : 'Goal saved');
+      toast(isNew ? (row.kind === 'personal' && row.user_id === state.profile.id ? 'Your goal is added.' : 'Goal created. The employee sees it on their dashboard.') : 'Goal saved');
       after?.();
     } }],
   });
@@ -376,7 +401,7 @@ async function copyNext(list, after) {
   const [s, e] = nxt(list[0]);
   if (!(await confirmBox('Copy goals to the next period', `Copy ${list.length} goal${list.length > 1 ? 's' : ''} to ${range(s, e)}? Manual goals start from their current number. You can change the targets afterwards.`, 'Copy goals'))) return;
   const rows = list.map(([g, c]) => { const [ps, pe] = nxt([g]); const b = g.source === 'manual' ? c.val : 0;
-    return { user_id: g.user_id, title: g.title, description: g.description, category: g.category, channel: g.channel, unit: g.unit, measure: g.measure, source: g.source,
+    return { user_id: g.user_id, kind: g.kind || 'standard', title: g.title, description: g.description, category: g.category, channel: g.channel, unit: g.unit, measure: g.measure, source: g.source,
       baseline: b, current: g.source === 'manual' ? b : null, target: g.target, weight: g.weight, period_start: ps, period_end: pe }; });
   const { error } = await db.from('staff_goals').insert(rows); if (error) return fail(error);
   toast(`${rows.length} goal${rows.length > 1 ? 's' : ''} copied. Open the next period to adjust the targets.`); after?.();

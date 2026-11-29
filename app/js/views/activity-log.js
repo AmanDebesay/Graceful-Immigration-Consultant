@@ -69,7 +69,7 @@ export async function render(el) {
       ${boss ? `<select class="input" id="who" style="max-width:260px"><option value="team">Whole team (overview)</option>${staffList().map((s) => `<option value="${s.id}">${esc(s.full_name || s.email)}${s.id === me.id ? ' (me)' : ''}</option>`).join('')}</select>` : ''}
       <div class="seg" id="per">${Object.entries(P).map(([k, [l]]) => `<button data-k="${k}">${l}</button>`).join('')}<button data-k="custom">Dates</button></div>
       <span id="range" style="display:flex;gap:6px;align-items:center"><input class="input" type="date" id="from" style="max-width:160px"> to <input class="input" type="date" id="to" style="max-width:160px"></span>
-      <div class="grow"></div><button class="btn" id="xl">${icon('file')} Excel</button><button class="btn btn-gold" id="pdf">${icon('file')} PDF report</button></div>
+      <div class="grow"></div><span class="pf-kind open" id="live" title="Refreshes every 20 seconds while the period includes today">● Live</span><button class="btn" id="xl">${icon('file')} Excel</button><button class="btn btn-gold" id="pdf">${icon('file')} PDF report</button></div>
     <div class="alert info">${boss ? 'Every page opened and every button or link clicked in the dashboard is recorded with the date and time to the second, plus sign-ins, time away and idle time. What people type is never recorded. Staff were told about this when they signed in, and each person can see their own record here.' : 'This is your own activity record: pages you opened and buttons and links you clicked, with the time. What you type is never recorded. The owner can also see it.'} Times are Alberta time.</div>
     <div id="body"><div class="loading" style="min-height:160px"><div class="spin"></div></div></div>`;
   const $ = (s) => el.querySelector(s);
@@ -81,15 +81,19 @@ export async function render(el) {
   $('#pdf').onclick = (e) => pdf(e.currentTarget);
 
   let seq = 0;
-  async function load() {
-    const my = ++seq; shown = 400;
-    $('#body').innerHTML = '<div class="loading" style="min-height:160px"><div class="spin"></div></div>';
+  async function load(silent) {
+    const my = ++seq;
+    if (!silent) { shown = 400; $('#body').innerHTML = '<div class="loading" style="min-height:160px"><div class="spin"></div></div>'; }
+    const y = window.scrollY;
     try {
       if (who === 'team') {
         const [sum, on] = await Promise.all([rpc('activity_summary', { p_from: from, p_to: to }), db.from('work_sessions').select('user_id').gte('last_seen_at', new Date(Date.now() - 150e3).toISOString())]);
         team = { rows: sum || [], online: new Set((on.data || []).map((r) => r.user_id)) };
       } else data = await personData(who, from, to);
-      if (my === seq) who === 'team' ? drawTeam() : drawPerson();
+      if (my !== seq) return;
+      who === 'team' ? drawTeam() : drawPerson();
+      if (silent) window.scrollTo(0, y);
+      $('#live').textContent = `● Live · ${new Date().toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`;
     } catch (err) { if (my === seq) $('#body').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
   }
 
@@ -211,6 +215,12 @@ export async function render(el) {
     } catch (err) { fail(err); }
     btn.disabled = false; btn.innerHTML = old;
   }
+
+  // Live: refresh every 20 s while this page is open and the period includes today (not while searching a timeline).
+  const live = setInterval(() => {
+    if (!el.isConnected) return clearInterval(live);
+    if (document.visibilityState === 'visible' && to >= abDate() && !(who !== 'team' && q) && !document.querySelector('.modal')) load(true);
+  }, 20000);
 
   sync(); load();
 }

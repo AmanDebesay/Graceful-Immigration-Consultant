@@ -49,10 +49,23 @@ function dt(x: { dateTime: string; timeZone?: string }): number {
 // ── Outlook calendar booking: used when Microsoft Bookings refuses access. Open times are working hours in the
 // RCIC's Outlook calendar, minus anything marked busy; a booking is a Teams meeting in that calendar with the client invited.
 const CAL_USER = Deno.env.get("BOOKING_CALENDAR") ?? "aman.debesay@gracefulimmigration.ca";
-const HOURS: Record<number, [number, number]> = { 1: [9, 17], 2: [9, 17], 3: [9, 17], 4: [9, 17], 5: [9, 17] }; // Mon–Fri, Alberta time
-const LEAD = 12 * 36e5, AHEAD = 60 * DAY, STEP = 30, AFTER = 15 * 60000;
+// Booking hours come from Business Settings → Booking hours (org_settings.booking_rules); these are the defaults.
+type Rules = { days: Record<string, [string, string][]>; lead_hours: number; ahead_days: number; buffer_min: number; step_min: number; holidays: boolean; closed: string[]; source?: string };
+const DEFAULT_RULES: Rules = { days: { 1: [["09:00", "17:00"]], 2: [["09:00", "17:00"]], 3: [["09:00", "17:00"]], 4: [["09:00", "17:00"]], 5: [["09:00", "17:00"]] },
+  lead_hours: 12, ahead_days: 60, buffer_min: 15, step_min: 30, holidays: true, closed: [] };
+let rulesCache: { at: number; r: Rules } | null = null;
+async function bookingRules(): Promise<Rules> {
+  if (rulesCache && Date.now() - rulesCache.at < 60000) return rulesCache.r;
+  const { data } = await adminClient().from("org_settings").select("booking_rules").eq("id", 1).maybeSingle();
+  const x = (data?.booking_rules ?? {}) as Partial<Rules>, n = (v: unknown, d: number, lo: number, hi: number) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
+  const r: Rules = { days: x.days && typeof x.days === "object" ? x.days : DEFAULT_RULES.days, lead_hours: n(x.lead_hours, 12, 0, 720), ahead_days: n(x.ahead_days, 60, 1, 365),
+    buffer_min: n(x.buffer_min, 15, 0, 240), step_min: n(x.step_min, 30, 5, 240), holidays: x.holidays !== false, closed: Array.isArray(x.closed) ? x.closed.map(String) : [], source: x.source };
+  rulesCache = { at: Date.now(), r };
+  return r;
+}
+const hm = (s: string) => { const [h, m] = String(s).split(":").map(Number); return (h || 0) * 60 + (m || 0); };
 const CAL_SERVICES = [30, 60].map((m) => ({ id: `cal-${m}`, name: m === 30 ? "30-Minute Consultation" : "1-Hour Consultation", minutes: m, price: m === 30 ? 75 : 150, description: "",
-  staff: [], pre: 0, post: AFTER, policy: null }));
+  staff: [], pre: 0, post: 15 * 60000, policy: null }));
 function statHolidays(y: number) {
   const nthMon = (m: number, n: number) => { const d = new Date(Date.UTC(y, m, 1)); return 1 + (8 - d.getUTCDay()) % 7 + (n - 1) * 7; };
   const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3),
@@ -63,6 +76,7 @@ function statHolidays(y: number) {
   return new Set([p(0, 1), p(1, nthMon(1, 3)), gf.toISOString().slice(0, 10), p(4, vic), p(6, 1), p(7, nthMon(7, 1)), p(8, nthMon(8, 1)), p(8, 30), p(9, nthMon(9, 2)), p(10, 11), p(11, 25), p(11, 26)]);
 }
 async function calSlots(minutes: number, from: string, to: string, ignoreEvent?: string | null) {
+  const R = await bookingRules(), LEAD = R.lead_hours * 36e5, AHEAD = R.ahead_days * DAY, STEP = R.step_min, AFTER = R.buffer_min * 60000;
   const now = Date.now(), startT = Math.max(zoned(from, "00:00"), now), endT = zoned(addDays(to, 1), "00:00");
   if (endT <= startT) return [];
   // Times are exchanged with Outlook in UTC only, so a time-zone name can never be read with different rules
@@ -75,9 +89,9 @@ async function calSlots(minutes: number, from: string, to: string, ignoreEvent?:
     .map((e) => e.isAllDay ? { s: zoned(String(e.start.dateTime).slice(0, 10), "00:00"), e: zoned(String(e.end.dateTime).slice(0, 10), "00:00") } : { s: utc(e.start), e: utc(e.end) });
   const out: { t: number; staff: string }[] = [];
   for (let day = from; day <= to; day = addDays(day, 1)) {
-    const hours = HOURS[new Date(day + "T12:00:00Z").getUTCDay()];
-    if (!hours || statHolidays(+day.slice(0, 4)).has(day)) continue;
-    for (let m = hours[0] * 60; m + minutes <= hours[1] * 60; m += STEP) {
+    const ranges = R.days[String(new Date(day + "T12:00:00Z").getUTCDay())] ?? [];
+    if (!ranges.length || R.closed.includes(day) || (R.holidays && statHolidays(+day.slice(0, 4)).has(day))) continue;
+    for (const [a, b] of ranges) for (let m = hm(a); m + minutes <= hm(b); m += STEP) {
       const t = zoned(day, `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`);
       if (t < now + LEAD || t > now + AHEAD || t < startT) continue;
       const end = t + minutes * 60000;
@@ -89,7 +103,7 @@ async function calSlots(minutes: number, from: string, to: string, ignoreEvent?:
 // Bookings is tried first; if Microsoft refuses access, use the Outlook calendar for the next 10 minutes before trying again.
 let calendarUntil = 0;
 async function catalog(): Promise<{ list: Svc[]; cal: boolean }> {
-  if (Date.now() < calendarUntil) return { list: CAL_SERVICES, cal: true };
+  if (Date.now() < calendarUntil || (await bookingRules()).source !== "bookings") return { list: CAL_SERVICES, cal: true };
   try { return { list: await publicServices(), cal: false }; }
   catch (e) {
     if (!/permission|Unauthorized|Forbidden|denied|: (401|403)$/i.test(String(e))) throw e;
