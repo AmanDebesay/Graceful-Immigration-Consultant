@@ -1,6 +1,7 @@
 // Calendar: the staff member's Outlook calendar (or the shared mailbox's) via Microsoft 365.
 // Day / week / month views, create and edit events with Teams meetings, invite clients.
-import { db, can, esc, icon, toast, fail, callFn, modal } from '../core.js';
+import { db, state, can, esc, icon, toast, fail, callFn, modal } from '../core.js';
+import { peoplePicker } from '../people-picker.js';
 import { contactsList, exportRange, fetchAll } from '../fin.js';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -131,24 +132,60 @@ export async function render(el) {
     const contacts = await contactsList();
     const d = String(x.start || `${ymd(anchor)}T09:00`), e = String(x.end || `${ymd(anchor)}T10:00`);
     const atts = (x.attendees || []).map((a) => a.email).filter(Boolean);
+    let picker = null;
+    const DUR = [[15, '15 min'], [30, '30 min'], [45, '45 min'], [60, '1 h'], [90, '1 h 30'], [120, '2 h']];
+    const opt = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`).join('');
     modal({
       title: x.id ? 'Edit event' : 'New event', wide: true,
-      body: `<div class="field"><label>Title</label><input class="input" id="t" value="${esc(x.subject || '')}" placeholder="e.g. Consultation — PR eligibility"></div>
-        <div class="row-2"><div class="field"><label>Date</label><input class="input" type="date" id="d" value="${d.slice(0, 10)}"></div>
-          <div class="row-2" style="gap:8px"><div class="field"><label>Start</label><input class="input" type="time" id="s" value="${d.slice(11, 16)}"></div><div class="field"><label>End</label><input class="input" type="time" id="e" value="${e.slice(11, 16)}"></div></div></div>
-        <div class="row" style="gap:18px;margin-bottom:12px"><label class="row" style="gap:6px"><input type="checkbox" id="ad" ${x.isAllDay ? 'checked' : ''}> All day</label>
-          <label class="row" style="gap:6px"><input type="checkbox" id="tm" ${x.id ? (x.isOnlineMeeting ? 'checked' : '') : 'checked'}> ${icon('video')} Microsoft Teams meeting</label></div>
-        <div class="field"><label>Invite (clients or colleagues)</label><div class="row" style="gap:8px;flex-wrap:nowrap"><input class="input" id="at" value="${esc(atts.join(', '))}" placeholder="email addresses, separated by commas">
-          <select class="input" id="pick" style="max-width:220px"><option value="">+ Add a client…</option>${contacts.filter((c) => c.email).map((c) => `<option value="${esc(c.email)}">${esc(c.full_name)}</option>`).join('')}</select></div>
-          <small class="dk-muted">Invitees get an Outlook invitation with the Teams link. Invited clients get a note on their file.</small></div>
-        <div class="row-2"><div class="field"><label>Location</label><input class="input" id="lo" value="${esc(x.location || '')}" placeholder="Leave empty for online meetings"></div>
-          <div class="row-2" style="gap:8px"><div class="field"><label>Reminder</label><select class="input" id="rm">${[[0, 'At start'], [5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], [1440, '1 day']].map(([v, l]) => `<option value="${v}" ${v === (x.reminder ?? 15) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-            <div class="field"><label>Show as</label><select class="input" id="sa">${[['busy', 'Busy'], ['tentative', 'Tentative'], ['free', 'Free'], ['oof', 'Out of office'], ['workingElsewhere', 'Working elsewhere']].map(([v, l]) => `<option value="${v}" ${v === (x.showAs || 'busy') ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div></div>
-        <div class="field"><label>Notes / agenda</label><textarea class="input" id="no" rows="4">${esc(x.id ? x.preview || '' : '')}</textarea></div>`,
+      body: `<div class="ev-form">
+        <div class="ev-sum"><span class="ev-sum-ic">${icon('calendar')}</span><div><b id="sumT">${esc(x.subject || 'New event')}</b><span id="sumW"></span></div><span class="ev-sum-box">${box === 'shared' ? 'Shared calendar' : 'My calendar'}</span></div>
+        <input class="input ev-big" id="t" value="${esc(x.subject || '')}" placeholder="Add a title, e.g. Consultation — PR eligibility" maxlength="250">
+        <div class="ev-sec"><div class="ev-sec-h">${icon('clock')} When <small>Alberta time</small></div>
+          <div class="ev-when"><div class="field"><label>Date</label><input class="input" type="date" id="d" value="${d.slice(0, 10)}"></div>
+            <div class="field"><label>Start</label><input class="input" type="time" id="s" step="300" value="${d.slice(11, 16)}"></div>
+            <span class="ev-arrow">→</span>
+            <div class="field"><label>End</label><input class="input" type="time" id="e" step="300" value="${e.slice(11, 16)}"></div></div>
+          <div class="ev-chips" id="dur">${DUR.map(([n, l]) => `<button type="button" data-m="${n}">${l}</button>`).join('')}</div>
+          <div class="ev-toggles"><label class="ev-sw"><input type="checkbox" id="ad" ${x.isAllDay ? 'checked' : ''}><span></span> All day</label>
+            <label class="ev-sw"><input type="checkbox" id="tm" ${x.id ? (x.isOnlineMeeting ? 'checked' : '') : 'checked'}><span></span> ${icon('video')} Microsoft Teams meeting</label></div></div>
+        <div class="ev-sec"><div class="ev-sec-h">${icon('users')} Participants <small id="ppN"></small></div>
+          <div id="pp"></div><input type="hidden" id="at" value="${esc(atts.join(', '))}">
+          <p class="ev-note">${icon('mail')} Everyone gets an Outlook invitation<span id="tmNote"> with the Teams link</span>. Invited clients also get a note on their file.</p></div>
+        <div class="ev-sec"><div class="ev-sec-h">${icon('settings')} Details</div>
+          <div class="ev-det"><div class="field"><label>Location</label><input class="input" id="lo" value="${esc(x.location || '')}" placeholder="Leave empty for online meetings"></div>
+            <div class="field"><label>Reminder</label><select class="input" id="rm">${opt([[0, 'At start'], [5, '5 min before'], [15, '15 min before'], [30, '30 min before'], [60, '1 hour before'], [1440, '1 day before']], x.reminder ?? 15)}</select></div>
+            <div class="field"><label>Show as</label><select class="input" id="sa">${opt([['busy', 'Busy'], ['tentative', 'Tentative'], ['free', 'Free'], ['oof', 'Out of office'], ['workingElsewhere', 'Working elsewhere']], x.showAs || 'busy')}</select></div></div>
+          <div class="field" style="margin:0"><label>Notes / agenda</label><textarea class="input" id="no" rows="4" placeholder="What the meeting is about, documents to bring, agenda…">${esc(x.id ? x.preview || '' : '')}</textarea></div></div></div>`,
       onOpen: (m) => {
-        m.querySelector('#pick').onchange = (ev) => { const v = ev.target.value; if (!v) return; const i = m.querySelector('#at'); const cur = i.value.split(/[,;\s]+/).filter(Boolean); if (!cur.includes(v)) i.value = [...cur, v].join(', '); ev.target.value = ''; };
-        const sync = () => { const a = m.querySelector('#ad').checked; m.querySelector('#s').disabled = a; m.querySelector('#e').disabled = a; };
-        m.querySelector('#ad').onchange = sync; sync();
+        const $ = (q) => m.querySelector(q);
+        const toMin = (t) => { const [h, mm] = String(t || '0:0').split(':').map(Number); return h * 60 + mm; };
+        const toT = (n) => `${pad(Math.floor(((n % 1440) + 1440) % 1440 / 60))}:${pad(((n % 60) + 60) % 60)}`;
+        const fmtT = (t) => { const n = toMin(t), h = Math.floor(n / 60); return `${h % 12 || 12}:${pad(n % 60)} ${h < 12 ? 'AM' : 'PM'}`; };
+        const sum = () => {
+          const day = $('#d').value, all = $('#ad').checked, len = toMin($('#e').value) - toMin($('#s').value);
+          $('#sumT').textContent = $('#t').value.trim() || 'New event';
+          $('#sumW').textContent = [day ? new Date(day + 'T12:00').toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' }) : '',
+            all ? 'All day' : `${fmtT($('#s').value)} – ${fmtT($('#e').value)}${len > 0 ? ` (${len >= 60 ? Math.floor(len / 60) + ' h' + (len % 60 ? ' ' + (len % 60) + ' min' : '') : len + ' min'})` : ''}`,
+            $('#tm').checked ? 'Teams' : $('#lo').value.trim(), picker ? `${picker.emails().length} invited` : ''].filter(Boolean).join(' · ');
+          m.querySelectorAll('#dur button').forEach((b) => b.classList.toggle('on', !all && +b.dataset.m === len));
+          $('#tmNote').hidden = !$('#tm').checked;
+        };
+        let len0 = Math.max(15, toMin($('#e').value) - toMin($('#s').value) || 60);
+        $('#s').addEventListener('change', () => { $('#e').value = toT(toMin($('#s').value) + len0); sum(); });
+        $('#e').addEventListener('change', () => { const l = toMin($('#e').value) - toMin($('#s').value); if (l > 0) len0 = l; sum(); });
+        $('#dur').onclick = (ev) => { const b = ev.target.closest('[data-m]'); if (!b) return; len0 = +b.dataset.m; $('#ad').checked = false; sync(); $('#e').value = toT(toMin($('#s').value) + len0); sum(); };
+        ['#t', '#d', '#lo', '#tm'].forEach((q) => $(q).addEventListener('input', sum));
+        $('#tm').addEventListener('change', sum);
+        const sync = () => { const a = $('#ad').checked; $('#s').disabled = a; $('#e').disabled = a; m.querySelector('.ev-when').classList.toggle('off', a); };
+        $('#ad').onchange = () => { sync(); sum(); }; sync();
+        const me = box === 'shared' ? [] : [String(state.profile?.email || '')];
+        picker = peoplePicker($('#pp'), { initial: atts, contacts, exclude: me, onChange: (emails, list) => {
+          $('#at').value = emails.join(', ');
+          const st = list.filter((p) => p.kind === 'staff').length, cl = list.filter((p) => p.kind === 'client').length, gu = list.length - st - cl;
+          $('#ppN').textContent = list.length ? [st && `${st} team`, cl && `${cl} client${cl > 1 ? 's' : ''}`, gu && `${gu} other`].filter(Boolean).join(' · ') : 'nobody yet';
+          sum();
+        } });
+        sum(); if (!x.id) $('#t').focus();
       },
       actions: [{ label: 'Cancel' }, { label: x.id ? 'Save changes' : 'Create event', cls: 'btn-gold', onClick: async (m) => {
         const v = (s) => m.querySelector(s).value, day = v('#d'), allDay = m.querySelector('#ad').checked;
