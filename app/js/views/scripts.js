@@ -212,12 +212,13 @@ async function editor(el, id) {
   $('#save')?.addEventListener('click', async (e) => { const b = e.currentTarget, old = b.innerHTML; b.disabled = true; b.innerHTML = 'Saving to OneDrive…';
     try { await toDrive(); toast('PDF saved in OneDrive'); reload(); } catch (err) { fail(err); b.disabled = false; b.innerHTML = old; } });
   $('#pub')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget, old = b.innerHTML;   // read it now: the browser clears currentTarget once the click is over
     await save();
     if (!String(s.title || '').trim() || s.title === 'New video script') return fail(new Error('Give the video a title first.'));
     if (!String(s.main_message || '').trim()) return fail(new Error('Write the main message.'));
     if (!s.assignee_id) return fail(new Error('Choose who makes the video (For).'));
     if (!(await confirmBox('Publish to marketing', `Send “${s.title}” to ${staffName(s.assignee_id)}? The PDF is saved in OneDrive, they get a task${s.due_date ? ` due ${fmtDate(s.due_date)}` : ''}, and the video is added to the Marketing content plan.`, 'Publish'))) return;
-    const b = e.currentTarget, old = b.innerHTML; b.disabled = true; b.innerHTML = 'Publishing…';
+    b.disabled = true; b.innerHTML = 'Publishing…';
     try {
       // The OneDrive PDF is a copy for the records: if it can't be made or saved, the script is still published
       // (she reads it in the dashboard and can download the PDF there), and the reason is shown so you can save it later.

@@ -109,8 +109,9 @@ async function detail(el, id) {
   $('#edit')?.addEventListener('click', () => editMeeting(m, reload, A.map((a) => a.user_id)));
   $('#pub')?.addEventListener('click', async (e) => { e.currentTarget.disabled = true; await publish(m, A.map((a) => a.user_id), false); reload(); });
   $('#resend')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget;
     if (!(await confirmBox('Notify attendees again', 'Send the agenda again? Everyone sees it as new and is asked to confirm again, and the Outlook invite is updated.', 'Notify again'))) return;
-    e.currentTarget.disabled = true; await publish(m, A.map((a) => a.user_id), true); reload();
+    b.disabled = true; await publish(m, A.map((a) => a.user_id), true); reload();
   });
   $('#done')?.addEventListener('click', async () => { const { error: er } = await db.from('meetings').update({ status: 'done' }).eq('id', id); if (er) return fail(er); toast('Marked as held. Add the minutes and action items.'); reload(); });
   $('#cancel')?.addEventListener('click', async () => {
