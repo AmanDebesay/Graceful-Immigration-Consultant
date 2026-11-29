@@ -4,6 +4,7 @@
 // Tigrinya, Amharic and Arabic text print correctly) and saves it, with any images and videos, in OneDrive:
 // Graceful Marketing / Video Scripts / <VS-number> <title>. Publishing gives her a task and adds it to the content plan.
 import { db, state, can, esc, icon, fmtDate, modal, confirmBox, toast, fail, callFn, rpc, timeAgo } from '../core.js';
+import { thread as dcThread, counts as dcCounts, badge as dcBadge } from '../discussion.js';
 
 const TYPES = [['short', 'Short video (TikTok / Reels / Shorts)'], ['reel', 'Reel'], ['long', 'Long video (YouTube)'], ['story', 'Story'], ['live', 'Live'], ['ad', 'Ad']];
 const TYPE = Object.fromEntries(TYPES);
@@ -106,6 +107,7 @@ export async function render(el, [id] = []) {
     const { data, error } = await db.from('video_scripts').insert({ scenes: [], questions: [''], assignee_id: mk?.id || null, due_date: new Date(Date.now() + 3 * 864e5).toLocaleDateString('en-CA') }).select('id').single();
     if (error) return fail(error); location.hash = `#/scripts/${data.id}`;
   });
+  let dcPaint = null;
   const draw = async () => {
     el.querySelectorAll('#f button').forEach((b) => b.classList.toggle('on', b.dataset.k === filter));
     let q = db.from('video_scripts').select('id, number, title, platforms, due_date, assignee_id, status, main_message, questions, pdf_saved_at, updated_at, video_script_media(count)').order('created_at', { ascending: false }).limit(300);
@@ -116,10 +118,13 @@ export async function render(el, [id] = []) {
     box.innerHTML = data.length ? `<div class="vs-cards">${data.map((s) => { const nq = (s.questions || []).filter((x) => String(x || '').trim()).length, late = s.due_date && s.status !== 'done' && s.due_date < new Date().toLocaleDateString('en-CA');
       return `<a class="card vs-card" href="#/scripts/${s.id}"><div class="card-b"><div class="vs-ct"><span class="vs-no">${esc(s.number)}</span><span class="badge ${ST[s.status][1]}">${ST[s.status][0]}</span></div>
         <h4>${esc(s.title)}</h4>${s.main_message ? `<p class="vs-mm">${esc(s.main_message.length > 140 ? s.main_message.slice(0, 140) + '…' : s.main_message)}</p>` : ''}<div class="vs-pl">${(s.platforms || []).map((p) => `<span>${esc(p)}</span>`).join('')}</div>
-        <div class="vs-meta"><span>${icon('note')} ${nq} question${nq === 1 ? '' : 's'}</span><span>${icon('folder')} ${s.video_script_media?.[0]?.count || 0} files</span></div>
+        <div class="vs-meta"><span>${icon('note')} ${nq} question${nq === 1 ? '' : 's'}</span><span class="vs-dc" data-dc="${s.id}"></span><span>${icon('folder')} ${s.video_script_media?.[0]?.count || 0} files</span></div>
         <div class="vs-meta"><span>${icon('user')} ${esc(staffName(s.assignee_id) || 'Unassigned')}</span><span style="${late ? 'color:#B42318;font-weight:700' : ''}">${icon('calendar')} ${s.due_date ? 'Due ' + fmtDate(s.due_date, { month: 'short', day: 'numeric' }) : 'No due date'}</span>${s.pdf_saved_at ? `<span style="color:#067647">${icon('check')} PDF in OneDrive</span>` : ''}</div></div></a>`; }).join('')}</div>`
       : `<div class="card"><div class="empty">${icon('video')}<div>${filter === 'all' ? 'No video scripts yet.' : 'Nothing here.'}</div></div></div>`;
+    dcPaint?.();
   };
+  dcPaint = async () => { const ids = [...el.querySelectorAll('[data-dc]')].map((x) => x.dataset.dc); const cs = await dcCounts('script', ids).catch(() => ({}));
+    el.querySelectorAll('[data-dc]').forEach((x) => { const c = cs[x.dataset.dc]; x.innerHTML = c?.total ? dcBadge(c) : ''; }); };
   el.querySelector('#f').onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return; filter = k; sessionStorage.setItem('gi_vs_f', k); draw(); };
   draw();
 }
@@ -151,6 +156,7 @@ async function editor(el, id) {
           <div class="field"><label>For</label><select class="input" data-k="assignee_id"><option value="">Nobody</option>${state.staff.filter((x) => x.active).map((x) => `<option value="${x.id}" ${x.id === s.assignee_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></div></div>
       </div>` : ''}
       <div><div class="vs-sheet" id="prev"></div>
+        <div class="card" style="margin-top:14px"><div class="card-h"><h3>${icon('chat')} Comments &amp; questions</h3><small class="dk-muted">${W ? 'Your marketing person can ask here; you are notified' : 'Ask anything about this video; the owner is notified'}</small></div><div class="card-b" id="dcBox"></div></div>
         <div class="card" style="margin-top:14px"><div class="card-h"><h3>${icon('folder')} Images and videos</h3><small class="dk-muted">Saved automatically in OneDrive</small></div><div class="card-b">
           <label class="vs-drop" id="drop"><input type="file" id="files" multiple hidden accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.ppt,.pptx,.zip,.srt,.psd,.ai">${icon('external')}<b>Drop images or videos here, or click to choose</b><small>Up to 2 GB each · uploaded straight to OneDrive</small></label>
           <div id="prog2"></div>
@@ -158,6 +164,7 @@ async function editor(el, id) {
             <div><b title="${esc(m.name)}">${esc(m.name)}</b><small>${m.size ? (m.size > 1048576 ? (m.size / 1048576).toFixed(1) + ' MB' : Math.round(m.size / 1024) + ' KB') : ''} · ${esc(staffName(m.uploaded_by))} · ${timeAgo(m.created_at)}</small></div>
             <button class="btn btn-sm" data-open="${m.id}">${icon('external')} Open</button>${W ? `<button class="btn btn-sm btn-ghost" data-rm="${m.id}" title="Delete">${icon('trash')}</button>` : ''}</div>`).join('') || '<div class="dk-muted" style="padding:6px 2px">No files yet.</div>'}</div></div></div></div></div>`;
   const $ = (q) => el.querySelector(q), prev = $('#prev');
+  dcThread($('#dcBox'), 'script', id);
   const paint = () => {
     prev.innerHTML = scriptDoc(s, o, M);
     const n = (s.questions || []).filter((x) => String(x || '').trim()).length;
@@ -219,7 +226,9 @@ async function editor(el, id) {
         platforms: s.platforms, status: 'editing', planned_on: s.due_date || null, caption: s.caption || null, notes: `From script ${s.number}`, assignee_id: s.assignee_id }).select('id').single();
       const { error: e2 } = await db.from('video_scripts').update({ status: 'ready', published_at: new Date().toISOString(), task_id: task?.id || null, content_post_id: post?.id || null }).eq('id', id);
       if (e2) throw e2;
-      toast(`Published to ${staffName(s.assignee_id)}`); reload();
+      import('../notifications.js').then((n) => n.emailAssignee(s.assignee_id, `New video script for you: ${s.title}`,
+        [`${s.number} · ${s.title}`, ...(s.main_message ? [`Main message: ${s.main_message}`] : []), ...(s.due_date ? [`Due ${fmtDate(s.due_date)}`] : [])], `#/scripts/${id}`));
+      toast(`Published to ${staffName(s.assignee_id)}. They get a notification and an email.`); reload();
     } catch (err) { fail(err); b.disabled = false; }
   });
   $('#del')?.addEventListener('click', async () => {

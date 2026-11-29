@@ -3,6 +3,7 @@
 // each person sees their own and records progress. Some goals count themselves from data already in the hub.
 import { db, state, can, esc, icon, modal, toast, fail, fmtDate, confirmBox, avatarHtml, rpc, ROLE_LABEL } from '../core.js';
 import { abDate } from '../calls-common.js';
+import { counts as dcCounts, badge as dcBadge, openThread } from '../discussion.js';
 
 export const CHANNELS = [['TikTok', '#111111'], ['YouTube', '#E62117'], ['Instagram', '#C13584'], ['Facebook', '#1877F2'], ['LinkedIn', '#0A66C2'],
   ['WhatsApp', '#1FA855'], ['Telegram', '#229ED9'], ['X', '#111111'], ['Website', '#0B2A5C'], ['Google', '#4285F4']];
@@ -154,6 +155,7 @@ async function loadGoals({ from, to, user }) {
 export async function render(el) {
   const me = state.profile, boss = can('staff.manage'), P = periods();
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
+  let openC = qs.get('c');
   let per = sessionStorage.getItem('gi_goal_per') || 'month', who = boss ? (qs.get('u') || 'all') : me.id, rows = [];
   if (!P[per]) per = 'month';
   el.innerHTML = `<div class="toolbar">
@@ -212,7 +214,7 @@ export async function render(el) {
       <div class="pf-facts">${facts}</div>
       ${spark(ups)}
       ${g.description ? `<div style="font-size:12.5px;color:#475467;white-space:pre-wrap">${esc(g.description)}</div>` : ''}
-      <div class="pf-gf">${manual ? '' : `<span class="pf-auto">${icon('sparkle')} Counts itself · ${esc(SRC_SHORT[g.source])}</span>`}<div class="grow" style="flex:1"></div>
+      <div class="pf-gf"><button class="btn btn-sm dc-btn" data-dc title="Comments & questions">${icon('chat')}</button>${manual ? '' : `<span class="pf-auto">${icon('sparkle')} Counts itself · ${esc(SRC_SHORT[g.source])}</span>`}<div class="grow" style="flex:1"></div>
         ${manual && (mine || boss) && g.status !== 'cancelled' ? `<button class="btn btn-sm btn-gold" data-up>${icon('trend')} Update progress</button>` : ''}
         ${manual ? `<button class="btn btn-sm" data-hist>${icon('history')} History${ups.length ? ` (${ups.length})` : ''}</button>` : ''}
         ${canEdit ? `<button class="btn btn-sm" data-edit>${icon('edit')}</button><button class="btn btn-sm btn-danger" data-del title="Delete">${icon('trash')}</button>` : ''}</div>
@@ -252,6 +254,11 @@ export async function render(el) {
     body.querySelector('#first')?.addEventListener('click', () => editGoal({ user_id: who, kind: 'standard' }, load));
     body.querySelector('#addOwn')?.addEventListener('click', () => editGoal({ user_id: me.id, kind: 'personal' }, load));
     body.querySelector('#copy')?.addEventListener('click', () => copyNext(rows.filter(([g]) => g.status !== 'cancelled').map(([g, c]) => [g, c]), load));
+    const dcPaint = async () => { const cs = await dcCounts('goal', rows.map(([g]) => g.id)).catch(() => ({}));
+      body.querySelectorAll('.pf-goal').forEach((card) => { const b = card.querySelector('[data-dc]'); if (b) b.innerHTML = dcBadge(cs[card.dataset.id]); }); };
+    dcPaint();
+    body.querySelectorAll('.pf-goal').forEach((card) => { const r = rows.find(([g]) => g.id === card.dataset.id); card.querySelector('[data-dc]')?.addEventListener('click', () => openThread('goal', r[0].id, r[0].title, dcPaint)); });
+    if (openC) { const r = rows.find(([g]) => g.id === openC); openC = null; if (r) openThread('goal', r[0].id, r[0].title, dcPaint); }
     body.querySelectorAll('.pf-goal').forEach((card) => {
       const r = rows.find(([g]) => g.id === card.dataset.id); if (!r) return;
       card.querySelector('[data-up]')?.addEventListener('click', () => updateProgress(r, load));
@@ -413,6 +420,8 @@ export function editGoal(g0 = {}, after) {
       if (isNew && row.source === 'manual') row.current = row.baseline;
       const { error } = isNew ? await db.from('staff_goals').insert(row) : await db.from('staff_goals').update(row).eq('id', g.id);
       if (error) throw error;
+      if (isNew && boss && row.kind === 'standard' && row.user_id !== state.profile.id) import('../notifications.js').then((n) => n.emailAssignee(row.user_id, `New goal for you: ${row.title}`,
+        [`${row.title}: ${row.measure === 'max' ? 'at most ' : row.measure === 'gain' ? 'grow by ' : ''}${num(row.target)}${row.unit ? ' ' + row.unit : ''} (${range(row.period_start, row.period_end)})`, ...(row.description ? [row.description] : [])], '#/goals'));
       toast(isNew ? (row.user_id === state.profile.id ? 'Your goal is added.' : 'Goal created. They see it on their dashboard.') : 'Goal saved');
       after?.();
     } }],

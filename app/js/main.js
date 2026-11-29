@@ -14,7 +14,7 @@ const NAV = [
   { path: '/web-bookings', label: 'Online Bookings', icon: 'calendar', show: () => can('finance.view') || can('crm.view') },
   { path: '/chat', label: 'Team Chat', icon: 'chat', show: () => isStaff(), count: 'chat_unread' },
   { path: '/worktime', label: 'Work Time', icon: 'clock', show: () => isStaff() },
-  { path: '/goals', label: 'Goals & KPIs', icon: 'award', show: () => isStaff() },
+  { path: '/goals', label: 'Goals & KPIs', icon: 'award', show: () => isStaff(), count: 'goal_comments', red: true },
   { path: '/meetings', label: 'Meetings', icon: 'users', show: () => isStaff(), count: 'meetings_new', red: true },
   { path: '/my-documents', label: 'My Documents', icon: 'folder', show: () => isStaff(), count: 'docs_to_sign', red: true },
   { group: 'IRCC' },
@@ -56,7 +56,7 @@ const NAV = [
   { path: '/newsletter', label: 'Newsletter', icon: 'mail', show: () => can('newsletter.view') },
   { path: '/agreements', label: 'Agreements', icon: 'file', show: () => canDraftAgreements() || can('crm.view'), count: 'agr_review' },
   { path: '/marketing', label: 'Marketing', icon: 'video', show: () => can('marketing.view') },
-  { path: '/scripts', label: 'Video Scripts', icon: 'pen', show: () => can('marketing.view') || can('marketing.approve') },
+  { path: '/scripts', label: 'Video Scripts', icon: 'pen', show: () => can('marketing.view') || can('marketing.approve'), count: 'script_comments', red: true },
   { group: 'Resources' },
   { path: '/resources', label: 'Legal & Research', icon: 'book', show: () => isStaff() },
   { path: '/file-prep', label: 'File Prep (Upload Limits)', icon: 'layers', show: () => isStaff() },
@@ -150,6 +150,8 @@ const ROUTES = [
 
 let shellBuilt = false;
 let counts = {};
+let unreadComments = [];
+let myNotes = [];
 
 async function boot() {
   const app = document.getElementById('app');
@@ -247,13 +249,23 @@ function buildShell() {
   setupChatAlerts();
   refreshCounts();
   import('./views/meetings.js').then((m) => setTimeout(m.checkNewAgendas, 1500)).catch(() => {});
+  import('./notifications.js').then((m) => { m.listen(); setTimeout(m.welcome, 2600); }).catch(() => {});
   // Catch online card payments (invoices and paid bookings) whose page was closed before they were confirmed.
   if (can('finance.view')) import('./core.js').then((c) => c.callFn('pay', { action: 'sync' })).then((r) => { if (r?.recorded) toast(`${r.recorded} online card payment${r.recorded > 1 ? 's' : ''} recorded`); }).catch(() => {});
 }
 
 // New team-chat messages: update the unread count and show a toast when not on the chat page.
 let chatAlerts = null;
+let dcAlerts = null;
 function setupChatAlerts() {
+  // Comments & questions on goals and video scripts: pop-up and counts.
+  if (dcAlerts) db.removeChannel(dcAlerts);
+  dcAlerts = db.channel('discussion-alerts').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'discussion_comments' }, ({ new: c }) => {
+    if (c.author_id === state.profile.id) return;
+    refreshCounts();
+    const here = location.hash.includes(c.entity_id);
+    if (!here) toast(`${c.kind === 'question' ? '❓' : '💬'} ${state.staff.find((s) => s.id === c.author_id)?.full_name || 'Team'}: ${c.body.length > 80 ? c.body.slice(0, 80) + '…' : c.body}`);
+  }).subscribe();
   if (chatAlerts) db.removeChannel(chatAlerts);
   chatAlerts = db.channel('team-chat-alerts').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages' }, ({ new: m }) => {
     if (m.author_id === state.profile.id) return;
@@ -291,12 +303,15 @@ function setupBell() {
     ]);
     const item = (href, ico, title, sub, cls = '') => `<a href="${href}" class="bm-i ${cls}">${icon(ico)}<span>${title}<small>${sub}</small></span></a>`;
     const html = [
+      ...myNotes.slice(0, 8).map((x) => item(x.link || '#/', { goal: 'award', script: 'pen' }[x.kind] || 'bell', `🔔 ${esc(x.title)}`, esc(x.body || '')).replace('<a ', `<a data-note="${x.id}" `)),
+      ...unreadComments.filter((x) => !myNotes.some((n) => (n.link || '').includes(x.entity_id))).slice(0, 6).map((x) => item(x.entity === 'goal' ? `#/goals?u=${x.goal_user}&c=${x.entity_id}` : `#/scripts/${x.entity_id}`, 'chat',
+        `${x.kind === 'question' ? '❓ ' : '💬 '}${esc(state.staff.find((s) => s.id === x.author_id)?.full_name || 'Team')} · ${esc(x.title || '')}`, esc(x.body), x.kind === 'question' ? 'red' : '')),
       ...(a.data || []).map((x) => item(`#/assessments/${x.id}`, 'clipboard', `New assessment — ${esc(x.contacts?.full_name || 'Unknown')}`, `${x.triage_level === 'RED' ? 'URGENT · ' : ''}${fmtDate(x.created_at)}`, x.triage_level === 'RED' ? 'red' : '')),
       ...(t.data || []).map((x) => item('#/tasks', 'checksq', esc(x.title), `Due ${fmtDate(x.due_date)}`)),
       ...(k.data || []).map((x) => item('#/', 'file', `${esc(x.doc_type)} expiring — ${esc(x.contacts?.full_name || '')}`, fmtDate(x.expires_on))),
     ];
     d.innerHTML = `<div class="bm-h">Notifications</div>${html.join('') || '<div class="dk-muted" style="padding:12px">Nothing needs your attention right now.</div>'}`;
-    d.onclick = (ev) => { if (ev.target.closest('a')) d.remove(); };
+    d.onclick = (ev) => { const a = ev.target.closest('a'); if (!a) return; if (a.dataset.note) import('./notifications.js').then((m) => m.markRead([a.dataset.note])); d.remove(); };
   };
 }
 
@@ -343,7 +358,7 @@ export async function refreshCounts() {
   try {
     const me = state.profile.id;
     const soon = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-CA');
-    const [s, u, cl, ar, pm, dl, bd, mt, ds, rp] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
+    const [s, u, cl, ar, pm, dl, bd, mt, ds, rp, dc, nt] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
       db.from('case_checklists').select('id', { count: 'exact', head: true }).eq('assigned_to', me).neq('stage', 'approved'),
       can('agreements.manage') ? db.from('agreements').select('id', { count: 'exact', head: true }).eq('status', 'draft').eq('reviewer_id', me).not('review_requested_at', 'is', null) : { count: 0 },
       can('crm.view') ? db.from('portal_messages').select('id', { count: 'exact', head: true }).eq('from_client', true).is('read_by_staff_at', null) : { count: 0 },
@@ -351,12 +366,15 @@ export async function refreshCounts() {
       can('settings.manage') ? db.from('business_documents').select('id', { count: 'exact', head: true }).lte('expires_on', new Date(Date.now() + 30 * 86400000).toLocaleDateString('en-CA')) : { count: 0 },
       db.from('meeting_attendees').select('meeting_id, meetings!inner(id)', { count: 'exact', head: true }).eq('user_id', me).is('read_at', null).eq('meetings.status', 'published').gte('meetings.starts_at', new Date(Date.now() - 2 * 3600e3).toISOString()),
       db.from('staff_agreements').select('id', { count: 'exact', head: true }).eq('profile_id', me).eq('status', 'sent').is('employee_signed_at', null),
-      can('finance.manage') ? db.from('payments').select('id', { count: 'exact', head: true }).eq('receipt_pending', true) : { count: 0 }]);
-    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: mt.count || 0, docs_to_sign: ds.count || 0, receipts_pending: rp.count || 0 };
+      can('finance.manage') ? db.from('payments').select('id', { count: 'exact', head: true }).eq('receipt_pending', true) : { count: 0 },
+      db.rpc('discussion_unread'),
+      db.from('user_notifications').select('id, kind, title, body, link, created_at').eq('user_id', me).is('read_at', null).order('created_at', { ascending: false }).limit(20)]);
+    unreadComments = dc.data || []; myNotes = nt.data || [];
+    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: mt.count || 0, docs_to_sign: ds.count || 0, receipts_pending: rp.count || 0, goal_comments: unreadComments.filter((x) => x.entity === 'goal').length, script_comments: unreadComments.filter((x) => x.entity === 'script').length };
   } catch { counts = {}; }
   if (shellBuilt) {
     renderNav();
-    const n = (counts.new_assessments || 0) + (counts.tasks_overdue || 0) + (counts.deadlines_due || 0), b = document.getElementById('bellN');
+    const n = (counts.new_assessments || 0) + (counts.tasks_overdue || 0) + (counts.deadlines_due || 0) + unreadComments.length + myNotes.length, b = document.getElementById('bellN');
     if (b) { b.textContent = n > 9 ? '9+' : n; b.hidden = !n; }
   }
 }
