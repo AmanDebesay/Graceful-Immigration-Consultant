@@ -468,3 +468,6 @@ verify_jwt = false
 
 [functions.phone]
 verify_jwt = false
+
+[functions.staff-sign]
+verify_jwt = false

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign your agreement — Graceful Immigration Consultant</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="img/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap">
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:'Inter',system-ui,Arial,sans-serif;background:#F4F1EA;color:#1C2333;font-size:15px;line-height:1.55}
+    header{background:linear-gradient(135deg,#071B3A,#0B2A5C);border-bottom:3px solid #D6A23A;padding:14px 20px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:5;color:#fff}
+    header img{width:46px}header b{font-family:'Playfair Display',Georgia,serif;font-size:20px;display:block;line-height:1}header span{font-size:12px;color:#C9D2E0}
+    header .steps{margin-left:auto;display:flex;gap:6px;font-size:12px}
+    header .steps i{font-style:normal;padding:4px 10px;border-radius:99px;background:rgba(255,255,255,.1);color:#C9D2E0}header .steps i.on{background:#D6A23A;color:#1B1405;font-weight:700}
+    main{max-width:900px;margin:0 auto;padding:22px 16px 80px}
+    .card{background:#fff;border:1px solid #E7E0D0;border-radius:16px;box-shadow:0 8px 24px rgba(11,42,92,.06);padding:26px 24px;margin-bottom:18px}
+    .banner{border-radius:12px;padding:14px 16px;margin-bottom:16px;font-size:14.5px}
+    .banner.info{background:#FFF8E8;border:1px solid #F0DDB0;color:#5B3F06}.banner.ok{background:#ECFDF3;border:1px solid #ABEFC6;color:#067647}
+    h2{font-family:'Playfair Display',Georgia,serif;color:#0B2A5C;font-size:22px;margin-bottom:6px}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 22px;border-radius:12px;border:1px solid #E4DAC6;background:#fff;font:inherit;font-weight:600;cursor:pointer;color:#0B2A5C}
+    .btn-gold{background:linear-gradient(180deg,#F7D47F,#E2AE45);border-color:#C99634;color:#1B1405;font-size:16px;width:100%;margin-top:16px;padding:15px}
+    .btn-gold:disabled{opacity:.6}
+    .check{display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:14px}.check input{width:20px;height:20px;margin-top:2px;accent-color:#0B2A5C;flex:none}
+    .err{background:#FEF3F2;color:#B42318;border-radius:10px;padding:10px 14px;margin-top:12px}
+    .loading{text-align:center;padding:60px;color:#667085}
+    .jump{position:fixed;right:18px;bottom:18px;z-index:6;box-shadow:0 10px 26px rgba(0,0,0,.2)}
+    .doc{overflow-x:auto}
+    @media print{header,.no-print,.jump{display:none!important}body{background:#fff}.card{border:0;box-shadow:none;padding:0}main{padding:0}}
+  </style>
+</head>
+<body>
+<header><img src="img/logo-emblem.png" alt=""><div><b>Graceful</b><span>Immigration Consultant Inc. · Secure signing</span></div>
+  <div class="steps no-print" id="steps"><i data-s="1" class="on">1 Read</i><i data-s="2">2 Sign</i><i data-s="3">3 Done</i></div></header>
+<main id="main"><div class="loading">Loading your agreement…</div></main>
+<script type="module">
+  import { fillSignatures, staffCertificate, signaturePad } from '../app/js/staff-sign-common.js';
+  const FN = 'https://bmzhcprthrocbqluxpwa.supabase.co/functions/v1/staff-sign';
+  const KEY = 'sb_publishable_ZcaXkELPK820lTD41ffw2Q_iMTta3uT';
+  const token = new URLSearchParams(location.search).get('t') || '';
+  const main = document.getElementById('main');
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const step = (n) => document.querySelectorAll('#steps i').forEach((x) => x.classList.toggle('on', +x.dataset.s === n));
+  const call = async (body) => {
+    const r = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: KEY, Authorization: 'Bearer ' + KEY }, body: JSON.stringify({ token, ...body }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Something went wrong. Please try again.');
+    return j;
+  };
+  async function load(justSigned = false) {
+    let a;
+    try { a = await call({ action: 'view' }); }
+    catch (e) { main.innerHTML = `<div class="card"><h2>Link not available</h2><p>${esc(e.message)}</p><p style="margin-top:10px">Questions? Call <a href="tel:+14039154230">(403) 915-4230</a>.</p></div>`; return; }
+    const doc = fillSignatures(a.html, a);
+    if (a.status === 'signed' || a.employee_signed_at) {
+      step(3);
+      main.innerHTML = `<div class="banner ok no-print"><b>${justSigned ? 'Thank you, your signature is recorded.' : a.status === 'signed' ? 'This agreement is fully signed.' : 'You have signed this agreement.'}</b>
+          ${a.status === 'signed' ? ' Print it or save it as a PDF for your records. A copy is also in your dashboard under My Documents.' : ' It will be complete once the employer countersigns. Open this link again later to download the fully signed copy.'}</div>
+        <div class="no-print" style="margin-bottom:14px"><button class="btn" onclick="window.print()">Print / Save as PDF</button></div>
+        <div class="card doc">${doc}${a.status === 'signed' ? staffCertificate(a, a.events || []) : ''}</div>`;
+      return;
+    }
+    main.innerHTML = `<div class="banner info"><b>${esc(a.employee_name)}</b>, please read your agreement (${esc(a.number)}) carefully${a.employer_signed_at ? `. It has already been signed by ${esc(a.employer_signed_name)} for the employer` : ''}. Then sign at the bottom. Questions before signing? Call <a href="tel:+14039154230">(403) 915-4230</a>.</div>
+      <div class="card doc" id="docCard">${doc}</div>
+      <div class="card no-print" id="signCard"><h2>Sign your agreement</h2><p style="color:#667085;margin-bottom:14px">Your signature will be placed in the signature section of the agreement.</p>
+        <div id="pad"></div>
+        <label class="check"><input type="checkbox" id="c1"> I have read and understood this agreement, had the opportunity to ask questions and get independent advice, and agree to its terms.</label>
+        <label class="check"><input type="checkbox" id="c2"> I agree to sign electronically. My electronic signature is legally binding, the same as a handwritten signature.</label>
+        <div class="err" id="err" hidden></div>
+        <button class="btn btn-gold" id="sign">Sign agreement</button></div>
+      <button class="btn btn-gold jump no-print" id="jump" style="width:auto">Go to signature ↓</button>`;
+    const pad = signaturePad(main.querySelector('#pad'), { name: a.employee_name });
+    const sc = main.querySelector('#signCard'), jump = main.querySelector('#jump');
+    jump.onclick = () => sc.scrollIntoView({ behavior: 'smooth' });
+    new IntersectionObserver(([en]) => { jump.hidden = en.isIntersecting; if (en.isIntersecting) step(2); }).observe(sc);
+    main.querySelector('#sign').onclick = async () => {
+      const err = main.querySelector('#err'); err.hidden = true;
+      const bad = (m) => { err.textContent = m; err.hidden = false; };
+      const name = pad.name(), sig = pad.signature();
+      if (name.length < 2) return bad('Type your full legal name.');
+      if (!sig) return bad('Add your signature: draw it, or choose Type.');
+      if (!main.querySelector('#c1').checked || !main.querySelector('#c2').checked) return bad('Please tick both boxes to confirm.');
+      const btn = main.querySelector('#sign'); btn.disabled = true; btn.textContent = 'Signing…';
+      try { await call({ action: 'sign', name, signature: sig, consent: true }); window.scrollTo(0, 0); load(true); }
+      catch (e) { bad(e.message); btn.disabled = false; btn.textContent = 'Sign agreement'; }
+    };
+  }
+  token ? load() : (main.innerHTML = '<div class="card"><h2>Missing link</h2><p>Please use the full link from your email.</p></div>');
+</script>
+</body>
+</html>

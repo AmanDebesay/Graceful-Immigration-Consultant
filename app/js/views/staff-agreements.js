@@ -1,23 +1,28 @@
 // Staff agreements: employment agreements for new hires, generated on the letterhead.
 // The owner can change every fact (role, address, term, pay, duties, schedules) and even edit the text directly.
-import { db, state, esc, icon, fmtDate, timeAgo, modal, confirmBox, toast, fail } from '../core.js';
+import { db, state, esc, icon, fmtDate, timeAgo, modal, confirmBox, toast, fail, rpc, callFn } from '../core.js';
+import { fillSignatures, staffCertificate, signaturePad } from '../staff-sign-common.js';
 import { render as renderDoc, staffDefaults, ROLE_PRESETS, PROVINCES, docTitle, subtitle, endDate, missing } from '../staff-agreement-template.js';
 
-const BADGE = { draft: '<span class="badge b-gold">Draft</span>', sent: '<span class="badge b-blue">Sent</span>', signed: '<span class="badge b-GREEN">Signed</span>', void: '<span class="badge">Void</span>' };
+const BADGE = { draft: '<span class="badge b-gold">Draft</span>', sent: '<span class="badge b-blue">Out for signature</span>', signed: '<span class="badge b-GREEN">Signed</span>', void: '<span class="badge">Void</span>' };
 const EMPLOYER_KEYS = ['business_name', 'business_address', 'business_phone', 'business_email', 'website', 'rcic_name', 'rcic_id', 'rcic_designation', 'supervisor_name', 'supervisor_id'];
 
 export async function render(el, [id], ctx) {
   if (id) return editor(el, id, ctx);
-  el.innerHTML = `<div class="toolbar"><div class="grow"></div><button class="btn btn-primary" id="new">${icon('plus')} New staff agreement</button></div>
-    <div class="alert info">Employment agreements for new team members, on the company letterhead. Pick a role, fill in the facts, and print or save as PDF. Every word can be changed.</div>
+  const tab = new URLSearchParams(location.hash.split('?')[1] || '').get('tab') === 'files' ? 'files' : 'agr';
+  el.innerHTML = `<div class="toolbar"><div class="seg" id="tabs"><button data-t="agr" class="${tab === 'agr' ? 'on' : ''}">${icon('file')} Agreements</button><button data-t="files" class="${tab === 'files' ? 'on' : ''}">${icon('folder')} Staff files</button></div>
+      <div class="grow"></div>${tab === 'agr' ? `<button class="btn btn-primary" id="new">${icon('plus')} New staff agreement</button>` : ''}</div><div id="pane"></div>`;
+  el.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => { location.hash = b.dataset.t === 'files' ? '#/staff-agreements?tab=files' : '#/staff-agreements'; }));
+  if (tab === 'files') return (await import('./staff-files.js')).render(el.querySelector('#pane'));
+  el.querySelector('#pane').innerHTML = `<div class="alert info">Employment and contractor agreements on the company letterhead. Fill in the facts, then <b>Send for e-signature</b>: you sign in the dashboard, the employee signs from a private email link, and every step is recorded. Payroll uses the pay terms of signed agreements.</div>
     <div class="card"><div class="table-wrap" id="list"></div></div>`;
   el.querySelector('#new').onclick = () => newAgreement().catch(fail);
-  const { data, error } = await db.from('staff_agreements').select('id, number, employee_name, role_title, status, data, signed_on, updated_at').order('updated_at', { ascending: false });
+  const { data, error } = await db.from('staff_agreements').select('id, number, employee_name, role_title, status, data, signed_on, updated_at, employee_signed_at, employer_signed_at, viewed_at, sign_method').order('updated_at', { ascending: false });
   const box = el.querySelector('#list');
   if (error) { box.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
   box.innerHTML = data.length ? `<table class="t"><thead><tr><th>Number</th><th>Employee</th><th>Role</th><th>Start</th><th>Status</th><th>Updated</th></tr></thead><tbody>
     ${data.map((a) => `<tr class="click" data-id="${a.id}"><td><b>${esc(a.number)}</b></td><td>${esc(a.employee_name || '—')}</td><td>${esc(a.role_title || '—')}</td>
-      <td>${a.data?.start_date ? fmtDate(a.data.start_date) : '—'}</td><td>${BADGE[a.status]}${a.signed_on ? ` <small class="dk-muted">${fmtDate(a.signed_on)}</small>` : ''}</td><td>${timeAgo(a.updated_at)}</td></tr>`).join('')}</tbody></table>`
+      <td>${a.data?.start_date ? fmtDate(a.data.start_date) : '—'}</td><td>${BADGE[a.status]}${a.signed_on ? ` <small class="dk-muted">${fmtDate(a.signed_on)}${a.sign_method === 'electronic' ? ' · e-signed' : a.sign_method === 'uploaded' ? ' · uploaded' : ''}</small>` : ''}${a.status === 'sent' ? `<br><small class="dk-muted">${a.employee_signed_at ? '✓ employee signed' : a.viewed_at ? 'opened by employee' : 'not opened yet'} · ${a.employer_signed_at ? '✓ you signed' : 'you have not signed'}</small>` : ''}</td><td>${timeAgo(a.updated_at)}</td></tr>`).join('')}</tbody></table>`
     : `<div class="empty">${icon('file')}<div>No staff agreements yet.</div></div>`;
   box.querySelectorAll('tr[data-id]').forEach((tr) => (tr.onclick = () => (location.hash = `#/staff-agreements/${tr.dataset.id}`)));
 }
@@ -81,6 +86,13 @@ const CSS = `<style>
 .sa-prev{background:#fff;border-radius:12px;padding:34px 38px;box-shadow:0 10px 30px rgba(3,12,32,.25);max-height:calc(100vh - 150px);overflow:auto;color:#1C2333}
 .sa-prev[contenteditable=true]{outline:3px dashed #C9A24A;outline-offset:-3px}
 .sa-miss{font-size:13px}
+.sx-panel{margin-bottom:14px}.sx-steps{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.sx-step{flex:1;min-width:120px;display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:12px;background:#F6F2E8;border:1px solid #EADFC8;position:relative}
+.sx-step i{width:22px;height:22px;border-radius:50%;border:2px solid #C9BFA8;display:grid;place-items:center;background:#fff}.sx-step i svg{width:13px;height:13px}
+.sx-step.on{background:#ECFDF3;border-color:#ABEFC6}.sx-step.on i{background:#12B76A;border-color:#12B76A;color:#fff}
+.sx-step b{font-size:13px;color:#0B2A5C}.sx-step small{font-size:11.5px;color:#667085}
+.sx-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.sx-row label{font-weight:600;font-size:13px;color:#344054}.sx-row select{max-width:260px}
+.sx-pay{margin-left:auto;display:inline-flex;gap:6px;align-items:center;background:#FFF8E8;border:1px solid #F0DDB0;border-radius:99px;padding:6px 12px;font-size:13px;color:#5B3F06}.sx-pay svg{width:15px;height:15px}
 @media (max-width:1000px){.sa-wrap{grid-template-columns:1fr}.sa-form,.sa-prev{max-height:none}.sa-prev{padding:18px}}
 </style>`;
 
@@ -88,16 +100,20 @@ async function editor(el, id, { setTitle }) {
   const { data: a, error } = await db.from('staff_agreements').select('*').eq('id', id).single();
   if (error) { el.innerHTML = '<div class="alert err">Agreement not found.</div>'; return; }
   const d = a.data || {};
-  const locked = a.status === 'signed' || a.status === 'void';
+  const locked = a.status !== 'draft';
+  const { data: events } = a.status === 'draft' ? { data: [] } : await db.from('staff_agreement_events').select('event, ip, user_agent, created_at').eq('agreement_id', id).order('created_at');
   let custom = a.body_html || '', editing = false, timer = null, saved = JSON.stringify([d, custom]);
   setTitle(`${a.number} · ${d.employee_name || 'New staff agreement'}`);
 
   el.innerHTML = `${CSS}<div class="toolbar"><a class="btn btn-sm" href="#/staff-agreements">← Staff agreements</a>${BADGE[a.status]}
-      <span id="st" class="dk-muted" style="font-size:13px">${locked ? (a.status === 'signed' ? `Signed ${a.signed_on ? fmtDate(a.signed_on) : ''} · locked` : 'Void') : 'Saves automatically'}</span><div class="grow"></div>
+      <span id="st" class="dk-muted" style="font-size:13px">${a.status === 'signed' ? `Signed ${a.signed_on ? fmtDate(a.signed_on) : ''} · locked` : a.status === 'void' ? 'Void' : a.status === 'sent' ? 'Locked while out for signature' : 'Saves automatically'}</span><div class="grow"></div>
       ${locked ? '' : `<button class="btn" id="edit">${icon('edit')} Edit text directly</button>`}
       <button class="btn btn-gold" id="print">${icon('file')} Print / PDF</button>
-      ${a.status === 'draft' ? `<button class="btn" id="sent">Mark sent</button>` : ''}
-      ${['draft', 'sent'].includes(a.status) ? `<button class="btn btn-primary" id="sign">${icon('check')} Mark signed</button>` : ''}
+      ${a.status === 'draft' ? `<button class="btn btn-primary" id="esend">${icon('pen')} Send for e-signature</button>` : ''}
+      ${a.status === 'sent' && !a.employer_signed_at ? `<button class="btn btn-primary" id="esignEmp">${icon('pen')} Sign as employer</button>` : ''}
+      ${a.status === 'sent' && !a.employee_signed_at ? `<button class="btn" id="eresend">${icon('mail')} Email link again</button><button class="btn" id="elink">${icon('external')} Copy link</button>` : ''}
+      ${a.status === 'sent' ? `<button class="btn" id="erecall" title="Cancel the link and signatures so you can edit">Recall to edit</button>` : ''}
+      ${['draft', 'sent'].includes(a.status) ? `<button class="btn" id="sign" title="Both signed a printed copy">${icon('check')} Signed on paper</button>` : ''}
       <button class="btn" id="copy" title="New agreement with the same terms">Copy</button>
       ${a.status === 'sent' || a.status === 'signed' ? `<button class="btn" id="void">Void</button>` : ''}
       ${a.status === 'draft' ? `<button class="btn btn-danger" id="del" aria-label="Delete draft">${icon('trash')}</button>` : ''}</div>
@@ -139,9 +155,9 @@ async function editor(el, id, { setTitle }) {
   const paint = () => {
     el.querySelectorAll('[data-show]').forEach((x) => (x.hidden = x.dataset.show !== (d.term_type || 'fixed')));
     const endInput = el.querySelector('[data-k=end_date]'); if (endInput) endInput.placeholder = endDate({ ...d, end_date: '' });
-    if (!editing) prev.innerHTML = custom || renderDoc(d);
+    if (!editing) prev.innerHTML = a.status === 'draft' ? (custom || renderDoc(d)) : fillSignatures(a.body_html || a.sent_html || custom || renderDoc(d), a);
     const miss = missing(d);
-    banner.innerHTML = (custom && !locked ? `<div class="alert info row" style="gap:10px;flex-wrap:wrap">You edited the text directly, so changes in the form are not shown. <button class="btn btn-sm" id="rebuild">Rebuild from the form</button> <small class="dk-muted">(your direct edits will be lost)</small></div>` : '')
+    banner.innerHTML = signPanel() + (custom && !locked ? `<div class="alert info row" style="gap:10px;flex-wrap:wrap">You edited the text directly, so changes in the form are not shown. <button class="btn btn-sm" id="rebuild">Rebuild from the form</button> <small class="dk-muted">(your direct edits will be lost)</small></div>` : '')
       + (miss.length && !locked ? `<div class="alert err sa-miss">Still blank: ${miss.map(esc).join(', ')}. Blanks print as lines to fill in by hand.</div>` : '');
     banner.querySelector('#rebuild')?.addEventListener('click', async () => {
       if (!(await confirmBox('Rebuild from the form', 'Replace the text you edited directly with the text built from the form?', 'Rebuild'))) return;
@@ -195,7 +211,19 @@ async function editor(el, id, { setTitle }) {
       paint(); schedule();
     }
   });
-  const html = () => (editing ? prev.innerHTML : custom || a.body_html || renderDoc(d));
+  const html = () => (editing ? prev.innerHTML : a.status === 'draft' ? custom || renderDoc(d) : fillSignatures(a.body_html || a.sent_html || custom || renderDoc(d), a) + (a.status === 'signed' && a.sign_method === 'electronic' ? staffCertificate(a, events || []) : ''));
+  // Signing progress, who it is shown to, and the pay terms payroll uses.
+  function signPanel() {
+    if (a.status === 'draft') return '';
+    const f = (t) => (t ? new Date(t).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+    const stp = (done, label, when) => `<div class="sx-step${done ? ' on' : ''}"><i>${done ? icon('check') : ''}</i><b>${label}</b><small>${when || (done ? '' : 'waiting')}</small></div>`;
+    const pay = a.pay || {}, payTxt = pay.type === 'contract' ? `${pay.currency || ''} ${pay.amount ?? '—'} ${({ month: 'per month', two_weeks: 'every two weeks', week: 'per week', project: 'per project' })[pay.period] || ''}`
+      : pay.type ? `$${pay.rate ?? '—'} ${pay.type === 'salary' ? 'a year' : 'an hour'}, paid ${pay.frequency || ''}${pay.type === 'hourly' ? `, ${pay.vacation_pct ?? 4}% vacation pay` : ''}` : '';
+    return `<div class="card sx-panel"><div class="card-b">
+      ${a.sign_method === 'electronic' || a.status === 'sent' ? `<div class="sx-steps">${stp(!!a.sent_at, 'Sent', f(a.sent_at))}${stp(!!a.viewed_at, 'Opened by employee', f(a.viewed_at))}${stp(!!a.employee_signed_at, 'Employee signed', f(a.employee_signed_at))}${stp(!!a.employer_signed_at, 'Employer signed', f(a.employer_signed_at))}${stp(a.status === 'signed', 'Completed', a.signed_on ? fmtDate(a.signed_on) : '')}</div>` : `<b>${a.sign_method === 'uploaded' ? 'Uploaded signed copy' : 'Signed on paper'}</b>${a.signed_on ? ` · ${fmtDate(a.signed_on)}` : ''}`}
+      <div class="sx-row"><label>Shown in the dashboard of</label><select class="input" id="sxWho"><option value="">Nobody yet (no login linked)</option>${state.staff.filter((x) => x.active).map((x) => `<option value="${x.id}" ${x.id === a.profile_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select>
+        ${a.status === 'signed' && payTxt ? `<span class="sx-pay">${icon('coins')} Payroll uses: <b>${esc(payTxt)}</b></span>` : ''}</div></div></div>`;
+  }
   el.querySelector('#print').onclick = async () => {
     if (editing) el.querySelector('#edit').click();
     await save();
@@ -210,13 +238,56 @@ async function editor(el, id, { setTitle }) {
     if (e) return fail(e);
     toast(msg); editor(el, id, { setTitle });
   };
-  el.querySelector('#sent')?.addEventListener('click', () => setStatus({ status: 'sent' }, 'Marked as sent'));
-  el.querySelector('#sign')?.addEventListener('click', () => modal({ title: 'Mark signed',
-    body: `<p class="dk-muted" style="margin-bottom:12px">Once both of you have signed, mark it signed. The text is then locked as the record. Keep the signed copy in the employee's file.</p>
+  // ── E-signature ──
+  const reload = () => editor(el, id, { setTitle });
+  el.querySelector('#esend')?.addEventListener('click', async () => {
+    if (editing) el.querySelector('#edit').click();
+    await save();
+    const miss = missing(d);
+    if (miss.length && !(await confirmBox('Blanks in the agreement', `Still blank: ${miss.join(', ')}. Send it anyway? Blanks show as lines.`, 'Send anyway'))) return;
+    let pad = null;
+    modal({ title: 'Send for e-signature', wide: true,
+      body: `<div class="pf-g2"><div class="field"><label>Employee email</label><input class="input" id="em" type="email" value="${esc(d.employee_email || a.employee_email || '')}"></div>
+          <div class="field"><label>Show it in this person's dashboard</label><select class="input" id="who"><option value="">No login yet</option>${state.staff.filter((x) => x.active).map((x) => `<option value="${x.id}" ${x.id === a.profile_id || (!a.profile_id && x.email?.toLowerCase() === String(d.employee_email || '').toLowerCase()) ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></div></div>
+        <div class="field"><label>Message in the email (optional)</label><textarea class="input" id="msg" rows="2" placeholder="e.g. Welcome to the team! Please sign by Friday."></textarea></div>
+        <label class="row" style="gap:8px;margin:6px 0 10px"><input type="checkbox" id="now" checked> <b>Sign now as the employer</b> (recommended: the employee sees it is already signed)</label>
+        <div id="padBox"></div>`,
+      onOpen: (m) => { pad = signaturePad(m.querySelector('#padBox'), { name: d.rcic_name || state.profile.full_name || '' }); m.querySelector('#now').onchange = (ev) => { m.querySelector('#padBox').hidden = !ev.target.checked; }; },
+      actions: [{ label: 'Cancel' }, { label: 'Sign & send', cls: 'btn-gold', onClick: async (m) => {
+        const em = m.querySelector('#em').value.trim(), now = m.querySelector('#now').checked;
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(em)) throw new Error('Enter the employee’s email address.');
+        if (now && (pad.name().length < 2 || !pad.signature())) throw new Error('Type your name and add your signature, or untick “Sign now”.');
+        d.employee_email = em;
+        const { error: e1 } = await db.from('staff_agreements').update({ data: d, employee_email: em, profile_id: m.querySelector('#who').value || null }).eq('id', id); if (e1) throw e1;
+        await rpc('staff_agreement_send', { p_id: id, p_html: custom || renderDoc(d) });
+        if (now) await rpc('staff_sign_in_app', { p_id: id, p_as: 'employer', p_name: pad.name(), p_signature: pad.signature(), p_ua: navigator.userAgent });
+        const r = await callFn('staff-sign', { action: 'email', id, message: m.querySelector('#msg').value });
+        toast(`Sent to ${r.to}. You will be told when they sign.`); reload();
+      } }] });
+  });
+  el.querySelector('#esignEmp')?.addEventListener('click', () => {
+    let pad = null;
+    modal({ title: 'Sign as the employer', wide: true, body: `<p class="dk-muted" style="margin-bottom:10px">${a.employee_signed_at ? `${esc(a.employee_signed_name)} has signed. Your signature completes the agreement.` : 'The employee has not signed yet. It is complete once both have signed.'}</p><div id="padBox"></div>`,
+      onOpen: (m) => { pad = signaturePad(m.querySelector('#padBox'), { name: d.rcic_name || state.profile.full_name || '' }); },
+      actions: [{ label: 'Cancel' }, { label: 'Sign', cls: 'btn-gold', onClick: async () => {
+        if (pad.name().length < 2 || !pad.signature()) throw new Error('Type your name and add your signature.');
+        const r = await rpc('staff_sign_in_app', { p_id: id, p_as: 'employer', p_name: pad.name(), p_signature: pad.signature(), p_ua: navigator.userAgent });
+        toast(r.complete ? 'Signed. The agreement is complete.' : 'Signed. Waiting for the employee.'); reload();
+      } }] });
+  });
+  el.querySelector('#eresend')?.addEventListener('click', async (ev) => { ev.currentTarget.disabled = true; try { const r = await callFn('staff-sign', { action: 'email', id }); toast(`Link emailed again to ${r.to}`); } catch (e) { fail(e); } ev.currentTarget.disabled = false; });
+  el.querySelector('#elink')?.addEventListener('click', async () => { const u = `https://gracefulimmigration.ca/public/staff-sign.html?t=${a.sign_token}`; try { await navigator.clipboard.writeText(u); toast('Signing link copied. Send it only to the employee.'); } catch { modal({ title: 'Signing link', body: `<input class="input" value="${esc(u)}" readonly onclick="this.select()">` }); } });
+  el.querySelector('#erecall')?.addEventListener('click', async () => {
+    if (!(await confirmBox('Recall to edit', 'Cancel the signing link and any signatures so you can change the agreement? You will need to send it again.', 'Recall', true))) return;
+    try { await rpc('staff_agreement_recall', { p_id: id }); toast('Recalled. You can edit it now.'); reload(); } catch (e) { fail(e); }
+  });
+  el.querySelector('#sxWho')?.addEventListener('change', async (ev) => { const { error: e } = await db.from('staff_agreements').update({ profile_id: ev.target.value || null }).eq('id', id); if (e) return fail(e); toast(ev.target.value ? 'They can now see it in My Documents' : 'Unlinked'); });
+  el.querySelector('#sign')?.addEventListener('click', () => modal({ title: 'Signed on paper',
+    body: `<p class="dk-muted" style="margin-bottom:12px">Use this when both of you signed a printed copy. The text is then locked as the record. Upload the scanned copy in Staff files.</p>
       <div class="field"><label>Date signed</label><input class="input" type="date" id="sd" value="${new Date().toLocaleDateString('en-CA')}"></div>`,
     actions: [{ label: 'Cancel' }, { label: 'Mark signed', cls: 'btn-primary', onClick: async (m) => {
       if (editing) el.querySelector('#edit').click();
-      await setStatus({ status: 'signed', signed_on: m.querySelector('#sd').value || null, body_html: custom || renderDoc(d) }, 'Agreement marked signed');
+      await setStatus({ status: 'signed', sign_method: 'paper', signed_on: m.querySelector('#sd').value || null, body_html: a.sent_html || custom || renderDoc(d) }, 'Agreement marked signed');
     } }] }));
   el.querySelector('#void')?.addEventListener('click', async () => {
     if (!(await confirmBox('Void agreement', `Void ${a.number}? It stays in the records but is no longer in effect.`, 'Void', true))) return;

@@ -299,10 +299,10 @@ export function render(d) {
       `<p><b>Signatures.</b> This Agreement may be signed electronically and in counterparts.</p>`]),
   ].join('');
   n++;
-  const sigRows = (name) => `<div class="row"><span>Signature:</span><span>${blank(38)}</span></div><div class="row"><span>Name:</span><span>${name}</span></div><div class="row"><span>Date:</span><span>${blank(22)}</span></div>`;
+  const sigRows = (name, key = '') => `<div class="row"><span>Signature:</span><span${key ? ` data-ssig="${key}"` : ''}>${blank(38)}</span></div><div class="row"><span>Name:</span><span>${name}</span></div><div class="row"><span>Date:</span><span${key ? ` data-ssig-date="${key}"` : ''}>${blank(22)}</span></div>`;
   const sig = `<div class="sig newpage"><h2>${n}. Signatures</h2><p><b>SIGNED</b> by the parties on the dates written below.</p>
-    <h3>EMPLOYER – ${e(d.business_name)}</h3>${sigRows(`${e(d.rcic_name)}, ${e(d.rcic_designation || 'RCIC')} (CICC Licence No. ${e(d.rcic_id)}), Authorized Signatory`)}
-    <h3>EMPLOYEE</h3>${sigRows(String(d.employee_name || '').trim() ? e(d.employee_name) : blank(34))}
+    <h3>EMPLOYER – ${e(d.business_name)}</h3>${sigRows(`${e(d.rcic_name)}, ${e(d.rcic_designation || 'RCIC')} (CICC Licence No. ${e(d.rcic_id)}), Authorized Signatory`, 'employer')}
+    <h3>EMPLOYEE</h3>${sigRows(String(d.employee_name || '').trim() ? e(d.employee_name) : blank(34), 'employee')}
     ${d.include_witness ? `<h3>WITNESS (optional)</h3>${sigRows(blank(34))}` : ''}</div>`;
   const schedA = `<div class="newpage"><h2>Schedule A – System access and security</h2><table><thead><tr><th>Item</th><th>Rule</th></tr></thead><tbody>${access.map(([k, v]) => `<tr><td>${e(k)}</td><td>${e(v)}</td></tr>`).join('')}</tbody></table>
     <h2>Schedule B – Escalation rules</h2><p>The Employee must stop and ask the Supervising Consultant before doing any of the following:</p>${ul(d.escalation)}</div>`;
@@ -441,10 +441,10 @@ function renderContractor(d) {
       `<p><b>Signatures.</b> This Agreement may be signed electronically and in counterparts.</p>`]),
   ].join('');
   n++;
-  const sigRows = (name) => `<div class="row"><span>Signature:</span><span>${blank(38)}</span></div><div class="row"><span>Name:</span><span>${name}</span></div><div class="row"><span>Date:</span><span>${blank(22)}</span></div>`;
+  const sigRows = (name, key = '') => `<div class="row"><span>Signature:</span><span${key ? ` data-ssig="${key}"` : ''}>${blank(38)}</span></div><div class="row"><span>Name:</span><span>${name}</span></div><div class="row"><span>Date:</span><span${key ? ` data-ssig-date="${key}"` : ''}>${blank(22)}</span></div>`;
   const sig = `<div class="sig newpage"><h2>${n}. Signatures</h2><p><b>SIGNED</b> by the parties on the dates written below.</p>
-    <h3>COMPANY – ${e(d.business_name)}</h3>${sigRows(`${e(d.rcic_name)}, ${e(d.rcic_designation || 'RCIC')} (CICC Licence No. ${e(d.rcic_id)}), Authorized Signatory`)}
-    <h3>CONTRACTOR</h3>${sigRows(String(d.employee_name || '').trim() ? e(d.employee_name) : blank(34))}
+    <h3>COMPANY – ${e(d.business_name)}</h3>${sigRows(`${e(d.rcic_name)}, ${e(d.rcic_designation || 'RCIC')} (CICC Licence No. ${e(d.rcic_id)}), Authorized Signatory`, 'employer')}
+    <h3>CONTRACTOR</h3>${sigRows(String(d.employee_name || '').trim() ? e(d.employee_name) : blank(34), 'employee')}
     ${d.include_witness ? `<h3>WITNESS (optional)</h3>${sigRows(blank(34))}` : ''}</div>`;
   const schedA = `<div class="newpage"><h2>Schedule A – Services and minimum deliverables</h2><table><thead><tr><th>Item</th><th>Requirement</th></tr></thead><tbody>
     <tr><td>Videos</td><td>At least <b>${val(d.videos_min, 3)}</b> finished, edited short videos per <b>${e(per)}</b>, posted consistently after approval.</td></tr>

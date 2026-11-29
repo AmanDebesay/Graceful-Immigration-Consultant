@@ -16,6 +16,7 @@ const NAV = [
   { path: '/worktime', label: 'Work Time', icon: 'clock', show: () => isStaff() },
   { path: '/goals', label: 'Goals & KPIs', icon: 'award', show: () => isStaff() },
   { path: '/meetings', label: 'Meetings', icon: 'users', show: () => isStaff(), count: 'meetings_new', red: true },
+  { path: '/my-documents', label: 'My Documents', icon: 'folder', show: () => isStaff(), count: 'docs_to_sign', red: true },
   { group: 'IRCC' },
   { path: '/ircc', label: 'IRCC Portal', icon: 'globe', show: () => can('crm.view') },
   { path: '/forms', label: 'IRCC Forms', icon: 'note', show: () => isStaff() },
@@ -50,6 +51,7 @@ const NAV = [
   { path: '/coa', label: 'Chart of Accounts', icon: 'note', show: () => can('finance.view') },
   { path: '/journal', label: 'Journal', icon: 'history', show: () => can('finance.view') },
   { path: '/items', label: 'Products & Services', icon: 'clipboard', show: () => isStaff() },
+  { path: '/payroll', label: 'Payroll', icon: 'coins', show: () => can('staff.manage') || can('finance.manage') },
   { group: 'Business' },
   { path: '/newsletter', label: 'Newsletter', icon: 'mail', show: () => can('newsletter.view') },
   { path: '/agreements', label: 'Agreements', icon: 'file', show: () => canDraftAgreements() || can('crm.view'), count: 'agr_review' },
@@ -67,7 +69,7 @@ const NAV = [
 ];
 
 // Pages the marketing role sees (everything else is hidden and redirected to Marketing).
-const MARKETING_PAGES = new Set(['/marketing', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log']);
+const MARKETING_PAGES = new Set(['/marketing', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents']);
 const marketingAllowed = (p) => MARKETING_PAGES.has(p) || [...MARKETING_PAGES].some((x) => p.startsWith(x + '/'));
 const isMarketingOnly = () => state.profile?.role === 'marketing';
 
@@ -81,6 +83,9 @@ const ROUTES = [
   [/^\/meetings$/, 'meetings', 'Meetings'],
   [/^\/meetings\/([\w-]+)$/, 'meetings', 'Meeting'],
   [/^\/activity-log$/, 'activity-log', 'Staff Activity'],
+  [/^\/my-documents$/, 'my-documents', 'My Documents'],
+  [/^\/payroll$/, 'payroll', 'Payroll'],
+  [/^\/payroll\/([\w-]+)$/, 'payroll', 'Pay run'],
   [/^\/email$/, 'email', 'Email'],
   [/^\/calendar$/, 'calendar', 'Calendar'],
   [/^\/web-bookings$/, 'web-bookings', 'Online Bookings'],
@@ -335,14 +340,15 @@ export async function refreshCounts() {
   try {
     const me = state.profile.id;
     const soon = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-CA');
-    const [s, u, cl, ar, pm, dl, bd, mt] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
+    const [s, u, cl, ar, pm, dl, bd, mt, ds] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
       db.from('case_checklists').select('id', { count: 'exact', head: true }).eq('assigned_to', me).neq('stage', 'approved'),
       can('agreements.manage') ? db.from('agreements').select('id', { count: 'exact', head: true }).eq('status', 'draft').eq('reviewer_id', me).not('review_requested_at', 'is', null) : { count: 0 },
       can('crm.view') ? db.from('portal_messages').select('id', { count: 'exact', head: true }).eq('from_client', true).is('read_by_staff_at', null) : { count: 0 },
       can('crm.view') ? db.from('deadlines').select('id', { count: 'exact', head: true }).eq('done', false).lte('due_on', soon) : { count: 0 },
       can('settings.manage') ? db.from('business_documents').select('id', { count: 'exact', head: true }).lte('expires_on', new Date(Date.now() + 30 * 86400000).toLocaleDateString('en-CA')) : { count: 0 },
-      db.from('meeting_attendees').select('meeting_id, meetings!inner(id)', { count: 'exact', head: true }).eq('user_id', me).is('read_at', null).eq('meetings.status', 'published').gte('meetings.starts_at', new Date(Date.now() - 2 * 3600e3).toISOString())]);
-    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: mt.count || 0 };
+      db.from('meeting_attendees').select('meeting_id, meetings!inner(id)', { count: 'exact', head: true }).eq('user_id', me).is('read_at', null).eq('meetings.status', 'published').gte('meetings.starts_at', new Date(Date.now() - 2 * 3600e3).toISOString()),
+      db.from('staff_agreements').select('id', { count: 'exact', head: true }).eq('profile_id', me).eq('status', 'sent').is('employee_signed_at', null)]);
+    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: mt.count || 0, docs_to_sign: ds.count || 0 };
   } catch { counts = {}; }
   if (shellBuilt) {
     renderNav();
