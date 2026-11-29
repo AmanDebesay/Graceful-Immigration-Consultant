@@ -120,6 +120,67 @@ const ROLES = {
     ],
   },
 };
+ROLES.marketing = {
+  label: 'Marketing & Social Media',
+  intro: 'Welcome! You make our videos and graphics, run our social media pages, and help more people find us. This page explains your dashboard in a few minutes. You only see marketing pages: no client files.',
+  parts: [
+    card('Your first sign-in', steps([
+      'Open the invitation email and choose your password. The link works for about one hour; if it expired, ask for a new one.',
+      'Set up <b>two-step verification</b> with an authenticator app on your phone (Microsoft Authenticator or Google Authenticator).',
+      'Read the <b>Work activity notice</b> and click “I understand”.',
+      'Add your photo: click your name (top right) → <b>My profile &amp; photo</b>.',
+      'A pop-up, <b>“Hey Diyna 👋 check what has been assigned to you”</b>, lists your new goals, scripts and messages. Click <b>Open</b> on each one.',
+    ])),
+    card('Your day to day', steps([
+      'Check the <b>bell</b> (top right) and the red numbers in the menu: they show what is new for you.',
+      '<b>Video Scripts</b>: open each script. The <b>main message</b> is the one thing viewers must remember; the <b>questions</b> are what the video must answer; the <b>content</b> is everything you can use. Organize it into your video your way.',
+      'On the script, move it along: <b>Filming</b> → <b>Editing</b> → <b>Done</b>. Drop your raw clips and graphics in <b>Images and videos</b>: they save to our OneDrive automatically.',
+      '<b>Marketing</b> page: add every post to the content plan, put the finished video or the draft link, and send it <b>for RCIC approval</b>.',
+      'Post only after it shows <b>Approved</b>. Then mark it <b>Posted</b>, paste the post links, and add the results (views, likes, comments, shares, new followers, enquiries).',
+      '<b>Tasks</b>: your to-do list with due dates. Tick each one when it is done.',
+    ])),
+    card('Your goals', ul([
+      '<b>Goals &amp; KPIs</b> shows your targets for the month, for example “TikTok: 10,000 followers”, with a progress bar and where you should be today.',
+      'Goals marked <b>Counts itself</b> update on their own (for example videos posted, or calls from social media).',
+      'For follower counts and views, click <b>Update progress</b> every <b>Monday</b> and type the current total.',
+      'You can add your own <b>personal goals</b> too (for example “Learn a new editing style”). Your score is based on the standard goals the office sets.',
+    ])),
+    card('Questions and talking to the team', ul([
+      'Every goal and video script has <b>💬 Comments &amp; questions</b>. Choose <b>Question</b> when you need an answer: the owner is notified right away, and it shows ✓ Answered when replied to.',
+      '<b>Team Chat</b> for quick messages. <b>Email</b> and <b>Calendar</b> are your company Outlook.',
+      '<b>Meetings</b>: when an agenda is sent to you, read it and click <b>“I have read the agenda”</b>. You can add a topic you want to talk about. The Teams link is on the meeting page and in your Outlook calendar.',
+    ])),
+    card('Rules for every post (CICC)', ul([
+      'Never promise or guarantee approval, visas, jobs or results.',
+      'Information must be accurate and current. No fake “last chance” or “limited time” claims.',
+      'Show the consultant’s name, “RCIC” and licence number where required.',
+      'No client names, stories, photos or testimonials without the client’s written consent.',
+      'Do not give immigration advice in comments or messages. Send every enquiry to the office the same day, and point people to <b>gracefulimmigration.ca</b> or <b>(403) 915-4230</b>.',
+      'Nothing is posted before the RCIC approves it on the Marketing page.',
+    ], 'gd2-warn'), 'shield'),
+    card('Your weekly rhythm', ul([
+      '<b>Monday</b>: update follower counts in Goals; plan the week’s videos on the Marketing page.',
+      '<b>Every day</b>: check comments and messages on our pages (at least once every business day) and pass enquiries to the office.',
+      '<b>Before posting</b>: send each video for approval at least 24 hours ahead.',
+      '<b>Friday</b>: make sure every post has its results filled in. This is your weekly summary.',
+      '<b>Each month</b>: a short review of your goals with the owner.',
+    ])),
+    card('Where things are', ul([
+      '<b>Marketing</b>: content plan, approvals, results and the calls overview (counts only).',
+      '<b>Video Scripts</b>: scripts from the office, with files and comments.',
+      '<b>Goals &amp; KPIs</b>: your targets and progress.',
+      '<b>Meetings</b>: agendas and minutes. <b>Tasks</b>: your to-do list.',
+      '<b>My Documents</b>: your contract to sign, your files and your payment statements.',
+      '<b>Work Time</b>: your active time. <b>Staff Activity</b>: your own click history.',
+      '<b>Team Chat</b>, <b>Email</b>, <b>Calendar</b>: talking and scheduling.',
+    ]), 'map'),
+    card('Your contract, pay and records', ul([
+      'Your agreement arrives by email to sign online. It also appears in <b>My Documents</b> with a red number until you sign.',
+      'Payment statements appear in <b>My Documents</b> once each payment is approved.',
+      'The dashboard records sign-ins, active time, pages opened and buttons clicked, but <b>never what you type</b>. You can see your own record any time in Work Time and Staff Activity.',
+    ])),
+  ],
+};
 ROLES.owner = ROLES.rcic;
 
 export async function render(el) {
@@ -127,7 +188,7 @@ export async function render(el) {
   let tab = (location.hash.match(/[?&]role=(\w+)/) || [])[1] || (ROLES[mine] ? (mine === 'owner' ? 'rcic' : mine) : 'flow');
   const { data: perms } = await db.from('permissions').select('key, label, category').order('category');
   const yours = (perms || []).filter((p) => can(p.key));
-  const TABS = [['flow', 'How a file moves', 'file'], ['assistant', 'Assistant', 'users'], ['case_manager', 'Case Manager', 'briefcase'], ['rcic', 'RCIC & Owner', 'user'], ['bookkeeper', 'Bookkeeper', 'coins']];
+  const TABS = [['flow', 'How a file moves', 'file'], ['assistant', 'Assistant', 'users'], ['case_manager', 'Case Manager', 'briefcase'], ['rcic', 'RCIC & Owner', 'user'], ['bookkeeper', 'Bookkeeper', 'coins'], ['marketing', 'Marketing', 'video']];
   const draw = () => {
     el.innerHTML = `<div class="gd2-tabs" id="tabs">${TABS.map(([k, l, ic]) => `<button data-k="${k}" class="${k === tab ? 'on' : ''}">${icon(ic)}${l}</button>`).join('')}</div>
       <div class="gd2-info">${icon('alert')}<span>You are signed in as <b>${esc(ROLE_LABEL[mine] || mine)}</b>. Your access: ${mine === 'owner' ? 'everything' : yours.map((p) => esc(p.label)).join(' · ') || 'basic access'}. Ask the owner to change it on Team &amp; Access.</span></div>
@@ -136,6 +197,9 @@ export async function render(el) {
         ${card('Where things are', ul(['<b>Dashboard</b>: your work queue, appointments, tasks and alerts.', '<b>Checklists</b>: every file and the step it is at.', '<b>Cases</b>: each application, its status and deadlines.', '<b>Agreements</b>: drafts, sent, signed.', '<b>Tasks</b>: everything assigned to you, with an <b>Open</b> button.', '<b>Team Chat</b>: quick questions to the team.', '<b>Legal &amp; Research</b>: IRCC, CICC and IRB references.']))}</div>`
         : `<div class="gd2-intro">${icon('shield')}<span>${ROLES[tab].intro}</span></div><div class="gd-role">${ROLES[tab].parts.join('')}</div>`}`;
     el.querySelector('#tabs').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { tab = b.dataset.k; draw(); } };
+    if (tab !== 'flow') { const bar = document.createElement('div'); bar.style.cssText = 'display:flex;justify-content:flex-end;margin:-4px 0 10px';
+      bar.innerHTML = `<button class="btn btn-sm" id="gdPrint">${icon('file')} Print / save as PDF</button>`; el.querySelector('.gd2-intro')?.before(bar);
+      bar.querySelector('#gdPrint').onclick = async () => (await import('./agreement.js')).printDoc(`<div style="font-family:Arial,sans-serif;max-width:820px;margin:0 auto"><div style="display:flex;gap:14px;align-items:center;border-bottom:3px solid #D6A23A;padding-bottom:10px;margin-bottom:14px"><img src="https://gracefulimmigration.ca/public/img/logo-emblem.png" style="width:60px"><div><b style="font-size:20px;color:#0B2A5C">Graceful Immigration Consultant Inc.</b><br><span style="color:#667085">How your dashboard works: ${esc(ROLES[tab].label)}</span></div></div><p>${ROLES[tab].intro}</p>${[...el.querySelectorAll('.gd2')].map((c) => `<h3 style="color:#0B2A5C;margin:18px 0 6px">${c.querySelector('h4')?.textContent || ''}</h3>${c.querySelector('.gd2-b')?.innerHTML || ''}`).join('')}</div>`, `How your dashboard works - ${ROLES[tab].label}`); }
   };
   draw();
 }

@@ -20,10 +20,10 @@ export async function welcome() {
   const summary = [nGoal && `${nGoal} new goal${nGoal > 1 ? 's' : ''}`, nScript && `${nScript} new video script${nScript > 1 ? 's' : ''}`, nMsg && `${nMsg} new message${nMsg > 1 ? 's' : ''}`].filter(Boolean).join(', ');
   modal({
     title: `Hey ${first} 👋`,
-    body: `<div class="nt-hero"><b>Check what has been assigned to you</b><span>${esc(summary)} since your last visit.</span></div>
+    body: `<div class="nt-hero"><b>Check what has been assigned to you</b><span>${esc(summary)} since your last visit.</span><a href="#/guide" class="nt-guide">New here? How your dashboard works →</a></div>
       <div class="nt-list">${notes.slice(0, 10).map((n) => `<a class="nt-i" href="${esc(n.link || '#/')}" data-id="${n.id}"><span class="nt-ic ${n.kind}">${icon(ICON[n.kind] || 'bell')}</span>
         <span class="nt-t"><b>${esc(n.title)}</b>${n.body ? `<small>${esc(n.body)}</small>` : ''}<em>${timeAgo(n.created_at)}</em></span><span class="nt-go">Open ${icon('arrowr')}</span></a>`).join('')}</div>${CSS}`,
-    onOpen: (m) => m.querySelectorAll('.nt-i').forEach((a) => a.addEventListener('click', () => { markRead([a.dataset.id]); m.closest('.overlay')?.remove(); })),
+    onOpen: (m) => m.querySelectorAll('.nt-i, .nt-guide').forEach((a) => a.addEventListener('click', () => { if (a.dataset.id) markRead([a.dataset.id]); m.closest('.overlay')?.remove(); })),
     actions: [{ label: 'Later' }, { label: 'Mark all as read', cls: 'btn-gold', onClick: () => markRead(notes.map((n) => n.id)) }],
   });
 }
@@ -56,7 +56,7 @@ export async function emailAssignee(userId, subject, lines, link) {
 
 const CSS = `<style>
 .nt-hero{background:linear-gradient(135deg,#0B2A5C,#123571);color:#fff;border-radius:14px;padding:14px 16px;margin-bottom:12px;border-bottom:3px solid #D6A23A;display:flex;flex-direction:column;gap:2px}
-.nt-hero b{font-size:16px}.nt-hero span{color:#E9D8AE;font-size:13px}
+.nt-hero b{font-size:16px}.nt-guide{color:#F2C462;font-size:12.5px;font-weight:700;margin-top:4px}.nt-hero span{color:#E9D8AE;font-size:13px}
 .nt-list{display:flex;flex-direction:column;gap:8px;max-height:50vh;overflow:auto}
 .nt-i{display:flex;gap:12px;align-items:center;border:1px solid #EFE6D3;border-radius:12px;padding:10px 12px;background:#fff;color:inherit;transition:background .15s}
 .nt-i:hover{background:#FFF8E8}
