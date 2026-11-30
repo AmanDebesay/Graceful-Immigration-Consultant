@@ -169,6 +169,8 @@ ROLES.marketing = {
       '<b>Marketing</b>: content plan, approvals, results and the calls overview (counts only).',
       '<b>Video Scripts</b>: scripts from the office, with files and comments.',
       '<b>Goals &amp; KPIs</b>: your targets and progress.',
+      '<b>My Development</b>: your own development goals (skills, courses, certificates) with steps you tick off.',
+      '<b>My Invoices</b>: send your invoice at the end of each month; you are notified when it is approved and paid.',
       '<b>Meetings</b>: agendas and minutes. <b>Tasks</b>: your to-do list.',
       '<b>My Documents</b>: your contract to sign, your files and your payment statements.',
       '<b>Work Time</b>: your active time. <b>Staff Activity</b>: your own click history.',

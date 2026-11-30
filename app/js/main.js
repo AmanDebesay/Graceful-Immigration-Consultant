@@ -15,8 +15,10 @@ const NAV = [
   { path: '/chat', label: 'Team Chat', icon: 'chat', show: () => isStaff(), count: 'chat_unread' },
   { path: '/worktime', label: 'Work Time', icon: 'clock', show: () => isStaff() },
   { path: '/goals', label: 'Goals & KPIs', icon: 'award', show: () => isStaff(), count: 'goal_comments', red: true },
+  { path: '/pd', label: 'My Development', icon: 'trend', show: () => isStaff() },
   { path: '/meetings', label: 'Meetings', icon: 'users', show: () => isStaff(), count: 'meetings_new', red: true },
   { path: '/my-documents', label: 'My Documents', icon: 'folder', show: () => isStaff(), count: 'docs_to_sign', red: true },
+  { path: '/my-invoices', label: 'My Invoices', icon: 'dollar', show: () => isStaff() && !!state.isContractor },
   { group: 'IRCC' },
   { path: '/ircc', label: 'IRCC Portal', icon: 'globe', show: () => can('crm.view') },
   { path: '/forms', label: 'IRCC Forms', icon: 'note', show: () => isStaff() },
@@ -52,6 +54,7 @@ const NAV = [
   { path: '/journal', label: 'Journal', icon: 'history', show: () => can('finance.view') },
   { path: '/items', label: 'Products & Services', icon: 'clipboard', show: () => isStaff() },
   { path: '/payroll', label: 'Payroll', icon: 'coins', show: () => can('staff.manage') || can('finance.manage') },
+  { path: '/contractor-invoices', label: 'Contractor Invoices', icon: 'file', show: () => can('staff.manage') || can('finance.manage'), count: 'ci_new', red: true },
   { group: 'Business' },
   { path: '/newsletter', label: 'Newsletter', icon: 'mail', show: () => can('newsletter.view') },
   { path: '/agreements', label: 'Agreements', icon: 'file', show: () => canDraftAgreements() || can('crm.view'), count: 'agr_review' },
@@ -70,7 +73,7 @@ const NAV = [
 ];
 
 // Pages the marketing role sees (everything else is hidden and redirected to Marketing).
-const MARKETING_PAGES = new Set(['/marketing', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents', '/scripts']);
+const MARKETING_PAGES = new Set(['/marketing', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents', '/scripts', '/pd', '/my-invoices']);
 const marketingAllowed = (p) => MARKETING_PAGES.has(p) || [...MARKETING_PAGES].some((x) => p.startsWith(x + '/'));
 const isMarketingOnly = () => state.profile?.role === 'marketing';
 
@@ -85,6 +88,9 @@ const ROUTES = [
   [/^\/meetings\/([\w-]+)$/, 'meetings', 'Meeting'],
   [/^\/activity-log$/, 'activity-log', 'Staff Activity'],
   [/^\/my-documents$/, 'my-documents', 'My Documents'],
+  [/^\/pd$/, 'pd', 'My Development'],
+  [/^\/my-invoices$/, 'my-invoices', 'My Invoices'],
+  [/^\/contractor-invoices$/, 'contractor-invoices', 'Contractor Invoices'],
   [/^\/payroll$/, 'payroll', 'Payroll'],
   [/^\/payroll\/([\w-]+)$/, 'payroll', 'Pay run'],
   [/^\/email$/, 'email', 'Email'],
@@ -358,7 +364,7 @@ export async function refreshCounts() {
   try {
     const me = state.profile.id;
     const soon = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-CA');
-    const [s, u, cl, ar, pm, dl, bd, mt, ds, rp, dc, nt] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
+    const [s, u, cl, ar, pm, dl, bd, mt, ds, rp, dc, nt, ci, ka] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
       db.from('case_checklists').select('id', { count: 'exact', head: true }).eq('assigned_to', me).neq('stage', 'approved'),
       can('agreements.manage') ? db.from('agreements').select('id', { count: 'exact', head: true }).eq('status', 'draft').eq('reviewer_id', me).not('review_requested_at', 'is', null) : { count: 0 },
       can('crm.view') ? db.from('portal_messages').select('id', { count: 'exact', head: true }).eq('from_client', true).is('read_by_staff_at', null) : { count: 0 },
@@ -368,9 +374,13 @@ export async function refreshCounts() {
       db.from('staff_agreements').select('id', { count: 'exact', head: true }).eq('profile_id', me).eq('status', 'sent').is('employee_signed_at', null),
       can('finance.manage') ? db.from('payments').select('id', { count: 'exact', head: true }).eq('receipt_pending', true) : { count: 0 },
       db.rpc('discussion_unread'),
-      db.from('user_notifications').select('id, kind, title, body, link, created_at').eq('user_id', me).is('read_at', null).order('created_at', { ascending: false }).limit(20)]);
+      db.from('user_notifications').select('id, kind, title, body, link, created_at').eq('user_id', me).is('read_at', null).order('created_at', { ascending: false }).limit(20),
+      can('staff.manage') || can('finance.manage') ? db.from('contractor_invoices').select('id', { count: 'exact', head: true }).eq('status', 'submitted') : { count: 0 },
+      // Contractors (a contractor agreement, or an invoice already sent) get "My Invoices".
+      state.isContractor ? { data: [1] } : db.from('staff_agreements').select('id').eq('profile_id', me).neq('status', 'void').eq('data->>kind', 'contractor').limit(1)]);
+    state.isContractor = state.isContractor || !!(ka.data || []).length;
     unreadComments = dc.data || []; myNotes = nt.data || [];
-    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: mt.count || 0, docs_to_sign: ds.count || 0, receipts_pending: rp.count || 0, goal_comments: unreadComments.filter((x) => x.entity === 'goal').length, script_comments: unreadComments.filter((x) => x.entity === 'script').length };
+    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: mt.count || 0, docs_to_sign: ds.count || 0, receipts_pending: rp.count || 0, goal_comments: unreadComments.filter((x) => x.entity === 'goal').length, script_comments: unreadComments.filter((x) => x.entity === 'script').length, ci_new: ci.count || 0 };
   } catch { counts = {}; }
   if (shellBuilt) {
     renderNav();
