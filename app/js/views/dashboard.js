@@ -46,7 +46,7 @@ export async function render(el, _params, ctx) {
     manage ? db.from('agreements').select('id, number, review_requested_at, review_requested_by, contacts(full_name)').eq('status', 'draft').eq('reviewer_id', p.id).not('review_requested_at', 'is', null).order('review_requested_at').limit(8)
       : drafter ? db.from('agreements').select('id, number, review_requested_at, review_note, reviewer_id, contacts(full_name)').eq('status', 'draft').eq('created_by', p.id).order('created_at', { ascending: false }).limit(8) : none,
     // Your Outlook calendar for the next 2 weeks (meetings and events made outside the dashboard too)
-    crm ? callFn('comms', { action: 'cal_list', mailbox: 'me', start: nowIso, end: new Date(Date.now() + 14 * 864e5).toISOString() }).catch(() => null) : null,
+    callFn('comms', { action: 'cal_list', mailbox: 'me', start: nowIso, end: new Date(Date.now() + 14 * 864e5).toISOString() }).catch(() => null),
   ]);
   const { clBadge } = work ? await import('./checklists.js') : {};
   // Deadlines: overdue in red at the top; due within 7 days in amber. Last month's reconciliation reminder.
@@ -114,6 +114,18 @@ export async function render(el, _params, ctx) {
   const upcoming = [...hubA, ...olA].sort((a, b) => a.at.localeCompare(b.at)).slice(0, 8);
   const daysTo = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 86400000);
 
+  const apptsCard = `      <div class="dk-card"><div class="dk-h">${H3('calendar', 'Upcoming Appointments')}<span class="dk-hl"><a href="#/calendar">Calendar ${icon('arrowr')}</a>${can('crm.edit') ? `<button class="dk-link" id="addAppt">${icon('plus')} Add</button>` : ''}</span></div>
+        ${upcoming.length ? `<div class="dk-list dk-appts">${upcoming.map((u, i) => `<button class="ap${u.src === 'ol' ? ' ol' : ''}" ${u.src === 'hub' ? `data-ap="${u.a.id}"` : `data-ol="${i}"`} title="${u.src === 'ol' ? 'From your Outlook calendar: opens in Outlook' : 'Open the appointment'}">
+          <span class="ap-date"><b>${+u.at.slice(8, 10)}</b><small>${MONTHS[+u.at.slice(5, 7) - 1].toUpperCase()}</small></span>
+          <span class="ap-body"><b>${esc(u.kind)}</b><span>${esc(u.title)}</span><small>${u.allDay ? 'All day' : `${wt(u.at)}${u.end && u.end.slice(0, 10) === u.at.slice(0, 10) ? ' – ' + wt(u.end) : ''}`}${u.place ? ' · ' + esc(u.place) : ''}</small></span>
+          ${u.link ? `<a class="ap-ico on" href="${esc(u.link)}" target="_blank" rel="noopener" title="Join meeting">${icon('video')}</a>` : `<span class="ap-ico">${icon(u.place === 'Phone' ? 'phone' : u.src === 'ol' ? 'calendar' : 'video')}</span>`}</button>`).join('')}</div>`
+          : `<div class="dk-empty">${icon('calendar')}<p>No upcoming appointments in the next 2 weeks.</p></div>`}
+      </div>`;
+  const tasksCard = `      <div class="dk-card"><div class="dk-h">${H3('checksq', 'Tasks &amp; Reminders')}<a href="#/tasks">View all ${icon('arrowr')}</a></div>
+        ${(tasks.data || []).length ? `<div class="dk-list">${tasks.data.map((t) => `<label class="tk"><input type="checkbox" data-task="${t.id}"><span>${esc(t.title)}${t.contacts ? `<small>${esc(t.contacts.full_name)}</small>` : ''}</span>
+          <em class="${t.due_date && t.due_date <= today() ? 'due' : ''}">${t.due_date ? (t.due_date === today() ? 'Today' : t.due_date < today() ? 'Overdue' : fmtDate(t.due_date, { month: 'short', day: 'numeric' })) : ''}</em></label>`).join('')}</div>`
+          : `<div class="dk-empty">${icon('checksq')}<p>You're all caught up.</p></div>`}
+      </div>`;
   el.innerHTML = `<div class="dk-deskwrap"><div class="dk-deskgrid"><div class="dk-main">
     ${deadlineBanner}
     ${!p.avatar_url ? `<div class="dk-nudge">${icon('camera')}<span><b>Add your photo.</b> It appears on your profile in the top right and helps your team and clients recognise you.</span><a class="btn btn-sm btn-gold" href="#/account">Add photo</a></div>` : ''}
@@ -139,6 +151,7 @@ export async function render(el, _params, ctx) {
     </div>
 
     <div id="dkPerf"></div>
+    <div id="dkInspire"></div>
     ${crm ? `<div class="dk-row r3">
       <div class="dk-card"><div class="dk-h">${H3('layers', 'Case Types')}<small>All cases</small></div>
         <div class="donut-wrap"><div class="donut" style="background:conic-gradient(${stops})"><div><b>${K.length}</b><span>${K.length === 1 ? 'Case' : 'Cases'}</span></div></div>
@@ -162,18 +175,8 @@ export async function render(el, _params, ctx) {
           <span class="pill ${k ? STATUS_PILL[k.status] : 'p-grey'}">${esc(k ? CASE_LABEL[k.status] : STAGE_LABEL[c.stage] || c.stage)}</span></a>`; }).join('')}</div>`
           : `<div class="dk-empty">${icon('users')}<p>No clients yet.</p>${can('crm.edit') ? `<a class="btn btn-gold btn-sm" href="#/contacts?new=1">${icon('plus')} Add your first client</a>` : ''}</div>`}
       </div>
-      <div class="dk-card"><div class="dk-h">${H3('calendar', 'Upcoming Appointments')}<span class="dk-hl"><a href="#/calendar">Calendar ${icon('arrowr')}</a>${can('crm.edit') ? `<button class="dk-link" id="addAppt">${icon('plus')} Add</button>` : ''}</span></div>
-        ${upcoming.length ? `<div class="dk-list dk-appts">${upcoming.map((u, i) => `<button class="ap${u.src === 'ol' ? ' ol' : ''}" ${u.src === 'hub' ? `data-ap="${u.a.id}"` : `data-ol="${i}"`} title="${u.src === 'ol' ? 'From your Outlook calendar: opens in Outlook' : 'Open the appointment'}">
-          <span class="ap-date"><b>${+u.at.slice(8, 10)}</b><small>${MONTHS[+u.at.slice(5, 7) - 1].toUpperCase()}</small></span>
-          <span class="ap-body"><b>${esc(u.kind)}</b><span>${esc(u.title)}</span><small>${u.allDay ? 'All day' : `${wt(u.at)}${u.end && u.end.slice(0, 10) === u.at.slice(0, 10) ? ' – ' + wt(u.end) : ''}`}${u.place ? ' · ' + esc(u.place) : ''}</small></span>
-          ${u.link ? `<a class="ap-ico on" href="${esc(u.link)}" target="_blank" rel="noopener" title="Join meeting">${icon('video')}</a>` : `<span class="ap-ico">${icon(u.place === 'Phone' ? 'phone' : u.src === 'ol' ? 'calendar' : 'video')}</span>`}</button>`).join('')}</div>`
-          : `<div class="dk-empty">${icon('calendar')}<p>No upcoming appointments in the next 2 weeks.</p></div>`}
-      </div>
-      <div class="dk-card"><div class="dk-h">${H3('checksq', 'Tasks &amp; Reminders')}<a href="#/tasks">View all ${icon('arrowr')}</a></div>
-        ${(tasks.data || []).length ? `<div class="dk-list">${tasks.data.map((t) => `<label class="tk"><input type="checkbox" data-task="${t.id}"><span>${esc(t.title)}${t.contacts ? `<small>${esc(t.contacts.full_name)}</small>` : ''}</span>
-          <em class="${t.due_date && t.due_date <= today() ? 'due' : ''}">${t.due_date ? (t.due_date === today() ? 'Today' : t.due_date < today() ? 'Overdue' : fmtDate(t.due_date, { month: 'short', day: 'numeric' })) : ''}</em></label>`).join('')}</div>`
-          : `<div class="dk-empty">${icon('checksq')}<p>You're all caught up.</p></div>`}
-      </div>
+      ${apptsCard}
+      ${tasksCard}
     </div>
 
     <div class="dk-row r3b">
@@ -188,10 +191,11 @@ export async function render(el, _params, ctx) {
           : `<div class="dk-empty">${icon('file')}<p>Track passports, permits and medicals so nothing expires unnoticed.</p></div>`}
       </div>
       <a class="dk-banner" href="../public/index.html" target="_blank" rel="noopener"><div><h3>Guiding<br>Brighter Futures</h3><p>Immigration solutions for individuals, families and businesses.</p></div><span>${icon('arrowr')}</span></a>
-    </div>` : ''}</div>
+    </div>` : `<div class="dk-row r3b dk-row-own">${apptsCard}${tasksCard}</div>`}</div>
     <aside class="dk-desk" id="desk"></aside></div></div>`;
 
   import('../desk.js').then((d) => d.mountDesk(el.querySelector('#desk'))).catch((e) => console.warn('desk', e));
+  import('../inspire.js').then((d) => d.mountInspire(el.querySelector('#dkInspire'))).catch((e) => console.warn('inspire', e));
   import('./goals.js').then((g) => g.perfStrip(el.querySelector('#dkPerf'))).catch(() => {});
   el.querySelector('#bookC')?.addEventListener('click', () => editAppointment({ kind: 'consultation', title: 'Initial consultation' }));
   el.querySelector('#addAppt')?.addEventListener('click', () => editAppointment());

@@ -74,7 +74,7 @@ export async function mountDesk(box) {
     box.innerHTML = `${CSS}<div class="dsk-head"><div><b>My Desk</b><small>${greet()}${first ? `, ${esc(first)}` : ''}</small></div>
         <button class="dsk-ib" id="dskSet" title="Choose what is on your desk">${icon('settings')}</button></div>
       <div class="dsk-cards">
-      ${S.clock ? `<div class="dk-card dsk-c dsk-clock"><div class="dsk-big" id="dskNow"></div><div class="dsk-date" id="dskDate"></div><div class="dsk-zones" id="dskZones"></div></div>` : ''}
+      ${S.clock ? `<div class="dk-card dsk-c dsk-clock"><div class="dsk-city">${icon('pin')} Lethbridge, Alberta</div><div class="dsk-big" id="dskNow"></div><div class="dsk-date" id="dskDate"></div><div class="dsk-zones" id="dskZones"></div></div>` : ''}
       ${S.weather ? `<div class="dk-card dsk-c dsk-wx" id="dskWx"><div class="dsk-h">${icon('globe')} Weather</div><div class="dsk-muted">Loading…</div></div>` : ''}
       ${S.daily !== 'off' ? `<div class="dk-card dsk-c dsk-daily" id="dskDaily"><div class="dsk-h">${icon('sparkle')} ${esc(DAILY[S.daily])} of the day</div><div class="dsk-muted">Loading…</div></div>` : ''}
       ${S.todo ? `<div class="dk-card dsk-c"><div class="dsk-h">${icon('checksq')} My to-do<span id="dskLeft"></span></div>
@@ -103,7 +103,7 @@ export async function mountDesk(box) {
       const t = (z, o = {}) => now.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: z, ...o });
       const n = box.querySelector('#dskNow'); if (!n) return;
       n.textContent = t(here);
-      box.querySelector('#dskDate').textContent = `Lethbridge & Calgary · ${now.toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', timeZone: here })}`;
+      box.querySelector('#dskDate').textContent = `${now.toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', timeZone: here })} · same time in Calgary`;
       box.querySelectorAll('[data-tzc]').forEach((x) => (x.textContent = t(x.dataset.tzc)));
       const hereDay = now.toLocaleDateString('en-CA', { timeZone: here });
       box.querySelector('#dskZones').innerHTML = (S.zones || []).filter((z) => z !== here).map((z) => {
@@ -130,10 +130,10 @@ export async function mountDesk(box) {
     if (!wx?.isConnected) return;
     const [m0, ...rest] = w.d, c = m0.current, dl = m0.daily, [em, txt] = WMO[c.weather_code] || ['🌡️', ''];
     wx.innerHTML = `<div class="dsk-h">${icon('globe')} Weather</div>
-      <div class="dsk-wnow"><span class="dsk-wem">${em}</span><div><small class="dsk-wc">${esc(CITIES[ks[0]][0])}</small><b>${Math.round(c.temperature_2m)}°C</b><small>${esc(txt)} · feels ${Math.round(c.apparent_temperature)}° · wind ${Math.round(c.wind_speed_10m)} km/h</small></div></div>
+      <div class="dsk-wnow"><span class="dsk-wem">${em}</span><div><small class="dsk-wc">${esc(CITIES[ks[0]][0])} · <span data-tzc="${CITIES[ks[0]][3]}">${new Date().toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: CITIES[ks[0]][3] })}</span></small><b>${Math.round(c.temperature_2m)}°C</b><small>${esc(txt)} · feels ${Math.round(c.apparent_temperature)}° · wind ${Math.round(c.wind_speed_10m)} km/h</small></div></div>
       <div class="dsk-wdays">${dl.time.slice(1, 4).map((d, i) => `<div><small>${new Date(d + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'short' })}</small><span>${(WMO[dl.weather_code[i + 1]] || ['🌡️'])[0]}</span><b>${Math.round(dl.temperature_2m_max[i + 1])}°</b><em>${Math.round(dl.temperature_2m_min[i + 1])}°</em></div>`).join('')}</div>
       ${rest.length ? `<div class="dsk-wrows">${rest.map((x, i) => { const k = ks[i + 1], tz = CITIES[k][3], [e2, t2] = WMO[x.current.weather_code] || ['🌡️', ''];
-        return `<div class="dsk-wrow" title="${esc(t2)}"><span><b>${esc(CITIES[k][0])}</b>${tz !== 'America/Edmonton' ? `<small data-tzc="${tz}">${new Date().toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: tz })}</small>` : ''}</span>
+        return `<div class="dsk-wrow" title="${esc(t2)}"><span><b>${esc(CITIES[k][0])}</b><small data-tzc="${tz}">${new Date().toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: tz })}</small></span>
           <i>${e2}</i><b class="dsk-wt">${Math.round(x.current.temperature_2m)}°</b><small>${Math.round(x.daily.temperature_2m_max[0])}° / ${Math.round(x.daily.temperature_2m_min[0])}°</small></div>`; }).join('')}</div>` : ''}`;
   }
 
@@ -197,6 +197,7 @@ const CSS = `<style>
 .dsk-c{padding:16px 18px}.dsk-h{display:flex;gap:6px;align-items:center;font-weight:700;color:#0B2A5C;font-size:14px;margin-bottom:10px}.dsk-h svg{width:16px;height:16px;color:#B8861F}
 .dsk-h span,.dsk-h small{margin-left:auto;font-size:12px;font-weight:600;color:#667085}.dsk-muted{color:#667085;font-size:12.5px}
 .dsk-clock{text-align:center;background:linear-gradient(160deg,#0B2A5C,#163B7A) !important;color:#fff !important;border:0 !important}
+.dsk-city{display:inline-flex;gap:5px;align-items:center;font-size:11.5px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#F7D47F !important;margin-bottom:2px}.dsk-city svg{width:13px;height:13px}
 .dsk-big{font-family:var(--serif);font-size:44px;font-weight:700;letter-spacing:.01em;line-height:1.05;color:#fff !important}.dsk-date{color:#F2C462 !important;font-size:13.5px;font-weight:600;margin:4px 0 10px}
 .dsk-clock .dsk-z span,.dsk-clock .dsk-z b{color:#fff !important}.dsk-clock .dsk-z em{color:#C9D3E6 !important}
 .dsk-zones{display:flex;flex-direction:column;gap:6px;text-align:left}
