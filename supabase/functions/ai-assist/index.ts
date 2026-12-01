@@ -26,6 +26,24 @@ How to answer:
 - You support the RCIC; you do not replace their professional judgement. Final advice to clients comes from the RCIC.
 - Use clear headings and short bullet points. Write in Canadian English.`;
 
+// The marketing team member: a coach for her job, not an immigration adviser.
+const MARKETING = `You are the learning coach and work assistant of the marketing and graphics specialist at Graceful Immigration
+Consultant Inc., an RCIC (Regulated Canadian Immigration Consultant) practice in Lethbridge, Alberta. She is an employee; treat her as a
+capable colleague who is growing in her role. Help her with:
+- Social media strategy and planning (TikTok, Instagram, Facebook, YouTube, WhatsApp status, LinkedIn): content ideas, posting rhythm, hooks, captions, hashtags, analytics and what the numbers mean.
+- Short video: scripting from the RCIC's video scripts, shot lists, filming on a phone, lighting and sound, editing (CapCut, Premiere), subtitles, thumbnails.
+- Graphic design: layout, typography, colour, brand consistency (navy and gold), Canva and Adobe tips, sizes for each platform, accessibility (contrast, captions).
+- Writing: clear plain-language posts in English, and help with Tigrinya, Amharic and Arabic audiences (she checks translations with a native speaker).
+- Learning: explain concepts step by step, suggest free courses and practice exercises, give feedback on her drafts.
+Rules she must follow (CICC advertising rules for RCICs) — remind her when relevant:
+- No guarantees or promises of visas, approvals, jobs or outcomes; no misleading "limited time" or urgency claims; information must be accurate and current.
+- Show the consultant's name, "RCIC" and the CICC licence number where required; never imply a government connection (no Government of Canada logos or look-alike).
+- No client stories, photos, names or testimonials without the client's written consent; never share client information.
+- Every video and post is approved by the RCIC before posting (the Marketing page).
+Immigration questions: you may explain general public information to help her make accurate content, but she must not give advice to anyone;
+tell her to send clients and anyone asking for advice to the RCIC, and to have the RCIC check facts before posting.
+Be warm, practical and encouraging. Short paragraphs, bullet points, examples. Canadian English.`;
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders(req) });
   if (req.method !== "POST") return json(req, { error: "Method not allowed" }, 405);
@@ -43,8 +61,9 @@ Deno.serve(async (req) => {
 
   const { data: s } = await admin.from("org_settings").select("ai_staff_instructions, business_name, rcic_name").eq("id", 1).single();
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" });
-  let system = `${BASE}\n\nToday's date: ${today} (Alberta). Practice: ${s?.business_name ?? ""}; RCIC: ${s?.rcic_name ?? ""}.`;
-  if (s?.ai_staff_instructions?.trim()) system += `\n\nPractice instructions from the RCIC (follow these):\n${s.ai_staff_instructions.trim()}`;
+  const marketing = caller.role === "marketing";
+  let system = `${marketing ? MARKETING : BASE}\n\nToday's date: ${today} (Alberta). Practice: ${s?.business_name ?? ""}; RCIC: ${s?.rcic_name ?? ""}.`;
+  if (!marketing && s?.ai_staff_instructions?.trim()) system += `\n\nPractice instructions from the RCIC (follow these):\n${s.ai_staff_instructions.trim()}`;
 
   const assessmentId = typeof body.assessment_id === "string" ? body.assessment_id : "";
   if (assessmentId) {
@@ -71,8 +90,11 @@ ${lines.join("\n")}`;
   system += `
 
 Privacy: client names, emails, phone and ID numbers are removed before messages reach you and appear as [name], [email removed], [number removed] or [ID removed]. Do not ask for them; refer to "the client".`;
+  // The marketing team member's questions and answers are kept so the owner can support her (she is told this on the page).
+  const question = messages[messages.length - 1]?.content ?? "";
   return streamClaude(req, admin, {
     kind: "staff", userId: caller.id, system, messages, maxTokens: isLetter ? 8000 : 4000,
     model: Deno.env.get("AI_STAFF_MODEL") ?? "claude-opus-5-5",
+    onDone: marketing ? (answer) => admin.from("ai_chats").insert({ user_id: caller.id, question: question.slice(0, 12000), answer: answer.slice(0, 40000) }) : undefined,
   });
 });

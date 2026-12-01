@@ -1,6 +1,7 @@
-// AI Assistant (Claude) for staff: practice questions and assessment reviews.
-// The conversation lives only in this browser tab (sessionStorage); the server stores token counts only.
-import { db, can, esc, icon, fmtDate, triageBadge, FN_URL, SUPABASE_KEY } from '../core.js';
+// AI Assistant (Claude) for staff: practice questions and assessment reviews. The marketing & graphics specialist gets
+// her own coach (social media, video, design, CICC advertising rules); her questions and answers are kept so the owner
+// can support her — she is told so on the page. Other conversations live only in this browser tab; the server keeps token counts.
+import { db, state, can, esc, icon, fmtDate, timeAgo, modal, staffName, triageBadge, FN_URL, SUPABASE_KEY } from '../core.js';
 
 const KEY = 'gi_ai_chat';
 const load = () => { try { return JSON.parse(sessionStorage.getItem(KEY)) || { messages: [], assessment: null }; } catch { return { messages: [], assessment: null }; } };
@@ -50,7 +51,16 @@ const SUGGEST = [
   ['Draft a client email', 'Draft a short, friendly email asking a client to send their missing documents, with a placeholder list.'],
 ];
 
+const SUGGEST_MKT = [
+  ['Plan my week of posts', 'Help me plan this week\u2019s social media posts for an immigration consultant: 3 short videos and 2 graphics, with hooks, captions and the best days to post.'],
+  ['Check a caption', 'Check this caption against the CICC advertising rules and make it clearer and more engaging: [paste your caption]'],
+  ['Better short videos', 'Teach me how to make our short videos more engaging: the first 3 seconds, subtitles, pacing and thumbnails, with examples.'],
+  ['Design tips in Canva', 'Give me step-by-step Canva tips for a clean, on-brand (navy and gold) Instagram carousel that is easy to read.'],
+];
+
 export async function render(el) {
+  const mkt = state.profile?.role === 'marketing', owner = state.profile?.role === 'owner';
+  const SG = mkt ? SUGGEST_MKT : SUGGEST;
   const chat = load();
   const preset = new URLSearchParams(location.hash.split('?')[1] || '').get('a');
   if (preset && chat.assessment?.id !== preset) { chat.assessment = { id: preset }; chat.messages = []; }
@@ -62,17 +72,20 @@ export async function render(el) {
 
   el.innerHTML = `<div class="ai-wrap">
     <div class="ai-main dk-card">
-      <div class="ai-head"><div class="ai-badge">${icon('sparkle')}</div><div><h3>Graceful AI Assistant</h3><small>Powered by Claude · answers are a starting point; you make the final call</small></div>
+      <div class="ai-head"><div class="ai-badge">${icon('sparkle')}</div><div><h3>${mkt ? 'Your marketing &amp; design coach' : 'Graceful AI Assistant'}</h3><small>${mkt ? 'Ask anything about your work: social media, video, design, writing, and the CICC advertising rules' : 'Powered by Claude · answers are a starting point; you make the final call'}</small></div>
         <div class="grow"></div><button class="btn btn-sm" id="newChat">${icon('plus')} New chat</button></div>
       <div class="ai-ctx" id="ctx"></div>
       <div class="ai-log" id="log"></div>
-      <form class="ai-form" id="f"><textarea class="input" id="q" rows="2" placeholder="Ask about a case, a program, IRPA/IRPR, or ask for a draft…"></textarea>
+      <form class="ai-form" id="f"><textarea class="input" id="q" rows="2" placeholder="${mkt ? 'Ask about a post, a video, a design, or something you want to learn…' : 'Ask about a case, a program, IRPA/IRPR, or ask for a draft…'}"></textarea>
         <button class="btn btn-gold" id="send" type="submit">${icon('arrowr')}</button></form>
-      <p class="ai-note"><b>Privacy:</b> refer to clients as “the client”, never by name. Emails, phone numbers and ID numbers (passport, UCI, SIN) are removed automatically before sending, and assessments are sent without the client's name and contact details. Processed by Anthropic in the United States; not used to train AI models. Always check the answer yourself before relying on it.</p>
+      ${mkt ? `<p class="ai-note"><b>Please note:</b> your questions and the answers are saved, and the owner can read them to support you and help you learn. Never type client names or details. Posts and videos still need RCIC approval before posting.</p>` : ''}
+      <p class="ai-note"${mkt ? ' hidden' : ''}><b>Privacy:</b> refer to clients as “the client”, never by name. Emails, phone numbers and ID numbers (passport, UCI, SIN) are removed automatically before sending, and assessments are sent without the client's name and contact details. Processed by Anthropic in the United States; not used to train AI models. Always check the answer yourself before relying on it.</p>
     </div>
     <aside class="ai-side">
       ${can('intake.view') ? `<div class="dk-card"><div class="dk-h"><h3>Attach an assessment</h3></div><div id="alist" class="dk-muted">Loading…</div></div>` : ''}
-      <div class="dk-card"><div class="dk-h"><h3>Try asking</h3></div><div class="ai-sugg">${SUGGEST.map(([l, q], i) => `<button data-s="${i}">${esc(l)}</button>`).join('')}</div></div>
+      ${mkt ? '<div class="dk-card"><div class="dk-h"><h3>Your recent questions</h3></div><div id="mine" class="dk-muted">Loading…</div></div>' : ''}
+      ${owner ? '<div class="dk-card"><div class="dk-h"><h3>Team questions</h3><small>what your marketing person asked</small></div><div id="team" class="dk-muted">Loading…</div></div>' : ''}
+      <div class="dk-card"><div class="dk-h"><h3>Try asking</h3></div><div class="ai-sugg">${SG.map(([l, q], i) => `<button data-s="${i}">${esc(l)}</button>`).join('')}</div></div>
       ${can('settings.manage') ? `<a class="dk-card ai-setlink" href="#/settings?tab=ai">${icon('settings')}<span><b>Teach the assistant</b><small>Add your own instructions and knowledge</small></span></a>` : ''}
     </aside></div>`;
 
@@ -116,12 +129,28 @@ export async function render(el) {
       reply.content = `⚠️ ${err.message}`;
     } finally {
       if (!reply.content.trim()) reply.content = '⚠️ No answer came back. Please try again.';
-      save(chat); send.disabled = false; if (el.isConnected) { draw(); q.focus(); }
+      save(chat); send.disabled = false; if (el.isConnected) { draw(); q.focus(); if (mkt) setTimeout(() => listQ(el.querySelector('#mine'), true), 1500); }
     }
   };
   el.querySelector('#f').onsubmit = (e) => { e.preventDefault(); ask(q.value); };
   q.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(q.value); } };
-  el.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => ask(SUGGEST[+b.dataset.s][1])));
+  el.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => ask(SG[+b.dataset.s][1])));
+  // Saved questions: hers for her, the team's for the owner (the table only gives each person what they may see)
+  const showQ = (x) => modal({ title: `${x.user_id === state.profile.id ? 'Your question' : staffName(x.user_id) || 'Question'} · ${fmtDate(x.created_at)}`, wide: true,
+    body: `<div class="ai-hq"><b>Question</b><p>${esc(x.question).replace(/\n/g, '<br>')}</p><b>Answer</b><div class="ai-bub">${md(x.answer || '(no answer)')}</div></div>
+      <style>.ai-hq b{display:block;color:var(--navy);margin:8px 0 4px}.ai-hq p{margin:0;white-space:normal}.ai-hq .ai-bub{max-height:55vh;overflow:auto;background:#FAF7F0;border-radius:10px;padding:10px 14px}</style>`,
+    actions: [{ label: 'Close' }] });
+  const listQ = async (box, mine) => {
+    if (!box) return;
+    let q = db.from('ai_chats').select('id, user_id, question, answer, created_at').order('created_at', { ascending: false }).limit(mine ? 15 : 30);
+    q = mine ? q.eq('user_id', state.profile.id) : q.neq('user_id', state.profile.id);
+    const { data, error } = await q;
+    if (error) { box.textContent = 'Not available yet.'; return; }
+    box.innerHTML = (data || []).length ? `<div class="dk-list">${data.map((x) => `<button class="ai-att" data-q="${x.id}"><span>${mine ? '' : `<b>${esc(staffName(x.user_id) || 'Team member')}</b> `}${esc(x.question.length > 90 ? x.question.slice(0, 90) + '…' : x.question)}<small>${timeAgo(x.created_at)}</small></span></button>`).join('')}</div>`
+      : mine ? 'Your questions will appear here.' : 'No questions yet.';
+    box.querySelectorAll('[data-q]').forEach((b) => (b.onclick = () => showQ(data.find((x) => String(x.id) === b.dataset.q))));
+  };
+  listQ(el.querySelector('#mine'), true); listQ(el.querySelector('#team'), false);
   el.querySelector('#newChat').onclick = () => { chat.messages = []; chat.assessment = null; save(chat); draw(); drawCtx(); };
   if (preset && !chat.messages.length) ask(SUGGEST[0][1]);
   else q.focus();

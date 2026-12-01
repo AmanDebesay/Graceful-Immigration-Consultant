@@ -35,6 +35,7 @@ export const redactMessages = (msgs: Msg[], names: string[] = []): Msg[] => msgs
 
 export async function streamClaude(req: Request, admin: SupabaseClient, opts: {
   kind: "staff" | "public"; userId?: string | null; model: string; system: string; messages: Msg[]; maxTokens: number;
+  onDone?: (answer: string) => Promise<unknown> | void;   // gets the full answer when it has finished (to keep a copy)
 }): Promise<Response> {
   const key = Deno.env.get("ANTHROPIC_API_KEY");
   const headers = { ...corsHeaders(req), "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" };
@@ -59,7 +60,7 @@ export async function streamClaude(req: Request, admin: SupabaseClient, opts: {
   const reader = upstream.body.getReader();
   const body = new ReadableStream({
     async start(controller) {
-      let buf = "";
+      let buf = "", answer = "";
       try {
         while (true) {
           const { done, value } = await reader.read();
@@ -71,7 +72,7 @@ export async function streamClaude(req: Request, admin: SupabaseClient, opts: {
             if (!line.startsWith("data:")) continue;
             let ev: any;
             try { ev = JSON.parse(line.slice(5)); } catch { continue; }
-            if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") controller.enqueue(enc.encode(ev.delta.text));
+            if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") { controller.enqueue(enc.encode(ev.delta.text)); answer += ev.delta.text; }
             else if (ev.type === "message_start") inTok = ev.message?.usage?.input_tokens ?? 0;
             else if (ev.type === "message_delta") outTok = ev.usage?.output_tokens ?? outTok;
             else if (ev.type === "error") controller.enqueue(enc.encode("\n\n(The answer was interrupted. Please try again.)"));
@@ -83,6 +84,7 @@ export async function streamClaude(req: Request, admin: SupabaseClient, opts: {
       } finally {
         controller.close();
         await admin.from("ai_usage").insert({ kind: opts.kind, user_id: opts.userId ?? null, model: opts.model, input_tokens: inTok, output_tokens: outTok });
+        if (opts.onDone) { try { await opts.onDone(answer); } catch (e) { console.error("onDone", e); } }
       }
     },
   });
