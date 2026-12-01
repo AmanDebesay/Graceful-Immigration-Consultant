@@ -1,0 +1,140 @@
+// AI Intake (owner only): drop a file or paste an email; Claude proposes what to do with it in the dashboard —
+// which client and case, a note, tasks, IRCC deadlines, case or client details, where to save the file — and nothing
+// happens until the owner approves each action here. Approved actions use the normal tables, permissions and IRCC checks.
+import { db, state, esc, icon, toast, fail, callFn, fmtDate } from '../core.js';
+import { checkUci, checkAppNo } from '../ircc-rules.js';
+
+const KIND = { client_email: 'Client email', ircc_letter: 'IRCC letter', client_document: 'Client document', receipt: 'Receipt or bill', other: 'Other' };
+const DL = { ircc_letter: 'IRCC letter response', medical: 'Medical', biometrics: 'Biometrics', passport: 'Passport / ID', imm5744: 'IMM 5744', status_check: 'Status check', court: 'Federal Court', internal: 'Internal', agreement_end: 'Agreement end', other: 'Other' };
+const CAT = { correspondence: 'Correspondence', decisions: 'IRCC decisions', documents: 'Client documents', forms: 'Forms & submissions', agreements: 'Agreements', representative: 'Representative & consent' };
+const CASE_F = { uci: 'UCI', ircc_file_number: 'Application no.', application_type: 'Application type', visa_office: 'Visa office', status: 'Status', submitted_on: 'Submitted on', decision_on: 'Decision on' };
+const CONTACT_F = { email: 'Email', phone: 'Phone', date_of_birth: 'Date of birth', address: 'Address', city: 'City', country: 'Country', citizenship: 'Citizenship' };
+const TITLE = { note: 'Add a note', task: 'Create a task', deadline: 'Add a deadline', case_update: 'Update the case', contact_update: 'Update the client', save_document: 'Save the file' };
+const ICON = { note: 'note', task: 'checksq', deadline: 'clock', case_update: 'briefcase', contact_update: 'user', save_document: 'folder' };
+
+export async function render(el) {
+  if (state.profile.role !== 'owner') { el.innerHTML = `<div class="card"><div class="empty">${icon('lock')}<div>AI Intake is for the owner only.</div></div></div>`; return; }
+  const [{ data: clients }, { data: cases }] = await Promise.all([
+    db.from('contacts').select('id, full_name').order('full_name').limit(2000),
+    db.from('cases').select('id, contact_id, case_number, title, application_type').order('created_at', { ascending: false }).limit(3000)]);
+  let file = null, res = null;
+  el.innerHTML = `${CSS}<div class="ai-head"><span class="ai-badge">${icon('sparkle')} AI Intake</span><h2>Drop it here: the assistant files it</h2>
+      <p>A client email, an IRCC letter or a client document. The assistant reads it, finds the client and case, and proposes notes, tasks, deadlines and updates. <b>Nothing changes until you approve.</b></p></div>
+    <div class="ai-in card"><div class="card-b">
+      <label class="ai-drop" id="drop"><input type="file" id="f" hidden accept=".pdf,image/*,.txt,.eml">${icon('upload')}<b id="fName">Drop a PDF, photo or .eml email, or click to choose</b><small>Up to 12 MB</small></label>
+      <div class="field" style="margin-top:12px"><label>…or paste an email or message</label><textarea class="input" id="t" rows="6" placeholder="Paste the client's email or WhatsApp message, including who it is from"></textarea></div>
+      <div class="ai-row"><div class="field" style="flex:1;margin:0"><label>About client <small class="dk-muted">optional: leave empty and the assistant finds them</small></label>
+        <select class="input" id="who"><option value="">Let the assistant find the client</option>${(clients || []).map((c) => `<option value="${c.id}">${esc(c.full_name)}</option>`).join('')}</select></div>
+        <button class="btn btn-gold" id="go">${icon('sparkle')} Read it</button></div>
+      <p class="dk-muted ai-priv">${icon('lock')} Only you can use this. The content is sent to the AI service (Anthropic) to read it and is not stored by the dashboard.</p></div></div>
+    <div id="out"></div>`;
+  const $ = (q) => el.querySelector(q);
+  const pick = (f) => { file = f || null; $('#fName').textContent = file ? `${file.name} · ${Math.round(file.size / 1024)} KB` : 'Drop a PDF, photo or .eml email, or click to choose'; };
+  $('#f').onchange = (e) => pick(e.target.files[0]);
+  const drop = $('#drop');
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('on'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('on'));
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('on'); pick(e.dataTransfer.files[0]); });
+
+  $('#go').onclick = async (e) => {
+    const b = e.currentTarget, text = $('#t').value.trim();
+    if (!file && !text) return fail(new Error('Add a file or paste an email first.'));
+    if (file && file.size > 12 * 1024 * 1024) return fail(new Error('The file is too large (12 MB at most).'));
+    b.disabled = true; b.innerHTML = '<span class="spin" style="width:16px;height:16px;border-width:2px;margin:0"></span> Reading…';
+    $('#out').innerHTML = '';
+    try {
+      const data = file ? await b64(file) : null;
+      res = await callFn('ai-intake', { text, contact_id: $('#who').value || undefined, file: file ? { name: file.name, mime: file.type || (/\.eml$/i.test(file.name) ? 'message/rfc822' : ''), data } : undefined });
+      res.actions = (res.actions || []).map((a, i) => ({ ...a, i, state: 'open' }));
+      if ($('#who').value && !res.contact_id) res.contact_id = $('#who').value;
+      draw();
+    } catch (err) { fail(err); }
+    b.disabled = false; b.innerHTML = `${icon('sparkle')} Read it`;
+  };
+
+  function draw() {
+    const casesOf = (cid) => (cases || []).filter((k) => k.contact_id === cid);
+    const fieldRows = (obj, labels, key, i) => Object.entries(labels).filter(([k]) => obj?.[k]).map(([k, l]) => `<div class="ai-kv"><span>${l}</span><input class="input" data-a="${i}" data-g="${key}" data-k="${k}" value="${esc(obj[k])}"></div>`).join('');
+    const body = (a) => {
+      if (a.type === 'note') return `<textarea class="input" rows="3" data-a="${a.i}" data-k="text">${esc(a.text)}</textarea>`;
+      if (a.type === 'task') return `<div class="ai-two"><input class="input" data-a="${a.i}" data-k="text" value="${esc(a.text)}"><input class="input" type="date" data-a="${a.i}" data-k="date" value="${esc(a.date)}"></div>`;
+      if (a.type === 'deadline') return `<div class="ai-two"><input class="input" data-a="${a.i}" data-k="text" value="${esc(a.text)}"><input class="input" type="date" data-a="${a.i}" data-k="date" value="${esc(a.date)}"></div>
+        <div class="ai-two"><select class="input" data-a="${a.i}" data-k="deadline_kind">${Object.entries(DL).map(([k, l]) => `<option value="${k}" ${k === (a.deadline_kind || 'ircc_letter') ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <select class="input" data-a="${a.i}" data-k="owner">${[['us', 'We must act'], ['client', 'The client must act'], ['ircc', 'Waiting for IRCC']].map(([k, l]) => `<option value="${k}" ${k === (a.owner || 'us') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
+      if (a.type === 'case_update') return fieldRows(a.case_fields, CASE_F, 'case_fields', a.i) || '<small class="dk-muted">Nothing to change.</small>';
+      if (a.type === 'contact_update') return fieldRows(a.contact_fields, CONTACT_F, 'contact_fields', a.i) || '<small class="dk-muted">Nothing to change.</small>';
+      if (a.type === 'save_document') return file ? `<div class="ai-two"><input class="input" data-a="${a.i}" data-k="doc_name" value="${esc(a.doc_name || file.name)}"><select class="input" data-a="${a.i}" data-k="doc_category">${Object.entries(CAT).map(([k, l]) => `<option value="${k}" ${k === (a.doc_category || 'documents') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <input class="input" data-a="${a.i}" data-k="doc_type" value="${esc(a.doc_type || '')}" placeholder="What it is, e.g. Biometrics instruction letter">` : '<small class="dk-muted">Only for uploaded files.</small>';
+      return '';
+    };
+    $('#out').innerHTML = `<div class="ai-res card"><div class="card-b">
+        <div class="ai-sum"><span class="badge b-gold">${esc(KIND[res.kind] || res.kind)}</span><p>${esc(res.summary || '')}</p></div>
+        ${res.kind === 'receipt' ? `<div class="alert info">${icon('camera')} This looks like a receipt or bill. <a href="#/receipts">Add it in Expense Receipts</a>, where it is read into the books for your approval.</div>` : ''}
+        <div class="ai-row"><div class="field" style="flex:1;margin:0"><label>Client</label><select class="input" id="rc"><option value="">No client</option>${(clients || []).map((c) => `<option value="${c.id}" ${c.id === res.contact_id ? 'selected' : ''}>${esc(c.full_name)}</option>`).join('')}</select></div>
+          <div class="field" style="flex:1;margin:0"><label>Case</label><select class="input" id="rk"><option value="">No case</option>${casesOf(res.contact_id).map((k) => `<option value="${k.id}" ${k.id === res.case_id ? 'selected' : ''}>${esc(k.case_number)} · ${esc(k.title || '')}</option>`).join('')}</select></div></div>
+        <small class="dk-muted">${esc(res.match_reason || '')}</small></div></div>
+      ${res.actions.length ? `<div class="ai-bar"><b>${res.actions.length} proposed action${res.actions.length === 1 ? '' : 's'}</b><div class="grow"></div><button class="btn btn-gold" id="all">${icon('check')} Approve all</button></div>` : ''}
+      <div class="ai-acts">${res.actions.map((a) => `<div class="card ai-act ${a.state}" data-card="${a.i}"><div class="card-b">
+          <div class="ai-at"><span class="ai-ic">${icon(ICON[a.type] || 'sparkle')}</span><b>${TITLE[a.type] || a.type}</b>${a.state === 'done' ? '<span class="badge b-GREEN">Done</span>' : a.state === 'skip' ? '<span class="badge">Skipped</span>' : ''}</div>
+          <small class="ai-why">${esc(a.why || '')}</small>
+          ${a.state === 'open' ? `<div class="ai-body">${body(a)}</div><div class="ai-btns"><button class="btn btn-sm" data-skip="${a.i}">Skip</button><button class="btn btn-sm btn-primary" data-ok="${a.i}">${icon('check')} Approve</button></div>` : ''}</div></div>`).join('')}</div>`;
+    $('#rc').onchange = () => { res.contact_id = $('#rc').value; res.case_id = ''; draw(); };
+    $('#rk').onchange = () => { res.case_id = $('#rk').value; };
+    el.querySelectorAll('[data-a]').forEach((inp) => (inp.oninput = inp.onchange = () => { const a = res.actions[+inp.dataset.a]; if (inp.dataset.g) a[inp.dataset.g][inp.dataset.k] = inp.value; else a[inp.dataset.k] = inp.value; }));
+    el.querySelectorAll('[data-skip]').forEach((b) => (b.onclick = () => { res.actions[+b.dataset.skip].state = 'skip'; draw(); }));
+    el.querySelectorAll('[data-ok]').forEach((b) => (b.onclick = async () => { b.disabled = true; await approve(res.actions[+b.dataset.ok]); draw(); }));
+    $('#all')?.addEventListener('click', async (e) => { e.currentTarget.disabled = true; for (const a of res.actions.filter((x) => x.state === 'open')) await approve(a); draw(); });
+  }
+
+  // Apply one approved action with the normal tables and checks
+  async function approve(a) {
+    const cid = res.contact_id, kid = res.case_id || null, me = state.profile.id;
+    try {
+      if (!cid && a.type !== 'task') throw new Error('Choose the client first.');
+      let r;
+      if (a.type === 'note') r = await db.from('notes').insert({ contact_id: cid, author_id: me, body: a.text.trim() });
+      else if (a.type === 'task') r = await db.from('tasks').insert({ contact_id: cid || null, title: a.text.trim(), due_date: a.date || null, priority: a.priority || 'normal', assigned_to: me, created_by: me });
+      else if (a.type === 'deadline') { if (!a.date) throw new Error('The deadline needs a date.');
+        r = await db.from('deadlines').insert({ contact_id: cid, case_id: kid, title: a.text.trim(), due_on: a.date, kind: a.deadline_kind || 'ircc_letter', owner: a.owner || 'us', assigned_to: me, source: 'AI Intake', created_by: me }); }
+      else if (a.type === 'case_update') {
+        if (!kid) throw new Error('Choose the case first.');
+        const f = Object.fromEntries(Object.entries(a.case_fields || {}).filter(([, v]) => String(v || '').trim()));
+        if (f.uci) { const u = checkUci(f.uci); if (!u.ok) throw new Error(u.msg); f.uci = u.value; }
+        if (f.ircc_file_number) { const t = (cases || []).find((k) => k.id === kid); const n = checkAppNo(f.ircc_file_number, f.application_type || t?.application_type); if (!n.ok) throw new Error(n.msg); f.ircc_file_number = n.value; }
+        if (!Object.keys(f).length) throw new Error('Nothing to change.');
+        r = await db.from('cases').update(f).eq('id', kid);
+      } else if (a.type === 'contact_update') {
+        const f = Object.fromEntries(Object.entries(a.contact_fields || {}).filter(([, v]) => String(v || '').trim()));
+        if (!Object.keys(f).length) throw new Error('Nothing to change.');
+        r = await db.from('contacts').update(f).eq('id', cid);
+      } else if (a.type === 'save_document') {
+        if (!file) throw new Error('There is no uploaded file to save.');
+        const { uploadFile } = await import('../files.js');
+        const named = new File([file], (a.doc_name || file.name).replace(/[\\/:*?"<>|]+/g, ' ').trim() || file.name, { type: file.type });
+        await uploadFile(named, { contactId: cid, category: a.doc_category || 'documents', docType: a.doc_type || null, caseId: kid });
+      }
+      if (r?.error) throw r.error;
+      a.state = 'done'; toast(`${TITLE[a.type]}: done`);
+      window.dispatchEvent(new Event('refresh-counts'));
+    } catch (e) { fail(e); }
+  }
+}
+
+const b64 = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => no(new Error('Could not read the file.')); r.readAsDataURL(f); });
+
+const CSS = `<style>
+.ai-head{display:block !important;color:#fff;margin-bottom:14px}.ai-head>*{display:block}.ai-head .ai-badge{display:inline-flex !important;white-space:nowrap;width:auto !important;background:none !important;border:0 !important;padding:0 !important}.ai-head h2{font-family:var(--serif);font-size:26px;margin:6px 0 4px}.ai-head p{margin:0;color:#E9D8AE;max-width:820px}
+.ai-badge{display:inline-flex;gap:6px;align-items:center;font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#F2C462}.ai-badge svg{width:15px;height:15px}
+.ai-drop{display:flex;flex-direction:column;align-items:center;gap:4px;border:2px dashed #D9CBA8;border-radius:14px;padding:22px;cursor:pointer;background:#FFFCF4;color:#0B2A5C;text-align:center}
+.ai-drop.on{border-color:#0B2A5C;background:#EEF2F8}.ai-drop svg{width:24px;height:24px;color:#B8861F}.ai-drop small{color:#667085}
+.ai-row{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-top:6px}.ai-priv{display:flex;gap:6px;align-items:center;font-size:12px;margin:10px 0 0}.ai-priv svg{width:13px;height:13px}
+.ai-res{margin-top:16px}.ai-sum{display:flex;gap:10px;align-items:flex-start;margin-bottom:10px}.ai-sum p{margin:0;font-size:14.5px;color:#1C2333}
+.ai-bar{display:flex;align-items:center;gap:10px;margin:16px 0 10px;color:#fff}.ai-bar .grow{flex:1}
+.ai-acts{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:14px}
+.ai-act.done{opacity:.75}.ai-act.skip{opacity:.5}.ai-at{display:flex;gap:8px;align-items:center}.ai-at b{color:#0B2A5C;flex:1}
+.ai-ic{width:30px;height:30px;border-radius:9px;background:#FFF1D6;color:#B54708;display:grid;place-items:center}.ai-ic svg{width:16px;height:16px}
+.ai-why{display:block;color:#667085;margin:6px 0 10px;font-size:12.5px;line-height:1.4}.ai-body{display:flex;flex-direction:column;gap:8px}
+.ai-two{display:grid;grid-template-columns:1fr 160px;gap:8px}.ai-kv{display:grid;grid-template-columns:120px 1fr;gap:8px;align-items:center;font-size:13px;color:#475467}
+.ai-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+@media (max-width:700px){.ai-acts{grid-template-columns:1fr}.ai-two{grid-template-columns:1fr}}
+</style>`;
