@@ -1,6 +1,7 @@
 // Shared CRM forms: log activity, deal editor, case editor.
 import { db, state, esc, icon, modal, toast, staffOptions, today, callFn } from './core.js';
 import { money, itemsList, contactsList, contactOptions } from './fin.js';
+import { RULES, checkAppNo, checkUci, suggestOffice, COUNTRIES, IN_CANADA, ALL_OFFICES } from './ircc-rules.js';
 
 export const ACT_TYPES = [['call', 'Call', 'phone'], ['email', 'Email', 'mail'], ['meeting', 'Meeting', 'calendar'], ['whatsapp', 'WhatsApp', 'phone'], ['sms', 'Text message', 'phone'], ['note', 'Note', 'note']];
 export const ACT_LABEL = Object.fromEntries(ACT_TYPES.map(([k, l]) => [k, l]));
@@ -89,24 +90,69 @@ export async function editCase(c = {}, { contactId } = {}) {
     title: c.id ? `Edit case ${c.case_number}` : 'Open a new case',
     body: `<div class="row-2"><div class="field"><label>Client</label><select class="input" id="cl" ${c.id ? 'disabled' : ''}>${contactOptions(contacts, c.contact_id || contactId)}</select></div>
       <div class="field"><label>Application type</label><select class="input" id="ty">${APP_TYPES.map((t) => `<option ${t === c.application_type ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
-      <div class="field"><label>Case title</label><input class="input" id="ti" value="${esc(c.title || '')}" placeholder="e.g. Outland spousal sponsorship — sponsor & spouse"></div>
+      <div class="row-2"><div class="field"><label>Case title</label><select class="input" id="tis"></select></div>
+        <div class="field"><label>Title as it will appear <small class="dk-muted">pick one, or write your own</small></label><input class="input" id="ti" value="${esc(c.title || '')}" placeholder="e.g. Outland spousal sponsorship — sponsor & spouse"></div></div>
+      <div class="cg-note" id="tyNote" hidden></div>
       <div class="row-2"><div class="field"><label>Status</label><select class="input" id="st">${CASE_STATUS.map(([k, l]) => `<option value="${k}" ${k === (c.status || 'open') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="field"><label>Priority</label><select class="input" id="pr">${['normal', 'high', 'urgent', 'low'].map((p) => `<option value="${p}" ${p === (c.priority || 'normal') ? 'selected' : ''}>${p[0].toUpperCase() + p.slice(1)}</option>`).join('')}</select></div></div>
       <div class="row-2"><div class="field"><label>Assigned to</label><select class="input" id="as">${staffOptions(c.assigned_to || state.profile.id)}</select></div>
       <div class="field"><label>Key deadline</label><input class="input" type="date" id="dl" value="${c.deadline || ''}"></div></div>
       <div class="row-2"><div class="field"><label>Submitted on</label><input class="input" type="date" id="so" value="${c.submitted_on || ''}"></div>
       <div class="field"><label>Decision on</label><input class="input" type="date" id="do" value="${c.decision_on || ''}"></div></div>
-      <div class="row-2"><div class="field"><label>IRCC application / file no.</label><input class="input" id="fn" value="${esc(c.ircc_file_number || '')}"></div>
-      <div class="field"><label>UCI</label><input class="input" id="uci" value="${esc(c.uci || '')}"></div></div>
-      <div class="row-2"><div class="field"><label>Visa office / processing office</label><input class="input" id="vo" value="${esc(c.visa_office || '')}" placeholder="e.g. IRCC Ottawa, Nairobi, CPC-Edmonton"></div>
+      <div class="row-2"><div class="field"><label>IRCC application / file no.</label><input class="input" id="fn" value="${esc(c.ircc_file_number || '')}" autocomplete="off"><small class="cg-hint" id="fnH"></small></div>
+      <div class="field"><label>UCI (client ID)</label><input class="input" id="uci" value="${esc(c.uci || '')}" inputmode="numeric" autocomplete="off"><small class="cg-hint" id="uciH"></small></div></div>
+      <div class="row-2"><div class="field"><label>Where the applicant lives now</label><select class="input" id="ctry"><option value="">Not recorded</option><option>${IN_CANADA}</option>${COUNTRIES.map((x) => `<option ${x === c.applicant_country ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+        <small class="cg-hint" id="natH"></small></div>
+      <div class="field"><label>Visa office / processing office</label><input class="input" id="vo" list="voList" value="${esc(c.visa_office || '')}" placeholder="Choose the applicant's country first"><datalist id="voList">${ALL_OFFICES.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>
+        <small class="cg-hint" id="voH"></small></div></div>
+      <div class="row-2"><div class="field"></div>
       <div class="field"><label>Next action due</label><input class="input" type="date" id="nad" value="${c.next_action_on || ''}"></div></div>
       <div class="field"><label>Next action</label><input class="input" id="na" value="${esc(c.next_action || '')}" placeholder="e.g. Send biometrics instruction letter to client"></div>
-      <div class="field"><label>Notes</label><textarea class="input" id="ds">${esc(c.description || '')}</textarea></div>`,
+      <div class="field"><label>Notes</label><textarea class="input" id="ds">${esc(c.description || '')}</textarea></div>
+      <style>.cg-hint{display:block;margin-top:4px;font-size:12px;color:#667085}.cg-hint.warn{color:#B54708;font-weight:600}.cg-hint.bad{color:#B42318;font-weight:700}
+        .cg-note{background:#FFF8E8;border:1px solid #EBD39A;border-radius:10px;padding:8px 12px;font-size:12.5px;color:#3B2F12;margin:-4px 0 12px}
+        .cg-use{border:0;background:none;color:#1849A9;font:inherit;font-weight:700;cursor:pointer;padding:0;text-decoration:underline}</style>`,
+    onOpen: (m) => {
+      // IRCC guidance: titles for the type, what the numbers look like, the visa office for where the applicant lives
+      const $ = (q) => m.querySelector(q), ty = () => $('#ty').value;
+      let person = {};
+      const titles = () => {
+        const r = RULES[ty()] || {}, list = r.titles || [], cur = $('#ti').value.trim();
+        $('#tis').innerHTML = `<option value="">Choose a title…</option>${list.map((t) => `<option ${t === cur ? 'selected' : ''}>${esc(t)}</option>`).join('')}<option value="__own">Write my own</option>`;
+        $('#tyNote').hidden = !(r.note || r.noIrcc); $('#tyNote').textContent = r.note || r.noIrcc || '';
+      };
+      const hint = (el, h) => { el.textContent = h.msg || ''; el.className = `cg-hint${h.msg && !h.ok ? ' bad' : h.msg && $(`#${el.id.replace('H', '')}`).value ? ' warn' : ''}`; };
+      const appNo = () => hint($('#fnH'), checkAppNo($('#fn').value, ty()));
+      const uci = () => hint($('#uciH'), checkUci($('#uci').value));
+      const office = () => {
+        const sug = suggestOffice(ty(), $('#ctry').value), h = $('#voH');
+        h.className = 'cg-hint';
+        h.innerHTML = sug ? `IRCC: ${esc(sug)}${$('#vo').value.trim() === sug ? ' ✓' : ` · <button type="button" class="cg-use" id="voUse">Use this</button>`}` : 'Choose where the applicant lives now to see the responsible office (IRCC list of visa offices).';
+        $('#voUse')?.addEventListener('click', () => { $('#vo').value = sug; office(); });
+      };
+      const nat = () => { $('#natH').textContent = [person.citizenship && `Nationality: ${person.citizenship}`, person.country && `Address country: ${person.country}`].filter(Boolean).join(' · '); };
+      const loadPerson = async () => {
+        const id = $('#cl').value; if (!id) { person = {}; nat(); return; }
+        const { data } = await db.from('contacts').select('citizenship, country').eq('id', id).maybeSingle(); person = data || {};
+        if (!$('#ctry').value && person.country) $('#ctry').value = /^canada$/i.test(person.country) ? IN_CANADA : COUNTRIES.find((x) => x.toLowerCase() === String(person.country).toLowerCase()) || '';
+        nat(); office();
+      };
+      $('#tis').onchange = () => { if ($('#tis').value === '__own') { $('#ti').focus(); return; } if ($('#tis').value) $('#ti').value = $('#tis').value; };
+      $('#ty').onchange = () => { titles(); appNo(); office(); };
+      $('#fn').oninput = appNo; $('#fn').onblur = () => { $('#fn').value = checkAppNo($('#fn').value, ty()).value; appNo(); };
+      $('#uci').oninput = uci; $('#uci').onblur = () => { $('#uci').value = checkUci($('#uci').value).value; uci(); };
+      $('#ctry').onchange = office; $('#vo').oninput = office; $('#cl').addEventListener('change', loadPerson);
+      titles(); appNo(); uci(); loadPerson();
+    },
     actions: [{ label: 'Cancel' }, { label: c.id ? 'Save case' : 'Open case', cls: 'btn-primary', onClick: async (m) => {
       const v = (s) => m.querySelector(s).value;
+      const u = checkUci(v('#uci')), an = checkAppNo(v('#fn'), v('#ty'));
+      if (!u.ok) throw new Error(u.msg);
+      if (!an.ok) throw new Error(an.msg);
+      m.querySelector('#uci').value = u.value; m.querySelector('#fn').value = an.value;
       const row = { title: v('#ti').trim() || v('#ty'), application_type: v('#ty'), status: v('#st'), priority: v('#pr'), assigned_to: v('#as') || null,
         deadline: v('#dl') || null, submitted_on: v('#so') || null, decision_on: v('#do') || null, ircc_file_number: v('#fn') || null, uci: v('#uci') || null, description: v('#ds') || null,
-        visa_office: v('#vo').trim() || null, next_action: v('#na').trim() || null, next_action_on: v('#nad') || null };
+        visa_office: v('#vo').trim() || null, applicant_country: v('#ctry') || null, next_action: v('#na').trim() || null, next_action_on: v('#nad') || null };
       if (!c.id && !v('#cl')) throw new Error('Choose a client.');
       if (row.status === 'submitted' && !row.submitted_on) row.submitted_on = today();
       const { data, error } = c.id ? await db.from('cases').update(row).eq('id', c.id).select('id').single()
