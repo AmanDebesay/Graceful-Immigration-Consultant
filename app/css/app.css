@@ -434,6 +434,7 @@ table.t{width:100%;border-collapse:collapse}
 .ap{display:grid;grid-template-columns:52px 1fr auto;gap:12px;align-items:center;padding:10px 0;border:0;border-bottom:1px solid #F3EEE4;background:none;text-align:left;font-family:inherit;cursor:pointer;color:var(--ink)}
 .ap-date{border:1px solid #E6DFD1;border-radius:12px;text-align:center;padding:5px 0;background:#FDFBF7}
 .ap-date b{display:block;font-size:19px;color:var(--navy);line-height:1.1}.ap-date small{font-size:10px;letter-spacing:.08em;color:var(--muted)}
+.dk-hl{display:inline-flex;gap:14px;align-items:center}.dk-appts{max-height:430px;overflow:auto}.ap.ol .ap-date{background:#EEF4FF;border-color:#C7D7F5}
 .ap-body{min-width:0;font-size:12.5px;color:#5B6476}.ap-body b{display:block;font-size:13.5px;color:var(--navy)}
 .ap-body span,.ap-body small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ap-ico{width:32px;height:32px;border-radius:9px;border:1.5px solid #2F6FDE;color:#2F6FDE;display:flex;align-items:center;justify-content:center}

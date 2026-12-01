@@ -1,4 +1,4 @@
-import { db, state, can, esc, icon, fmtDate, initials, today, timeAgo, staffName, clientAvatar } from '../core.js';
+import { db, state, can, esc, icon, fmtDate, initials, today, timeAgo, staffName, clientAvatar, callFn } from '../core.js';
 import { CASE_LABEL, APPT_LABEL, editAppointment, editKeyDate } from '../crm.js';
 
 const ACTIVE = ['open', 'in_progress', 'submitted', 'decision_pending'];
@@ -36,15 +36,17 @@ export async function render(el, _params, ctx) {
   const ago30 = new Date(Date.now() - 30 * 86400000).toLocaleDateString('en-CA');
   const none = { data: [] };
   const work = can('checklists.work') || can('cases.approve'), manage = can('agreements.manage'), drafter = !manage && can('agreements.draft');
-  const [contacts, cases, appts, tasks, docs, myLists, agrQ] = await Promise.all([
+  const [contacts, cases, appts, tasks, docs, myLists, agrQ, outlook] = await Promise.all([
     crm ? db.from('contacts').select('id, full_name, citizenship, stage, services, created_at').order('created_at', { ascending: false }).limit(5000) : none,
     crm ? db.from('cases').select('id, contact_id, title, application_type, status, opened_on, decision_on, created_at, contacts(full_name)').order('created_at', { ascending: false }).limit(5000) : none,
-    crm ? db.from('appointments').select('id, contact_id, title, kind, starts_at, ends_at, location, meeting_link, notes, contacts(full_name)').gte('ends_at', nowIso).order('starts_at').limit(4) : none,
+    crm ? db.from('appointments').select('id, contact_id, title, kind, starts_at, ends_at, location, meeting_link, notes, contacts(full_name)').gte('ends_at', nowIso).order('starts_at').limit(12) : none,
     db.from('tasks').select('id, title, due_date, done, contacts(full_name)').eq('done', false).eq('assigned_to', p.id).order('due_date', { ascending: true, nullsFirst: false }).limit(5),
     crm ? db.from('key_dates').select('id, contact_id, doc_type, expires_on, notes, contacts(full_name)').gte('expires_on', ago30).lte('expires_on', in120).order('expires_on').limit(4) : none,
     work ? db.from('case_checklists').select('id, name, stage, updated_at, cases(case_number, contacts(full_name))').eq('assigned_to', p.id).neq('stage', 'approved').order('updated_at', { ascending: false }).limit(8) : none,
     manage ? db.from('agreements').select('id, number, review_requested_at, review_requested_by, contacts(full_name)').eq('status', 'draft').eq('reviewer_id', p.id).not('review_requested_at', 'is', null).order('review_requested_at').limit(8)
       : drafter ? db.from('agreements').select('id, number, review_requested_at, review_note, reviewer_id, contacts(full_name)').eq('status', 'draft').eq('created_by', p.id).order('created_at', { ascending: false }).limit(8) : none,
+    // Your Outlook calendar for the next 2 weeks (meetings and events made outside the dashboard too)
+    crm ? callFn('comms', { action: 'cal_list', mailbox: 'me', start: nowIso, end: new Date(Date.now() + 14 * 864e5).toISOString() }).catch(() => null) : null,
   ]);
   const { clBadge } = work ? await import('./checklists.js') : {};
   // Deadlines: overdue in red at the top; due within 7 days in amber. Last month's reconciliation reminder.
@@ -99,8 +101,18 @@ export async function render(el, _params, ctx) {
   for (const k of K) if (!latestCase[k.contact_id]) latestCase[k.contact_id] = k;
   const recent = C.slice(0, 5);
   const approvals = K.filter((k) => k.status === 'approved').sort((a, b) => String(b.decision_on || '').localeCompare(String(a.decision_on || ''))).slice(0, 4);
+  const wall = (iso) => new Date(iso).toLocaleString('sv-SE', { timeZone: 'America/Edmonton' }).replace(' ', 'T').slice(0, 16);
+  const wt = (w) => { const h = +w.slice(11, 13), m = w.slice(14, 16); return `${h % 12 || 12}:${m} ${h < 12 ? 'A.M.' : 'P.M.'}`; };
+  const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const nowW = wall(nowIso);
+  const hubA = (appts.data || []).map((a) => ({ src: 'hub', a, at: wall(a.starts_at), end: a.ends_at ? wall(a.ends_at) : '', kind: APPT_LABEL[a.kind] || 'Appointment',
+    title: `${a.title}${a.contacts ? ' · ' + a.contacts.full_name : ''}`, place: a.location, link: a.meeting_link }));
+  const same = (h, o) => h.at === o.at && ((h.link && h.link === o.link) || [h.a.title, h.a.contacts?.full_name].some((t) => norm(t) && (norm(o.title).includes(norm(t)) || norm(t).includes(norm(o.title)))));
+  const olA = ((outlook && outlook.events) || []).filter((x) => !x.isCancelled).map((x) => ({ src: 'ol', x, at: String(x.start).slice(0, 16), end: String(x.end).slice(0, 16),
+    allDay: x.isAllDay, kind: x.isOnlineMeeting ? 'Teams meeting' : 'Outlook calendar', title: x.subject, place: x.location, link: x.joinUrl }))
+    .filter((o) => o.end > nowW && !hubA.some((h) => same(h, o)));
+  const upcoming = [...hubA, ...olA].sort((a, b) => a.at.localeCompare(b.at)).slice(0, 8);
   const daysTo = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 86400000);
-  const time = (d) => new Date(d).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }).toUpperCase();
 
   el.innerHTML = `<div class="dk-deskwrap"><div class="dk-deskgrid"><div class="dk-main">
     ${deadlineBanner}
@@ -150,12 +162,12 @@ export async function render(el, _params, ctx) {
           <span class="pill ${k ? STATUS_PILL[k.status] : 'p-grey'}">${esc(k ? CASE_LABEL[k.status] : STAGE_LABEL[c.stage] || c.stage)}</span></a>`; }).join('')}</div>`
           : `<div class="dk-empty">${icon('users')}<p>No clients yet.</p>${can('crm.edit') ? `<a class="btn btn-gold btn-sm" href="#/contacts?new=1">${icon('plus')} Add your first client</a>` : ''}</div>`}
       </div>
-      <div class="dk-card"><div class="dk-h">${H3('calendar', 'Upcoming Appointments')}${can('crm.edit') ? `<button class="dk-link" id="addAppt">${icon('plus')} Add</button>` : ''}</div>
-        ${(appts.data || []).length ? `<div class="dk-list">${appts.data.map((a) => { const d = new Date(a.starts_at); return `<button class="ap" data-ap="${a.id}">
-          <span class="ap-date"><b>${d.getDate()}</b><small>${MONTHS[d.getMonth()].toUpperCase()}</small></span>
-          <span class="ap-body"><b>${esc(APPT_LABEL[a.kind] || 'Appointment')}</b><span>${esc(a.title)}${a.contacts ? ' · ' + esc(a.contacts.full_name) : ''}</span><small>${time(a.starts_at)}${a.ends_at ? ' – ' + time(a.ends_at) : ''} · ${esc(a.location)}</small></span>
-          ${a.meeting_link ? `<a class="ap-ico on" href="${esc(a.meeting_link)}" target="_blank" rel="noopener" title="Join meeting">${icon('video')}</a>` : `<span class="ap-ico">${icon(a.location === 'Phone' ? 'phone' : 'video')}</span>`}</button>`; }).join('')}</div>`
-          : `<div class="dk-empty">${icon('calendar')}<p>No upcoming appointments.</p></div>`}
+      <div class="dk-card"><div class="dk-h">${H3('calendar', 'Upcoming Appointments')}<span class="dk-hl"><a href="#/calendar">Calendar ${icon('arrowr')}</a>${can('crm.edit') ? `<button class="dk-link" id="addAppt">${icon('plus')} Add</button>` : ''}</span></div>
+        ${upcoming.length ? `<div class="dk-list dk-appts">${upcoming.map((u, i) => `<button class="ap${u.src === 'ol' ? ' ol' : ''}" ${u.src === 'hub' ? `data-ap="${u.a.id}"` : `data-ol="${i}"`} title="${u.src === 'ol' ? 'From your Outlook calendar: opens in Outlook' : 'Open the appointment'}">
+          <span class="ap-date"><b>${+u.at.slice(8, 10)}</b><small>${MONTHS[+u.at.slice(5, 7) - 1].toUpperCase()}</small></span>
+          <span class="ap-body"><b>${esc(u.kind)}</b><span>${esc(u.title)}</span><small>${u.allDay ? 'All day' : `${wt(u.at)}${u.end && u.end.slice(0, 10) === u.at.slice(0, 10) ? ' – ' + wt(u.end) : ''}`}${u.place ? ' · ' + esc(u.place) : ''}</small></span>
+          ${u.link ? `<a class="ap-ico on" href="${esc(u.link)}" target="_blank" rel="noopener" title="Join meeting">${icon('video')}</a>` : `<span class="ap-ico">${icon(u.place === 'Phone' ? 'phone' : u.src === 'ol' ? 'calendar' : 'video')}</span>`}</button>`).join('')}</div>`
+          : `<div class="dk-empty">${icon('calendar')}<p>No upcoming appointments in the next 2 weeks.</p></div>`}
       </div>
       <div class="dk-card"><div class="dk-h">${H3('checksq', 'Tasks &amp; Reminders')}<a href="#/tasks">View all ${icon('arrowr')}</a></div>
         ${(tasks.data || []).length ? `<div class="dk-list">${tasks.data.map((t) => `<label class="tk"><input type="checkbox" data-task="${t.id}"><span>${esc(t.title)}${t.contacts ? `<small>${esc(t.contacts.full_name)}</small>` : ''}</span>
@@ -185,6 +197,7 @@ export async function render(el, _params, ctx) {
   el.querySelector('#addAppt')?.addEventListener('click', () => editAppointment());
   el.querySelector('#addDoc')?.addEventListener('click', () => editKeyDate());
   el.querySelectorAll('[data-ap]').forEach((b) => (b.onclick = (e) => { if (e.target.closest('a')) return; editAppointment(appts.data.find((a) => a.id === b.dataset.ap)); }));
+  el.querySelectorAll('[data-ol]').forEach((b) => (b.onclick = (e) => { if (e.target.closest('a')) return; const x = upcoming[+b.dataset.ol]?.x; if (x?.webLink) window.open(x.webLink, '_blank', 'noopener'); else location.hash = '#/calendar'; }));
   el.querySelectorAll('[data-doc]').forEach((b) => (b.onclick = () => editKeyDate(docs.data.find((d) => d.id === b.dataset.doc))));
   el.querySelectorAll('[data-task]').forEach((cb) => (cb.onchange = async () => {
     const row = cb.closest('.tk'); row.classList.add('done');
