@@ -112,13 +112,24 @@ export async function render(el, _params, ctx) {
     allDay: x.isAllDay, kind: x.isOnlineMeeting ? 'Teams meeting' : 'Outlook calendar', title: x.subject, place: x.location, link: x.joinUrl }))
     .filter((o) => o.end > nowW && !hubA.some((h) => same(h, o)));
   const upcoming = [...hubA, ...olA].sort((a, b) => a.at.localeCompare(b.at)).slice(0, 8);
+  // How soon: red within 24 hours (or happening now), yellow within 3 days, green later
+  const when = (u) => {
+    const start = new Date(`${u.at}:00`), end = u.end ? new Date(`${u.end}:00`) : start, now = new Date(), h = (start - now) / 36e5;
+    const dayDiff = Math.round((new Date(u.at.slice(0, 10) + 'T00:00:00') - new Date(nowW.slice(0, 10) + 'T00:00:00')) / 864e5);
+    const tone = h < 24 ? 'r' : h < 72 ? 'y' : 'g';
+    const label = start <= now && end > now ? 'Happening now' : h < 1 ? `In ${Math.max(1, Math.round(h * 60))} min` : dayDiff === 0 ? `Today · in ${Math.round(h)} h`
+      : dayDiff === 1 ? 'Tomorrow' : dayDiff < 7 ? `In ${dayDiff} days · ${start.toLocaleDateString('en-CA', { weekday: 'long' })}` : start.toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' });
+    return { tone, label };
+  };
   const daysTo = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 86400000);
 
   const apptsCard = `      <div class="dk-card"><div class="dk-h">${H3('calendar', 'Upcoming Appointments')}<span class="dk-hl"><a href="#/calendar">Calendar ${icon('arrowr')}</a>${can('crm.edit') ? `<button class="dk-link" id="addAppt">${icon('plus')} Add</button>` : ''}</span></div>
-        ${upcoming.length ? `<div class="dk-list dk-appts">${upcoming.map((u, i) => `<button class="ap${u.src === 'ol' ? ' ol' : ''}" ${u.src === 'hub' ? `data-ap="${u.a.id}"` : `data-ol="${i}"`} title="${u.src === 'ol' ? 'From your Outlook calendar: opens in Outlook' : 'Open the appointment'}">
-          <span class="ap-date"><b>${+u.at.slice(8, 10)}</b><small>${MONTHS[+u.at.slice(5, 7) - 1].toUpperCase()}</small></span>
-          <span class="ap-body"><b>${esc(u.kind)}</b><span>${esc(u.title)}</span><small>${u.allDay ? 'All day' : `${wt(u.at)}${u.end && u.end.slice(0, 10) === u.at.slice(0, 10) ? ' – ' + wt(u.end) : ''}`}${u.place ? ' · ' + esc(u.place) : ''}</small></span>
-          ${u.link ? `<a class="ap-ico on" href="${esc(u.link)}" target="_blank" rel="noopener" title="Join meeting">${icon('video')}</a>` : `<span class="ap-ico">${icon(u.place === 'Phone' ? 'phone' : u.src === 'ol' ? 'calendar' : 'video')}</span>`}</button>`).join('')}</div>`
+        ${upcoming.length ? `<div class="upc-key"><span class="r">Next 24 hours</span><span class="y">Next 3 days</span><span class="g">Later</span></div>
+          <div class="upc-list">${upcoming.map((u, i) => { const w = when(u);
+            return `<button class="upc ${w.tone}" ${u.src === 'hub' ? `data-ap="${u.a.id}"` : `data-ol="${i}"`} title="${u.src === 'ol' ? 'From your Outlook calendar: opens in Outlook' : 'Open the appointment'}">
+            <span class="upc-d"><b>${+u.at.slice(8, 10)}</b><small>${MONTHS[+u.at.slice(5, 7) - 1].toUpperCase()}</small></span>
+            <span class="upc-b"><span class="upc-w">${esc(w.label)}</span><b>${esc(u.title)}</b><small>${u.allDay ? 'All day' : `${wt(u.at)}${u.end && u.end.slice(0, 10) === u.at.slice(0, 10) ? ' – ' + wt(u.end) : ''}`} · ${esc(u.kind)}${u.place ? ' · ' + esc(u.place) : ''}</small></span>
+            ${u.link ? `<a class="upc-join" href="${esc(u.link)}" target="_blank" rel="noopener" title="Join the meeting">${icon('video')}<span>Join</span></a>` : `<span class="upc-ic">${icon(u.place === 'Phone' ? 'phone' : 'calendar')}</span>`}</button>`; }).join('')}</div>`
           : `<div class="dk-empty">${icon('calendar')}<p>No upcoming appointments in the next 2 weeks.</p></div>`}
       </div>`;
   const tasksCard = `      <div class="dk-card"><div class="dk-h">${H3('checksq', 'Tasks &amp; Reminders')}<a href="#/tasks">View all ${icon('arrowr')}</a></div>
@@ -127,7 +138,7 @@ export async function render(el, _params, ctx) {
           : `<div class="dk-empty">${icon('checksq')}<p>You're all caught up.</p></div>`}
       </div>`;
   el.innerHTML = `<div class="dk-deskwrap"><div class="dk-deskgrid"><div class="dk-main">
-    ${deadlineBanner}
+    <div id="suBanner"></div>${deadlineBanner}
     ${!p.avatar_url ? `<div class="dk-nudge">${icon('camera')}<span><b>Add your photo.</b> It appears on your profile in the top right and helps your team and clients recognise you.</span><a class="btn btn-sm btn-gold" href="#/account">Add photo</a></div>` : ''}
     <div class="dk-hero">
       ${crm ? kpi('Total Clients', clients.length, 'users', 'navy', trend(pct(newThis, newLast), 'from last month', `${newThis} new this month`), '#/contacts') : ''}
@@ -196,6 +207,7 @@ export async function render(el, _params, ctx) {
 
   import('../desk.js').then((d) => d.mountDesk(el.querySelector('#desk'))).catch((e) => console.warn('desk', e));
   import('../inspire.js').then((d) => d.mountInspire(el.querySelector('#dkInspire'))).catch((e) => console.warn('inspire', e));
+  import('./updates.js').then((d) => d.ownerBanner(el.querySelector('#suBanner'))).catch((e) => console.warn('updates', e));
   import('./goals.js').then((g) => g.perfStrip(el.querySelector('#dkPerf'))).catch(() => {});
   el.querySelector('#bookC')?.addEventListener('click', () => editAppointment({ kind: 'consultation', title: 'Initial consultation' }));
   el.querySelector('#addAppt')?.addEventListener('click', () => editAppointment());

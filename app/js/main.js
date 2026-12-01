@@ -8,6 +8,7 @@ const NAV = [
   { group: 'Overview' },
   { path: '/', label: 'Dashboard', icon: 'home', show: () => isStaff() },
   { path: '/guide', label: 'How it works', icon: 'book', show: () => isStaff() },
+  { path: '/updates', label: 'System updates', icon: 'sparkle', show: () => isStaff() },
   { path: '/assistant', label: 'AI Assistant', icon: 'sparkle', show: () => isStaff() },
   { path: '/intake', label: 'AI Intake', icon: 'upload', show: () => state.profile?.role === 'owner' },
   { path: '/email', label: 'Email', icon: 'mail', show: () => isStaff() },
@@ -74,7 +75,7 @@ const NAV = [
 ];
 
 // Pages the marketing role sees (everything else is hidden and redirected to Marketing).
-const MARKETING_PAGES = new Set(['/marketing', '/assistant', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents', '/scripts', '/pd', '/my-invoices']);
+const MARKETING_PAGES = new Set(['/marketing', '/assistant', '/updates', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents', '/scripts', '/pd', '/my-invoices']);
 const marketingAllowed = (p) => MARKETING_PAGES.has(p) || [...MARKETING_PAGES].some((x) => p.startsWith(x + '/'));
 const isMarketingOnly = () => state.profile?.role === 'marketing';
 
@@ -83,6 +84,8 @@ const ROUTES = [
   [/^\/resources$/, 'resources', 'Legal & Research Resources'],
   [/^\/assistant$/, 'assistant', 'AI Assistant'],
   [/^\/intake$/, 'intake', 'AI Intake'],
+  [/^\/updates$/, 'updates', 'System updates'],
+  [/^\/updates\/([\w-]+)$/, 'updates', 'System update'],
   [/^\/chat$/, 'chat', 'Team Chat'],
   [/^\/worktime$/, 'worktime', 'Work Time'],
   [/^\/goals$/, 'goals', 'Goals & KPIs'],
