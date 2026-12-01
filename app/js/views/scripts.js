@@ -154,7 +154,7 @@ async function editor(el, id) {
     ${s.status !== 'draft' ? `<div class="card" style="margin-bottom:14px"><div class="card-b" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b style="color:#0B2A5C">Progress</b>
       <div class="seg" id="prog">${['ready', 'filming', 'editing', 'done'].map((k) => `<button data-k="${k}" class="${s.status === k ? 'on' : ''}">${ST[k][0]}</button>`).join('')}</div>
       <small class="dk-muted">When the video is finished, upload it on the Marketing page for RCIC approval before posting.</small></div></div>` : ''}
-    <div class="vs-wrap${W ? '' : ' ro'}">
+    <div class="vs-cq"><div class="vs-wrap${W ? '' : ' ro'}">
       ${W ? `<div class="vs-form" id="form">
         <div class="field"><label>Video title</label><input class="input vs-big" data-k="title" value="${esc(s.title)}" maxlength="160"></div>
         <div class="field"><label>Main message <b style="color:#B42318">*</b> <small class="dk-muted">the one thing viewers must remember</small></label><textarea class="input vs-hook" rows="3" data-k="main_message" placeholder="e.g. You can sponsor your spouse from inside Canada, and they can work while you wait.">${esc(s.main_message || '')}</textarea></div>
@@ -166,16 +166,17 @@ async function editor(el, id) {
           <div class="field"><label>Due date</label><input class="input" type="date" data-k="due_date" value="${s.due_date || ''}"></div>
           <div class="field"><label>For</label><select class="input" data-k="assignee_id"><option value="">Nobody</option>${state.staff.filter((x) => x.active).map((x) => `<option value="${x.id}" ${x.id === s.assignee_id ? 'selected' : ''}>${esc(x.full_name || x.email)}</option>`).join('')}</select></div></div>
       </div>` : ''}
-      <div><div class="vs-sheet" id="prev"></div>
-        <div class="card" style="margin-top:14px"><div class="card-h"><h3>${icon('chat')} Comments &amp; questions</h3><small class="dk-muted">${W ? 'Your marketing person can ask here; you are notified' : 'Ask anything about this video; the owner is notified'}</small></div><div class="card-b" id="dcBox"></div></div>
-        <div class="card" style="margin-top:14px"><div class="card-h"><h3>${icon('folder')} Files</h3>
+      <div class="vs-mid"><div class="vs-sheet" id="prev"></div></div>
+      <div class="vs-side">
+        <div class="card"><div class="card-h"><h3>${icon('chat')} Comments &amp; questions</h3><small class="dk-muted">${W ? 'Your marketing person can ask here; you are notified' : 'Ask anything about this video; the owner is notified'}</small></div><div class="card-b" id="dcBox"></div></div>
+        <div class="card" style="margin-top:14px"><div class="card-h" style="flex-wrap:wrap;gap:8px"><h3>${icon('folder')} Files</h3>
           <div class="vs-sum">${Object.entries(SEC).map(([k, x]) => `<a href="javascript:void 0" data-go="${k}"><i class="vs-dot ${k}"></i>${x.t} <b>${M.filter((m) => secOf(m) === k).length}</b></a>`).join('')}</div></div>
           <div class="card-b vs-secs">${Object.entries(SEC).map(([k, x]) => { const fs = M.filter((m) => secOf(m) === k);
             return `<section class="vs-sec ${k}" id="sec-${k}" data-sec="${k}"><div class="vs-sec-h"><span class="vs-sec-i">${icon(x.ic)}</span><div><b>${x.t}</b><small>${x.d}</small></div><em>${fs.length} file${fs.length === 1 ? '' : 's'}</em>
                 ${canPut(k) ? `<label class="btn btn-sm btn-gold">${icon('plus')} Add files<input type="file" data-up="${k}" multiple hidden accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.ppt,.pptx,.zip,.srt,.psd,.ai"></label>` : ''}</div>
               <div class="vs-upl" data-prog="${k}"></div>
               ${fs.length ? `<div class="vf-grid">${fs.map((m) => tile(m, k)).join('')}</div>`
-                : `<div class="vs-empty">${canPut(k) ? `${icon('upload')}<b>Drag &amp; drop files here, or use Add files</b><small>${k === 'final' && !W ? 'Put the finished video here · ' : ''}up to 2 GB per file · videos, pictures, audio, PDF</small>` : 'Nothing here yet.'}</div>`}</section>`; }).join('')}</div></div></div></div>`;
+                : `<div class="vs-empty">${canPut(k) ? `${icon('upload')}<b>Drag &amp; drop files here, or use Add files</b><small>${k === 'final' && !W ? 'Put the finished video here · ' : ''}up to 2 GB per file · videos, pictures, audio, PDF</small>` : 'Nothing here yet.'}</div>`}</section>`; }).join('')}</div></div></div></div></div>`;
   const $ = (q) => el.querySelector(q), prev = $('#prev');
   dcThread($('#dcBox'), 'script', id);
   const paint = () => {
@@ -400,7 +401,17 @@ const CSS = `<style>
 .vs-ct{display:flex;justify-content:space-between;align-items:center}.vs-no{font-size:12px;font-weight:700;color:#B8861F;letter-spacing:.06em}
 .vs-pl{display:flex;flex-wrap:wrap;gap:4px}.vs-pl span{font-size:11px;font-weight:600;background:#EEF2F8;color:#0B2A5C;border-radius:99px;padding:2px 8px}
 .vs-meta{display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;color:#475467}.vs-meta span{display:inline-flex;gap:4px;align-items:center}.vs-meta svg{width:14px;height:14px}
-.vs-wrap{display:grid;grid-template-columns:minmax(340px,440px) minmax(0,1fr);gap:16px;align-items:start}.vs-wrap.ro{grid-template-columns:minmax(0,1fr)}
+.vs-wrap{display:grid;grid-template-columns:minmax(340px,440px) minmax(0,1fr);grid-template-areas:"form mid" "form side";gap:16px;align-items:start}
+.vs-wrap.ro{grid-template-columns:minmax(0,1fr);grid-template-areas:"mid" "side"}
+.vs-form{grid-area:form}.vs-mid{grid-area:mid;min-width:0}.vs-side{grid-area:side;min-width:0}
+/* Wide screens: comments and files get their own column on the right, which stays in view and scrolls by itself.
+   Sized by the room the page has (container query), so the script never gets squeezed. */
+.content:has(.vs-cq){max-width:none}.vs-cq{container-type:inline-size}
+@container (min-width:1150px){.vs-wrap.ro{grid-template-columns:minmax(0,1fr) minmax(380px,560px);grid-template-areas:"mid side"}
+  .vs-wrap.ro .vs-side{position:sticky;top:12px;max-height:calc(100vh - 110px);overflow:auto}}
+@container (min-width:1500px){.vs-wrap{grid-template-columns:minmax(300px,380px) minmax(0,1fr) minmax(380px,520px);grid-template-areas:"form mid side"}
+  .vs-wrap.ro{grid-template-columns:minmax(0,1fr) minmax(420px,620px)}
+  .vs-side{position:sticky;top:12px;max-height:calc(100vh - 150px);overflow:auto;padding-right:2px}}
 .vs-form{background:#FFFDF8;border:1px solid #E7DFCC;border-radius:14px;padding:16px;max-height:calc(100vh - 150px);overflow:auto;color:#1C2333}
 .vs-big{font-size:17px !important;font-weight:600}.vs-hook{background:#FFF8E8 !important;font-weight:600;font-size:15px !important;border:1.5px solid #E2AE45 !important}
 .vs-body-in{font-size:13.5px !important;line-height:1.55}
@@ -470,5 +481,5 @@ const CSS = `<style>
 .vs-file{display:flex;gap:10px;align-items:center;border:1px solid #EFE6D3;border-radius:12px;padding:8px 10px;background:#fff}.vs-file>div{flex:1;min-width:0}
 .vs-file b{display:block;font-size:13px;color:#0B2A5C;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vs-file small{color:#667085;font-size:11.5px}
 .vs-fi{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:#EEF2F8;color:#0B2A5C;flex:none}.vs-fi.img{background:#FCE7F6;color:#C11574}.vs-fi.vid{background:#FFF1D6;color:#B54708}.vs-fi svg{width:18px;height:18px}
-@media (max-width:1100px){.vs-wrap{grid-template-columns:1fr}.vs-form,.vs-sheet{max-height:none}.vs-sheet{padding:18px}}
+@media (max-width:1100px){.vs-wrap,.vs-wrap.ro{grid-template-columns:1fr;grid-template-areas:"form" "mid" "side"}.vs-form,.vs-sheet{max-height:none}.vs-sheet{padding:18px}}
 </style>`;
