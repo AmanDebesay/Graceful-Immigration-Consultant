@@ -13,7 +13,8 @@ APP = ROOT / "app"
 INDEX = APP / "index.html"
 
 def tag(path):
-    return hashlib.sha1(path.read_bytes()).hexdigest()[:10]
+    # Hash with LF line endings (as stored in git) so every computer gives the same tag, whatever its autocrlf setting.
+    return hashlib.sha1(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:10]
 
 scripts = sorted(p for p in (APP / "js").rglob("*.js"))
 imports = {f"/app/{p.relative_to(APP).as_posix()}": f"/app/{p.relative_to(APP).as_posix()}?v={tag(p)}" for p in scripts}

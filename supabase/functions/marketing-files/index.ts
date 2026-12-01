@@ -1,17 +1,20 @@
-// Video script files in OneDrive: <Graceful Marketing>/Video Scripts/<VS-number> <title>/
+// Video script files in OneDrive: <Graceful Marketing>/Video Scripts/<VS-number> <title>/<1 From the office | 2 Raw footage & drafts | 3 Final video>/
 //   folder          → create/find the script's folder (returns its OneDrive link)
-//   upload_session  → OneDrive upload URL for one image/video; the browser uploads straight to Microsoft (large videos in pieces)
+//   upload_session  → OneDrive upload URL for one image/video in a section; the browser uploads straight to Microsoft (large videos in pieces)
 //   register        → after upload: check the file is in the script's folder, add it to the script
+//   move            → move a file to another section (and its OneDrive sub-folder)
+//   thumbs          → preview pictures for the script's files
 //   open            → short-lived download link + OneDrive link
 //   delete          → move to the OneDrive recycle bin and remove from the script (writers only)
 //   save_pdf        → save the script PDF (made in the browser) into the folder, replacing the previous copy
 // Writers (marketing.approve: owner, RCIC) can do everything; the marketing role can upload and open files of published scripts.
 import { adminClient, callerProfile, corsHeaders, hasPerm, json } from "../_shared/common.ts";
 import { graphConfigured, graphToken } from "../_shared/m365.ts";
-import { cleanName, deleteItem, driveConfig, ensureFolder, getItem, uploadSession } from "../_shared/drive.ts";
+import { cleanName, deleteItem, driveConfig, ensureFolder, getItem, updateItem, uploadSession } from "../_shared/drive.ts";
 
 const ROOT = "Graceful Marketing", SUB = "Video Scripts";
 const MAX = 2 * 1024 * 1024 * 1024;
+const SECTION: Record<string, string> = { brief: "1 From the office", work: "2 Raw footage & drafts", final: "3 Final video" };
 const OK_TYPE = /\.(jpe?g|png|gif|webp|heic|heif|svg|mp4|mov|m4v|avi|webm|mkv|mp3|wav|m4a|aac|pdf|docx?|pptx?|txt|psd|ai|prproj|aep|zip|srt)$/i;
 
 Deno.serve(async (req) => {
@@ -46,6 +49,13 @@ Deno.serve(async (req) => {
     }
     return { user, id, url };
   };
+  // Who may put files where: the office anywhere; the marketing person in her own two sections.
+  const section = (v: unknown) => {
+    const k = String(v ?? "") || (writer ? "brief" : "work");
+    if (!SECTION[k]) throw new Error("Unknown section.");
+    if (!writer && k === "brief") throw new Error("“From the office” is for the office's files. Put yours in Raw footage & drafts or Final video.");
+    return k;
+  };
 
   try {
     switch (body.action) {
@@ -58,15 +68,16 @@ Deno.serve(async (req) => {
         const name = cleanName(String(body.file_name ?? "")), size = Number(body.size ?? 0);
         if (!name || !OK_TYPE.test(name)) return json(req, { error: "Upload images, videos, audio or documents only." }, 400);
         if (!(size > 0) || size > MAX) return json(req, { error: "Files must be between 1 byte and 2 GB." }, 400);
-        const f = await folder(s);
-        const sess = await uploadSession(f.user, f.id, name);
+        const f = await folder(s), sub = await ensureFolder(f.user, f.id, SECTION[section(body.section)]);
+        const sess = await uploadSession(f.user, sub, name);
         return json(req, { upload_url: sess.uploadUrl });
       }
       case "register": {
         const s = await script(), f = await folder(s);
+        const sec = section(body.section), sub = await ensureFolder(f.user, f.id, SECTION[sec]);
         const item = await getItem(f.user, String(body.item_id ?? ""));
-        if (!item || item.parentReference?.id !== f.id) return json(req, { error: "The uploaded file wasn't found in the script's folder." }, 400);
-        const { data, error } = await admin.from("video_script_media").insert({ script_id: s.id, name: item.name, mime: item.file?.mimeType ?? null, size: item.size,
+        if (!item || item.parentReference?.id !== sub) return json(req, { error: "The uploaded file wasn't found in the script's folder." }, 400);
+        const { data, error } = await admin.from("video_script_media").insert({ script_id: s.id, section: sec, name: item.name, mime: item.file?.mimeType ?? null, size: item.size,
           drive_item_id: item.id, web_url: item.webUrl, note: String(body.note ?? "").slice(0, 300) || null, uploaded_by: caller.id }).select().single();
         if (error) throw error;
         return json(req, data);
@@ -79,6 +90,33 @@ Deno.serve(async (req) => {
         const item = await getItem(user, m.drive_item_id);
         if (!item) return json(req, { error: "This file is no longer in OneDrive (it may have been moved or deleted there)." }, 404);
         return json(req, { url: item["@microsoft.graph.downloadUrl"], web_url: item.webUrl, name: item.name, mime: item.file?.mimeType });
+      }
+      case "move": {
+        const { data: m } = await admin.from("video_script_media").select("id, script_id, drive_item_id, uploaded_by").eq("id", String(body.id ?? "")).maybeSingle();
+        if (!m) return json(req, { error: "File not found." }, 404);
+        if (!writer && m.uploaded_by !== caller.id) return json(req, { error: "You can move only the files you uploaded." }, 403);
+        body.script_id = m.script_id;
+        const s = await script(), f = await folder(s), sec = section(body.section);
+        const item = await updateItem(f.user, m.drive_item_id, { folderId: await ensureFolder(f.user, f.id, SECTION[sec]) });
+        const { data, error } = await admin.from("video_script_media").update({ section: sec, name: item?.name ?? undefined, web_url: item?.webUrl ?? undefined }).eq("id", m.id).select().single();
+        if (error) throw error;
+        return json(req, data);
+      }
+      case "thumbs": {
+        const s = await script();
+        const { data: ms } = await admin.from("video_script_media").select("id, drive_item_id, mime").eq("script_id", s.id);
+        const pics = (ms ?? []).filter((m) => /^(image|video)\//.test(m.mime ?? "")).slice(0, 60);
+        if (!pics.length) return json(req, {});
+        const { user } = await driveConfig(admin), token = await graphToken(), out: Record<string, string> = {};
+        // Graph answers up to 20 requests in one call.
+        for (let i = 0; i < pics.length; i += 20) {
+          const part = pics.slice(i, i + 20);
+          const r = await fetch("https://graph.microsoft.com/v1.0/$batch", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ requests: part.map((m, j) => ({ id: String(j), method: "GET", url: `/users/${encodeURIComponent(user)}/drive/items/${encodeURIComponent(m.drive_item_id)}/thumbnails?select=medium` })) }) });
+          const res = await r.json().catch(() => null);
+          for (const x of res?.responses ?? []) { const url = x.body?.value?.[0]?.medium?.url; if (x.status === 200 && url) out[part[+x.id].id] = url; }
+        }
+        return json(req, out);
       }
       case "delete": {
         if (!writer) return json(req, { error: "Only the owner can delete files." }, 403);
