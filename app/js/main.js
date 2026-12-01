@@ -253,6 +253,7 @@ function buildShell() {
   setupNewMenu();
   setupBell();
   setupChatAlerts();
+  if (isStaff()) import('./presence.js').then((p) => p.startPresence()).catch(() => {});
   refreshCounts();
   import('./views/meetings.js').then((m) => setTimeout(m.checkNewAgendas, 1500)).catch(() => {});
   import('./notifications.js').then((m) => { m.listen(); setTimeout(m.welcome, 2600); }).catch(() => {});
