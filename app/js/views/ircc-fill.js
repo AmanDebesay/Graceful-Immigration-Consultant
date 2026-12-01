@@ -31,7 +31,8 @@ export async function render(el, [id], { setTitle } = {}) {
     <div class="if-head"><div><span class="if-code">IMM 5476</span><h2>Use of a Representative</h2><p>${esc(d.contacts?.full_name || '')}${d.edition ? ` · edition ${esc(d.edition)}` : ''}</p></div>
       <span class="badge ${done ? 'b-GREEN' : d.status === 'dismissed' ? '' : 'b-gold'}">${done ? 'Approved and saved' : d.status === 'dismissed' ? 'Not needed' : 'Waiting for your review'}</span></div>
     ${done ? `<div class="alert ok">${icon('check')} Saved in the client's OneDrive (Forms &amp; submissions) as <b>${esc(d.file_name || '')}</b>${d.approved_at ? ` · approved by ${esc(staffName(d.approved_by))} ${esc(fmtDateTime(d.approved_at))}` : ''}.
-        <button class="btn btn-sm" id="open" style="margin-left:8px">${icon('external')} Open the form</button></div>`
+        <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-gold" id="open">${icon('file')} Download to open in Adobe</button><button class="btn btn-sm" id="od">${icon('external')} Show in OneDrive</button></div>
+        <small style="display:block;margin-top:6px">IRCC forms only display in Adobe Acrobat or Adobe Reader. In a browser or OneDrive's viewer they look blank or show "Please wait…", even though they are filled.</small></div>`
       : `<div class="alert info">${icon('sparkle')} Prepared from the client's profile, their case and your representative details. Check every answer, then <b>Approve</b>: IRCC's current official form is filled and saved in the client's OneDrive as <b id="fn">${esc(fileName(v))}</b>. Open it in Adobe, click <b>Validate</b>, and sign.</div>`}
     <div class="if-grid">
       <div class="card"><div class="card-h"><h3>What you are doing</h3></div><div class="card-b">
@@ -62,7 +63,14 @@ export async function render(el, [id], { setTitle } = {}) {
     try { await save(); const r = await callFn('files', { action: 'fill_ircc_form', draft_id: id, values: v }); toast(`Saved as ${r.name}`); render(el, [id], { setTitle }); }
     catch (err) { fail(err); b.disabled = false; b.innerHTML = old; }
   });
-  el.querySelector('#open')?.addEventListener('click', async () => {
+  // Download the PDF (IRCC forms only display in Adobe), or show it in its OneDrive folder
+  el.querySelector('#open')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try { const r = await callFn('files', { action: 'open', id: d.document_id }); const a = document.createElement('a'); a.href = r.url; a.download = d.file_name || 'IMM5476.pdf'; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
+      toast('Downloading. Open it with Adobe Acrobat'); } catch (err) { fail(err); }
+    b.disabled = false;
+  });
+  el.querySelector('#od')?.addEventListener('click', async () => {
     const w = window.open('about:blank', '_blank');
     try { const r = await callFn('files', { action: 'open', id: d.document_id }); if (w) w.location = r.web_url || r.url; } catch (err) { w?.close(); fail(err); }
   });
