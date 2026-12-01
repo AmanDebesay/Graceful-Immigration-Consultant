@@ -356,6 +356,10 @@ table.t{width:100%;border-collapse:collapse}
 .photo-row{display:flex;gap:18px;align-items:center}
 .content{padding:8px 30px 48px;max-width:1500px}
 .content:has(.dk-hero){max-width:none}   /* the dashboard's cards stretch to fill wide screens */
+/* My Desk: a column on the right when there is room, otherwise a row of widgets under the dashboard */
+.dk-deskwrap{container-type:inline-size}.dk-deskgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:22px}.dk-main{min-width:0}
+@container (min-width:1650px){.dk-deskgrid{grid-template-columns:minmax(0,1fr) 340px}.dk-desk{position:sticky;top:12px;align-self:start;max-height:calc(100vh - 100px);overflow:auto}}
+@container (max-width:1649px){.dk-desk .dsk-cards{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}}
 .card{border-color:#EFE9DD}
 .btn-gold{background:linear-gradient(135deg,#F6D88E,#E2AE45);border-color:#E2AE45;color:#0B2A5C}
 .dk-muted{color:var(--muted);font-size:13px}

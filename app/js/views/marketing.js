@@ -12,6 +12,7 @@ const CSS = `<style>
 .mk-k{background:var(--card,#fff);border:1px solid var(--line);border-radius:12px;padding:12px 14px}.mk-k b{display:block;font-size:26px;color:var(--navy,#0B2A5C);line-height:1.1}.mk-k span{font-size:12.5px;color:var(--muted)}
 .mk-bar{height:8px;border-radius:6px;background:#EEF0F5;overflow:hidden;margin-top:6px}.mk-bar i{display:block;height:100%;background:linear-gradient(90deg,#EDBE55,#D19A2E)}
 .mk-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px}@media (max-width:1000px){.mk-grid{grid-template-columns:1fr}}
+.mk-fs{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:12.5px}.mk-fs a{display:inline-flex;gap:4px;align-items:center;font-weight:600}.mk-fs svg{width:13px;height:13px}.mk-fs small{color:var(--muted)}
 .mk-plat{display:flex;flex-wrap:wrap;gap:6px}.mk-plat label{display:flex;gap:5px;align-items:center;font-size:13.5px;border:1px solid var(--line);border-radius:8px;padding:5px 8px}
 .mk-rules li{margin:0 0 6px 18px;font-size:13.5px}
 </style>`;
@@ -36,15 +37,19 @@ export async function render(el, _p, { setTitle } = {}) {
   el.querySelector('#mt').onclick = (e) => { if (e.target.dataset.k) { tab = e.target.dataset.k; draw(); } };
   el.querySelector('#ov').onclick = (e) => { if (e.target.dataset.k) { ovDays = Number(e.target.dataset.k); overview(); } };
   el.querySelector('#new')?.addEventListener('click', () => editPost({ kind: 'video', status: 'idea', platforms: ['TikTok', 'Instagram', 'Facebook'] }));
-  let posts = [], org = {}, stats = null;
+  let posts = [], org = {}, stats = null, fromScript = {};
 
   async function load() {
     const from = abDate(Date.now() - (days - 1) * 864e5), to = abDate();
-    const [p, o, s] = await Promise.all([db.from('content_posts').select('*').order('created_at', { ascending: false }).limit(500),
+    const [p, o, s, v] = await Promise.all([db.from('content_posts').select('*').order('created_at', { ascending: false }).limit(500),
       db.from('org_settings').select('content_target, content_target_period').eq('id', 1).single(),
-      db.rpc('call_stats', { p_from: from, p_to: to })]);
+      db.rpc('call_stats', { p_from: from, p_to: to }),
+      db.from('video_scripts').select('id, number, content_post_id, video_script_media(*)').not('content_post_id', 'is', null).limit(500)]);
     if (p.error) { el.querySelector('#body').innerHTML = `<div class="alert err">${esc(p.error.message)}</div>`; return; }
     posts = p.data || []; org = o.data || {}; stats = s.error ? null : s.data;
+    // Content made from a video script: its script and the finished video(s) in the script's "Final video" section
+    fromScript = Object.fromEntries((v.data || []).map((x) => [x.content_post_id, { id: x.id, number: x.number,
+      finals: (x.video_script_media || []).filter((m) => m.section === 'final').sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))) }]));
     draw();
   }
 
@@ -72,7 +77,10 @@ export async function render(el, _p, { setTitle } = {}) {
       <div class="mk-grid"><div class="card"><div class="table-wrap">${list.length ? `<table class="t"><thead><tr><th>Planned</th><th>Content</th><th>Status</th><th>Results</th><th></th></tr></thead><tbody>
         ${list.map((x) => `<tr><td style="white-space:nowrap">${x.planned_on ? esc(fmtDate(x.planned_on)) : '—'}${x.posted_at ? `<small style="display:block;color:var(--muted)">posted ${esc(fmtDate(x.posted_at))}</small>` : ''}</td>
           <td><b>${esc(x.title)}</b><small style="display:block;color:var(--muted)">${esc(KINDS.find(([k]) => k === x.kind)?.[1] || x.kind)} · ${esc((x.platforms || []).join(', ') || 'no platform')} · ${esc(staffName(x.assignee_id) || '')}</small>
-            ${x.status === 'rejected' && x.review_note ? `<small style="display:block;color:#B42318">RCIC: ${esc(x.review_note)}</small>` : ''}</td>
+            ${x.status === 'rejected' && x.review_note ? `<small style="display:block;color:#B42318">RCIC: ${esc(x.review_note)}</small>` : ''}
+            ${fromScript[x.id] ? `<span class="mk-fs"><a href="#/scripts/${fromScript[x.id].id}">${icon('pen')} Script ${esc(fromScript[x.id].number)}</a>${fromScript[x.id].finals.length
+              ? `<button class="btn btn-sm ${x.status === 'for_approval' ? 'btn-gold' : ''}" data-fv="${x.id}">▶ Watch final video${fromScript[x.id].finals.length > 1 ? ` (${fromScript[x.id].finals.length})` : ''}</button>`
+              : '<small>No final video yet</small>'}</span>` : ''}</td>
           <td>${badge(x.status)}</td>
           <td style="font-size:13px">${x.status === 'posted' ? `${x.views ?? '—'} views · ${x.likes ?? '—'} likes${x.comments != null ? ` · ${x.comments} comments` : ''}${x.leads != null ? `<br><b>${x.leads}</b> enquiries` : ''}` : ''}</td>
           <td style="text-align:right;white-space:nowrap">${approver && x.status === 'for_approval' ? `<button class="btn btn-sm btn-primary" data-ok="${x.id}">${icon('check')} Approve</button> ` : ''}<button class="btn btn-sm" data-e="${x.id}">Open</button></td></tr>`).join('')}
@@ -93,6 +101,7 @@ export async function render(el, _p, { setTitle } = {}) {
     b.querySelector('#tgt')?.addEventListener('click', target_);
     b.querySelectorAll('[data-e]').forEach((x) => (x.onclick = () => editPost(posts.find((p) => p.id === x.dataset.e))));
     b.querySelectorAll('[data-ok]').forEach((x) => (x.onclick = () => decide(posts.find((p) => p.id === x.dataset.ok), true)));
+    b.querySelectorAll('[data-fv]').forEach((x) => (x.onclick = () => import('./scripts.js').then((m) => m.openFiles(fromScript[x.dataset.fv].finals, 0)).catch(fail)));
   }
 
   // ── Where the calls came from: counts only (no names or numbers), so the marketing team can see it too ──

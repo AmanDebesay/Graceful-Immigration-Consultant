@@ -102,7 +102,7 @@ export async function render(el, _params, ctx) {
   const daysTo = (d) => Math.round((new Date(d + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 86400000);
   const time = (d) => new Date(d).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }).toUpperCase();
 
-  el.innerHTML = `
+  el.innerHTML = `<div class="dk-deskwrap"><div class="dk-deskgrid"><div class="dk-main">
     ${deadlineBanner}
     ${!p.avatar_url ? `<div class="dk-nudge">${icon('camera')}<span><b>Add your photo.</b> It appears on your profile in the top right and helps your team and clients recognise you.</span><a class="btn btn-sm btn-gold" href="#/account">Add photo</a></div>` : ''}
     <div class="dk-hero">
@@ -176,8 +176,10 @@ export async function render(el, _params, ctx) {
           : `<div class="dk-empty">${icon('file')}<p>Track passports, permits and medicals so nothing expires unnoticed.</p></div>`}
       </div>
       <a class="dk-banner" href="../public/index.html" target="_blank" rel="noopener"><div><h3>Guiding<br>Brighter Futures</h3><p>Immigration solutions for individuals, families and businesses.</p></div><span>${icon('arrowr')}</span></a>
-    </div>` : ''}`;
+    </div>` : ''}</div>
+    <aside class="dk-desk" id="desk"></aside></div></div>`;
 
+  import('../desk.js').then((d) => d.mountDesk(el.querySelector('#desk'))).catch((e) => console.warn('desk', e));
   import('./goals.js').then((g) => g.perfStrip(el.querySelector('#dkPerf'))).catch(() => {});
   el.querySelector('#bookC')?.addEventListener('click', () => editAppointment({ kind: 'consultation', title: 'Initial consultation' }));
   el.querySelector('#addAppt')?.addEventListener('click', () => editAppointment());

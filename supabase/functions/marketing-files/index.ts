@@ -2,6 +2,7 @@
 //   folder          → create/find the script's folder (returns its OneDrive link)
 //   upload_session  → OneDrive upload URL for one image/video in a section; the browser uploads straight to Microsoft (large videos in pieces)
 //   register        → after upload: check the file is in the script's folder, add it to the script
+//                     (a file in "Final video" sends the script's Marketing item for RCIC approval)
 //   move            → move a file to another section (and its OneDrive sub-folder)
 //   thumbs          → preview pictures (and video length) for the script's files
 //   open            → short-lived download link + OneDrive link
@@ -31,7 +32,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json(req, { error: "Invalid request" }, 400); }
 
   const script = async () => {
-    const { data: s } = await admin.from("video_scripts").select("id, number, title, status, drive_folder_id").eq("id", String(body.script_id ?? "")).maybeSingle();
+    const { data: s } = await admin.from("video_scripts").select("id, number, title, status, drive_folder_id, content_post_id").eq("id", String(body.script_id ?? "")).maybeSingle();
     if (!s) throw new Error("Script not found.");
     if (!writer && s.status === "draft") throw new Error("This script isn't published yet.");
     return s;
@@ -80,7 +81,14 @@ Deno.serve(async (req) => {
         const { data, error } = await admin.from("video_script_media").insert({ script_id: s.id, section: sec, name: item.name, mime: item.file?.mimeType ?? null, size: item.size,
           drive_item_id: item.id, web_url: item.webUrl, note: String(body.note ?? "").slice(0, 300) || null, uploaded_by: caller.id }).select().single();
         if (error) throw error;
-        return json(req, data);
+        // The finished video is in: ask the RCIC to approve the Marketing item made when the script was published.
+        let sent = false;
+        if (sec === "final" && s.content_post_id) {
+          const { data: up } = await admin.from("content_posts").update({ status: "for_approval", review_note: null })
+            .eq("id", s.content_post_id).in("status", ["idea", "editing", "rejected"]).select("id");
+          sent = !!up?.length;
+        }
+        return json(req, { ...data, sent_for_approval: sent });
       }
       case "open": {
         const { data: m } = await admin.from("video_script_media").select("drive_item_id, script_id").eq("id", String(body.id ?? "")).maybeSingle();

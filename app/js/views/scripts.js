@@ -19,7 +19,7 @@ const writer = () => can('marketing.approve');
 const SEC = {
   brief: { t: 'From the office', d: 'Reference images, logos and examples for this video', ic: 'briefcase' },
   work: { t: 'Raw footage & drafts', d: 'Clips, voice-overs and rough cuts while the video is being made', ic: 'camera' },
-  final: { t: 'Final video', d: 'The finished cut, ready for RCIC approval', ic: 'award' },
+  final: { t: 'Final video', d: 'The finished cut. Adding it here sends it to the RCIC for approval', ic: 'award' },
 };
 const secOf = (m) => m.section || (state.staff.find((x) => x.id === m.uploaded_by)?.role === 'marketing' ? 'work' : 'brief');
 const canPut = (k) => writer() || k !== 'brief';
@@ -73,7 +73,7 @@ export function scriptDoc(s, o, media = []) {
       <li>No promises or guarantees of approval, visas, jobs or outcomes.</li><li>Information must be accurate and current; no misleading “limited time” claims.</li>
       <li>Show the consultant’s name, “RCIC” and CICC licence number where required.</li><li>No client stories, photos or testimonials without the client’s written consent.</li>
       <li>End with how to reach us: gracefulimmigration.ca or (403) 915-4230.</li>
-      <li>Upload the finished video to the Marketing page and wait for RCIC approval before posting.</li></ul></div>
+      <li>Put the finished video in “Final video” on this script; it goes to the RCIC for approval. Wait for approval before posting.</li></ul></div>
     <div class="vs-sign"><div>Approved by ${e(o.rcic_name || 'RCIC')}, RCIC-IRB</div><div>Received by ${e(staffName(s.assignee_id) || 'marketing')}</div></div>
   </div>`;
 }
@@ -153,7 +153,7 @@ async function editor(el, id) {
     <div id="ban">${s.pdf_saved_at ? `<div class="alert info">${icon('check')} PDF saved in OneDrive ${timeAgo(s.pdf_saved_at)}${s.pdf_url ? ` · <a href="${esc(s.pdf_url)}" target="_blank" rel="noopener">open it</a>` : ''}. <span id="pdfOld" hidden><b>You changed the script since:</b> click “Save PDF to OneDrive” to update it.</span></div>` : ''}</div>
     ${s.status !== 'draft' ? `<div class="card" style="margin-bottom:14px"><div class="card-b" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b style="color:#0B2A5C">Progress</b>
       <div class="seg" id="prog">${['ready', 'filming', 'editing', 'done'].map((k) => `<button data-k="${k}" class="${s.status === k ? 'on' : ''}">${ST[k][0]}</button>`).join('')}</div>
-      <small class="dk-muted">When the video is finished, upload it on the Marketing page for RCIC approval before posting.</small></div></div>` : ''}
+      <small class="dk-muted">When the video is finished, put it in <b>Final video</b>: it is sent to the RCIC for approval automatically. Post it only after approval.</small></div></div>` : ''}
     <div class="vs-cq"><div class="vs-wrap${W ? '' : ' ro'}">
       ${W ? `<div class="vs-form" id="form">
         <div class="field"><label>Video title</label><input class="input vs-big" data-k="title" value="${esc(s.title)}" maxlength="160"></div>
@@ -236,7 +236,7 @@ async function editor(el, id) {
       b.innerHTML = 'Saving the PDF to OneDrive…';
       try { await Promise.race([toDrive(), new Promise((_, no) => setTimeout(() => no(new Error('it took too long')), 60000))]); } catch (err) { pdfErr = err; console.warn('script pdf', err); }
       b.innerHTML = 'Publishing…';
-      const { data: task } = await db.from('tasks').insert({ title: `Make video: ${s.title} (${s.number})`, details: `Script ${s.number}: open Video Scripts in the dashboard (#/scripts/${id}). Upload the finished video on the Marketing page for RCIC approval before posting.`,
+      const { data: task } = await db.from('tasks').insert({ title: `Make video: ${s.title} (${s.number})`, details: `Script ${s.number}: open Video Scripts in the dashboard (#/scripts/${id}). Put the finished video in Final video on the script: it is sent to the RCIC for approval. Post it only after approval.`,
         due_date: s.due_date || null, assigned_to: s.assignee_id, created_by: state.profile.id, priority: 'high' }).select('id').single();
       const { data: post } = await db.from('content_posts').insert({ title: s.title, kind: 'video',
         platforms: s.platforms, status: 'editing', planned_on: s.due_date || null, caption: s.caption || null, notes: `From script ${s.number}`, assignee_id: s.assignee_id }).select('id').single();
@@ -259,16 +259,18 @@ async function editor(el, id) {
   // Media → OneDrive, into the section's sub-folder
   const up = async (files, sec) => {
     const { putChunks } = await import('../files.js'), box = el.querySelector(`[data-prog="${sec}"]`);
+    let sentOk = false;
     for (const f of files) {
       const row = document.createElement('div'); row.className = 'vs-up'; row.innerHTML = `<span>${esc(f.name)}</span><i><b style="width:0%"></b></i><small>0%</small>`; box.appendChild(row);
       try {
         const { upload_url } = await callFn('marketing-files', { action: 'upload_session', script_id: id, section: sec, file_name: f.name, size: f.size });
         const item = await putChunks(upload_url, f, (p) => { row.querySelector('b').style.width = `${Math.round(p * 100)}%`; row.querySelector('small').textContent = `${Math.round(p * 100)}%`; });
-        await callFn('marketing-files', { action: 'register', script_id: id, section: sec, item_id: item.id });
+        const r = await callFn('marketing-files', { action: 'register', script_id: id, section: sec, item_id: item.id });
+        if (r?.sent_for_approval) sentOk = true;
         row.querySelector('small').textContent = '✓ in OneDrive';
       } catch (err) { row.querySelector('small').textContent = 'Failed'; fail(err); }
     }
-    toast(`Saved in ${SEC[sec].t}`); reload();
+    toast(sentOk ? 'Final video saved and sent to the RCIC for approval' : `Saved in ${SEC[sec].t}`); reload();
   };
   // The files card: by section (where uploads go) or as folders, one per person who uploaded
   let view = (() => { try { return localStorage.getItem('gi_vs_view') || 'sec'; } catch (e) { return 'sec'; } })(), who = null;
@@ -288,10 +290,8 @@ async function editor(el, id) {
   };
   el.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; who = null; try { localStorage.setItem('gi_vs_view', view); } catch (e) { /* private window */ } drawFiles(); }));
   el.querySelectorAll('[data-go]').forEach((a) => (a.onclick = () => $(`#sec-${a.dataset.go}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })));
-  // Short-lived OneDrive links (about an hour), asked for once per file while the page is open
-  const links = {}, link = (mid) => (links[mid] ||= callFn('marketing-files', { action: 'open', id: mid }).catch((err) => { delete links[mid]; throw err; }));
+  const { link, download } = mkLinks();
   const byId = (mid) => M.find((m) => m.id === mid);
-  const download = async (m) => { const r = await link(m.id); const a = document.createElement('a'); a.href = r.url; a.download = m.name; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); };
   $('#fbox').addEventListener('click', async (e) => {
     const f = e.target.closest('[data-fo],[data-back]');
     if (f) { who = f.dataset.back !== undefined ? null : f.dataset.fo; drawFiles(); return; }
@@ -333,6 +333,14 @@ const SVG = {
   prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg>',
   next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg>',
 };
+// Short-lived OneDrive links (about an hour), asked for once per file while the page is open
+function mkLinks() {
+  const links = {}, link = (mid) => (links[mid] ||= callFn('marketing-files', { action: 'open', id: mid }).catch((err) => { delete links[mid]; throw err; }));
+  const download = async (m) => { const r = await link(m.id); const a = document.createElement('a'); a.href = r.url; a.download = m.name; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); };
+  return { link, download };
+}
+/** Opens script files in the full-screen viewer from another page (the Marketing page's final videos). */
+export function openFiles(list, at = 0) { if (list.length) viewer(list, at, { ...mkLinks(), thumbs: {} }); }
 const kindOf = (m) => (/^image/.test(m.mime) ? 'img' : /^video/.test(m.mime) ? 'vid' : /^audio/.test(m.mime) ? 'aud' : /pdf$/.test(m.mime || '') || /\.pdf$/i.test(m.name) ? 'pdf' : 'doc');
 const ext = (m) => (String(m.name).match(/\.([a-z0-9]{1,5})$/i)?.[1] || '').toUpperCase();
 const dur = (t) => { t = Math.max(0, Math.round(t || 0)); const h = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`; };
