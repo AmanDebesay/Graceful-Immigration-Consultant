@@ -48,7 +48,7 @@ export async function filePanel(body, c) {
       </div></div>
     </div>
 
-    <div class="card" style="margin-top:16px"><div class="card-h"><h3>${icon('file')} Representation — IMM 5476 and IMM 5744</h3>${ed ? `<button class="btn btn-sm btn-gold" id="addRep">${icon('plus')} Track a form</button>` : ''}</div><div class="card-b">
+    <div class="card" style="margin-top:16px"><div class="card-h"><h3>${icon('file')} Representation — IMM 5476 and IMM 5744</h3><span class="row" style="gap:8px">${can('documents.upload') ? `<button class="btn btn-sm" id="fill5476" title="Fill IRCC's IMM 5476 from this client file">${icon('sparkle')} Fill IMM 5476</button>` : ''}${ed ? `<button class="btn btn-sm btn-gold" id="addRep">${icon('plus')} Track a form</button>` : ''}</span></div><div class="card-b">
       <div class="fx-note">${icon('alert')}<span>Tracked as prepared → signed → scanned → filed. IRCC’s current IMM 5476 (edition 11-2025) accepts a hand signature or an e-signature; record which. IMM 5476 is needed for any communication with IRCC on the client’s behalf (not for advice only). When the work ends, record the withdrawal. Always download the form fresh from <a href="#/forms">IRCC Forms</a>.</span></div>
       ${(reps || []).length ? `<table class="t"><thead><tr><th>Form</th><th>Status</th><th>Box</th><th>Signed</th><th>Filed</th><th>Expires / withdrawn</th><th></th></tr></thead><tbody>${reps.map((r) => `<tr>
         <td><b>${esc(REP_FORM[r.form])}</b>${r.case_id ? `<br><small class="dk-muted">${esc((cases || []).find((k) => k.id === r.case_id)?.case_number || '')}</small>` : ''}</td><td>${repBadge(r.state)}</td><td>${r.paid_box ? esc(r.paid_box) : '—'}</td>
@@ -101,6 +101,7 @@ export async function filePanel(body, c) {
     try { await saveFile(c.id, { risk_flags: nf, risk_notes: body.querySelector('#frn').value.trim() || null }); toast(`Risk flags saved — ${points(nf)} complexity point(s)`); rerender(); } catch (e) { fail(e); }
   };
   body.querySelector('#addRep').onclick = () => repModal(c, null, cases || [], rerender);
+  body.querySelector('#fill5476')?.addEventListener('click', async () => (await import('./ircc-fill.js')).startImm5476(c.id, (cases || [])[0]?.id || null));
   body.querySelectorAll('[data-rep]').forEach((b) => (b.onclick = () => repModal(c, reps.find((r) => r.id === b.dataset.rep), cases || [], rerender)));
   body.querySelector('#fclLetter')?.addEventListener('click', async () => (await import('./agreements.js')).newAgreement({ contactId: c.id, type: 'termination' }));
   wireClose();
