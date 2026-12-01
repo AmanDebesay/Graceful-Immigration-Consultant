@@ -1,4 +1,4 @@
-// AI Intake (owner only): drop a file or paste an email; Claude proposes what to do with it in the dashboard —
+// AI Intake (owner only): drop, choose or paste (Ctrl+V) files — any number up to 10 — or paste an email; Claude proposes what to do with it in the dashboard —
 // which client and case, a note, tasks, IRCC deadlines, case or client details, where to save the file — and nothing
 // happens until the owner approves each action here. Approved actions use the normal tables, permissions and IRCC checks.
 import { db, state, esc, icon, toast, fail, callFn, fmtDate } from '../core.js';
@@ -17,34 +17,61 @@ export async function render(el) {
   const [{ data: clients }, { data: cases }] = await Promise.all([
     db.from('contacts').select('id, full_name').order('full_name').limit(2000),
     db.from('cases').select('id, contact_id, case_number, title, application_type').order('created_at', { ascending: false }).limit(3000)]);
-  let file = null, res = null;
+  let files = [], res = null;   // files: { file (the original, for saving), id }
   el.innerHTML = `${CSS}<div class="ai-head"><span class="ai-badge">${icon('sparkle')} AI Intake</span><h2>Drop it here: the assistant files it</h2>
-      <p>A client email, an IRCC letter or a client document. The assistant reads it, finds the client and case, and proposes notes, tasks, deadlines and updates. <b>Nothing changes until you approve.</b></p></div>
+      <p>Client emails, IRCC letters, client documents: several at once. The assistant reads them, finds the client and case, and proposes notes, tasks, deadlines and updates. <b>Nothing changes until you approve.</b></p></div>
     <div class="ai-in card"><div class="card-b">
-      <label class="ai-drop" id="drop"><input type="file" id="f" hidden accept=".pdf,image/*,.txt,.eml">${icon('upload')}<b id="fName">Drop a PDF, photo or .eml email, or click to choose</b><small>Up to 12 MB</small></label>
-      <div class="field" style="margin-top:12px"><label>…or paste an email or message</label><textarea class="input" id="t" rows="6" placeholder="Paste the client's email or WhatsApp message, including who it is from"></textarea></div>
+      <label class="ai-drop" id="drop"><input type="file" id="f" hidden multiple>${icon('upload')}<b>Drop files here, click to choose, or paste (Ctrl+V) a screenshot</b>
+        <small>Up to 10 files · PDF, photos, Word, Excel, emails (.eml), text · 20 MB together</small></label>
+      <div class="ai-files" id="list"></div>
+      <div class="field" style="margin-top:12px"><label>…and/or paste an email or message</label><textarea class="input" id="t" rows="5" placeholder="Paste the client's email or WhatsApp message, including who it is from"></textarea></div>
       <div class="ai-row"><div class="field" style="flex:1;margin:0"><label>About client <small class="dk-muted">optional: leave empty and the assistant finds them</small></label>
         <select class="input" id="who"><option value="">Let the assistant find the client</option>${(clients || []).map((c) => `<option value="${c.id}">${esc(c.full_name)}</option>`).join('')}</select></div>
         <button class="btn btn-gold" id="go">${icon('sparkle')} Read it</button></div>
       <p class="dk-muted ai-priv">${icon('lock')} Only you can use this. The content is sent to the AI service (Anthropic) to read it and is not stored by the dashboard.</p></div></div>
     <div id="out"></div>`;
   const $ = (q) => el.querySelector(q);
-  const pick = (f) => { file = f || null; $('#fName').textContent = file ? `${file.name} · ${Math.round(file.size / 1024)} KB` : 'Drop a PDF, photo or .eml email, or click to choose'; };
-  $('#f').onchange = (e) => pick(e.target.files[0]);
+  const showFiles = () => {
+    $('#list').innerHTML = files.map((x, n) => `<span class="ai-chip"><b>${n + 1}</b>${esc(x.file.name)}<small>${x.file.size > 1048576 ? (x.file.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(x.file.size / 1024)) + ' KB'}</small>
+      <button type="button" data-rmf="${n}" title="Remove">${icon('x')}</button></span>`).join('');
+    $('#list').querySelectorAll('[data-rmf]').forEach((b) => (b.onclick = () => { files.splice(+b.dataset.rmf, 1); showFiles(); }));
+  };
+  const add = (list) => {
+    for (const f of list) {
+      if (files.length >= 10) { fail(new Error('Up to 10 files at a time.')); break; }
+      const bad = unsupported(f); if (bad) { fail(new Error(`${f.name}: ${bad}`)); continue; }
+      files.push({ file: f });
+    }
+    showFiles();
+  };
+  $('#f').onchange = (e) => { add([...e.target.files]); e.target.value = ''; };
   const drop = $('#drop');
   drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('on'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('on'));
-  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('on'); pick(e.dataTransfer.files[0]); });
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('on'); add([...e.dataTransfer.files]); });
+  // Paste screenshots or copied files anywhere on the page (text pasted into the box stays text)
+  const onPaste = (e) => {
+    if (!el.isConnected) return window.removeEventListener('paste', onPaste);
+    const got = [...(e.clipboardData?.files || [])];
+    if (!got.length) return;
+    e.preventDefault();
+    add(got.map((f, n) => (f.name && f.name !== 'image.png' ? f : new File([f], `Pasted image ${files.length + n + 1}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }))));
+    toast(`${got.length} pasted file${got.length > 1 ? 's' : ''} added`);
+  };
+  window.addEventListener('paste', onPaste);
 
   $('#go').onclick = async (e) => {
     const b = e.currentTarget, text = $('#t').value.trim();
-    if (!file && !text) return fail(new Error('Add a file or paste an email first.'));
-    if (file && file.size > 12 * 1024 * 1024) return fail(new Error('The file is too large (12 MB at most).'));
-    b.disabled = true; b.innerHTML = '<span class="spin" style="width:16px;height:16px;border-width:2px;margin:0"></span> Reading…';
+    if (!files.length && !text) return fail(new Error('Add a file or paste an email first.'));
+    b.disabled = true; b.innerHTML = '<span class="spin" style="width:16px;height:16px;border-width:2px;margin:0"></span> Preparing files…';
     $('#out').innerHTML = '';
     try {
-      const data = file ? await b64(file) : null;
-      res = await callFn('ai-intake', { text, contact_id: $('#who').value || undefined, file: file ? { name: file.name, mime: file.type || (/\.eml$/i.test(file.name) ? 'message/rfc822' : ''), data } : undefined });
+      const prepared = [];
+      for (const x of files) prepared.push(await prepare(x.file));
+      const size = prepared.reduce((t, x) => t + (x.data ? x.data.length * 0.75 : x.text.length), 0);
+      if (size > 20 * 1024 * 1024) throw new Error('The files are too large together (20 MB at most). Send fewer at a time.');
+      b.innerHTML = '<span class="spin" style="width:16px;height:16px;border-width:2px;margin:0"></span> Reading…';
+      res = await callFn('ai-intake', { text, contact_id: $('#who').value || undefined, files: prepared });
       res.actions = (res.actions || []).map((a, i) => ({ ...a, i, state: 'open' }));
       if ($('#who').value && !res.contact_id) res.contact_id = $('#who').value;
       draw();
@@ -63,7 +90,8 @@ export async function render(el) {
           <select class="input" data-a="${a.i}" data-k="owner">${[['us', 'We must act'], ['client', 'The client must act'], ['ircc', 'Waiting for IRCC']].map(([k, l]) => `<option value="${k}" ${k === (a.owner || 'us') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
       if (a.type === 'case_update') return fieldRows(a.case_fields, CASE_F, 'case_fields', a.i) || '<small class="dk-muted">Nothing to change.</small>';
       if (a.type === 'contact_update') return fieldRows(a.contact_fields, CONTACT_F, 'contact_fields', a.i) || '<small class="dk-muted">Nothing to change.</small>';
-      if (a.type === 'save_document') return file ? `<div class="ai-two"><input class="input" data-a="${a.i}" data-k="doc_name" value="${esc(a.doc_name || file.name)}"><select class="input" data-a="${a.i}" data-k="doc_category">${Object.entries(CAT).map(([k, l]) => `<option value="${k}" ${k === (a.doc_category || 'documents') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      if (a.type === 'save_document') return files.length ? `<select class="input" data-a="${a.i}" data-k="file">${files.map((x, n) => `<option value="${n + 1}" ${n + 1 === +(a.file || 1) ? 'selected' : ''}>File ${n + 1}: ${esc(x.file.name)}</option>`).join('')}</select>
+        <div class="ai-two"><input class="input" data-a="${a.i}" data-k="doc_name" value="${esc(a.doc_name || files[(+(a.file || 1)) - 1]?.file.name || '')}"><select class="input" data-a="${a.i}" data-k="doc_category">${Object.entries(CAT).map(([k, l]) => `<option value="${k}" ${k === (a.doc_category || 'documents') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         <input class="input" data-a="${a.i}" data-k="doc_type" value="${esc(a.doc_type || '')}" placeholder="What it is, e.g. Biometrics instruction letter">` : '<small class="dk-muted">Only for uploaded files.</small>';
       return '';
     };
@@ -108,9 +136,12 @@ export async function render(el) {
         if (!Object.keys(f).length) throw new Error('Nothing to change.');
         r = await db.from('contacts').update(f).eq('id', cid);
       } else if (a.type === 'save_document') {
-        if (!file) throw new Error('There is no uploaded file to save.');
+        const src = files[(+(a.file || 1)) - 1]?.file;
+        if (!src) throw new Error('Choose which file to save.');
         const { uploadFile } = await import('../files.js');
-        const named = new File([file], (a.doc_name || file.name).replace(/[\\/:*?"<>|]+/g, ' ').trim() || file.name, { type: file.type });
+        // the original file, as you uploaded it, under the proposed name (keeping its extension)
+        const ext = (src.name.match(/\.[A-Za-z0-9]{1,6}$/) || [''])[0], nm = (a.doc_name || src.name).replace(/[\\/:*?"<>|]+/g, ' ').trim() || src.name;
+        const named = new File([src], /\.[A-Za-z0-9]{1,6}$/.test(nm) ? nm : nm + ext, { type: src.type });
         await uploadFile(named, { contactId: cid, category: a.doc_category || 'documents', docType: a.doc_type || null, caseId: kid });
       }
       if (r?.error) throw r.error;
@@ -120,6 +151,48 @@ export async function render(el) {
   }
 }
 
+// What the AI cannot read at all (everything else is read directly or turned into text first)
+function unsupported(f) {
+  const n = f.name.toLowerCase();
+  if (/\.msg$/.test(n)) return 'Outlook .msg files can\u2019t be read. In Outlook, use File \u203a Save As \u203a PDF, or drag the email to your desktop as .eml, or copy and paste its text.';
+  if (/\.(heic|heif)$/.test(n) || /heic|heif/.test(f.type)) return 'iPhone HEIC photos can\u2019t be read in the browser. Send it as JPG (on the iPhone: Settings \u203a Camera \u203a Formats \u203a Most Compatible), or take a screenshot.';
+  if (/\.doc$/.test(n)) return 'old Word .doc files can\u2019t be read. Save it as .docx or PDF first.';
+  if (/\.(zip|rar|7z)$/.test(n)) return 'unzip it and add the files inside.';
+  if (/\.(mp4|mov|avi|mp3|wav|m4a)$/.test(n)) return 'audio and video can\u2019t be read. Add a written summary instead.';
+  return '';
+}
+const libs = {};
+const loadLib = (src, name) => (libs[src] = libs[src] || new Promise((ok, no) => { if (window[name]) return ok(window[name]); const sc = document.createElement('script'); sc.src = src; sc.onload = () => ok(window[name]); sc.onerror = () => no(new Error('Could not load the file reader. Check the internet connection.')); document.head.appendChild(sc); }));
+const TEXTY = /\.(txt|csv|tsv|eml|html?|json|md|xml|rtf|log|vcf|ics)$/i;
+/** → { name, mime, data } (PDF/photo, base64) or { name, mime, text } (Word, Excel, emails, text) */
+async function prepare(f) {
+  const n = f.name, t = f.type || '';
+  if (t === 'application/pdf' || /\.pdf$/i.test(n)) return { name: n, mime: 'application/pdf', data: await b64(f) };
+  if (/\.docx$/i.test(n) || t.includes('wordprocessingml')) {
+    const m = await loadLib('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js', 'mammoth');
+    const r = await m.extractRawText({ arrayBuffer: await f.arrayBuffer() });
+    return { name: n, mime: 'text/plain', text: `[Word document: ${n}]\n${r.value}` };
+  }
+  if (/\.(xlsx|xls|ods)$/i.test(n) || /spreadsheet|ms-excel/.test(t)) {
+    const X = await loadLib('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', 'XLSX');
+    const wb = X.read(await f.arrayBuffer(), { type: 'array' });
+    return { name: n, mime: 'text/plain', text: `[Spreadsheet: ${n}]\n` + wb.SheetNames.map((s) => `--- Sheet: ${s} ---\n${X.utils.sheet_to_csv(wb.Sheets[s])}`).join('\n') };
+  }
+  if (TEXTY.test(n) || t.startsWith('text/') || t === 'message/rfc822' || t === 'application/json') return { name: n, mime: 'text/plain', text: (await f.text()).slice(0, 200000) };
+  if (t.startsWith('image/') || /\.(jpe?g|png|gif|webp|bmp|tiff?|avif)$/i.test(n)) {
+    if (/^image\/(jpeg|png|webp|gif)$/.test(t) && f.size <= 3.5 * 1024 * 1024) return { name: n, mime: t, data: await b64(f) };
+    // big or unusual photos: shrink to a clear JPG the AI can read (the original is what gets saved)
+    let bmp; try { bmp = await createImageBitmap(f); } catch (e) { throw new Error(`${n}: this picture format can't be opened. Save it as JPG or PNG.`); }
+    const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return { name: n, mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
+  }
+  // anything else: try it as text, otherwise ask for a PDF
+  const txt = await f.text();
+  if (txt && !/[\u0000-\u0008\u000E-\u001F]/.test(txt.slice(0, 2000))) return { name: n, mime: 'text/plain', text: txt.slice(0, 200000) };
+  throw new Error(`${n}: this kind of file can't be read. Save it as PDF and add it again.`);
+}
+
 const b64 = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => no(new Error('Could not read the file.')); r.readAsDataURL(f); });
 
 const CSS = `<style>
@@ -127,6 +200,10 @@ const CSS = `<style>
 .ai-badge{display:inline-flex;gap:6px;align-items:center;font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#F2C462}.ai-badge svg{width:15px;height:15px}
 .ai-drop{display:flex;flex-direction:column;align-items:center;gap:4px;border:2px dashed #D9CBA8;border-radius:14px;padding:22px;cursor:pointer;background:#FFFCF4;color:#0B2A5C;text-align:center}
 .ai-drop.on{border-color:#0B2A5C;background:#EEF2F8}.ai-drop svg{width:24px;height:24px;color:#B8861F}.ai-drop small{color:#667085}
+.ai-files{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.ai-files:empty{display:none}
+.ai-chip{display:inline-flex;gap:6px;align-items:center;background:#fff;border:1px solid #E4DAC6;border-radius:99px;padding:4px 6px 4px 4px;font-size:12.5px;color:#1C2333;max-width:100%}
+.ai-chip b{width:20px;height:20px;border-radius:50%;background:#0B2A5C;color:#fff;font-size:11px;display:grid;place-items:center;flex:none}
+.ai-chip small{color:#667085}.ai-chip button{border:0;background:none;color:#98A2B3;cursor:pointer;padding:2px;display:grid}.ai-chip button svg{width:13px;height:13px}.ai-chip button:hover{color:#B42318}
 .ai-row{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-top:6px}.ai-priv{display:flex;gap:6px;align-items:center;font-size:12px;margin:10px 0 0}.ai-priv svg{width:13px;height:13px}
 .ai-res{margin-top:16px}.ai-sum{display:flex;gap:10px;align-items:flex-start;margin-bottom:10px}.ai-sum p{margin:0;font-size:14.5px;color:#1C2333}
 .ai-bar{display:flex;align-items:center;gap:10px;margin:16px 0 10px;color:#fff}.ai-bar .grow{flex:1}

@@ -9,7 +9,7 @@ import Anthropic from "npm:@anthropic-ai/sdk";
 import { adminClient, callerProfile, corsHeaders, json } from "../_shared/common.ts";
 
 const MODEL = Deno.env.get("AI_STAFF_MODEL") ?? "claude-opus-5-5";
-const MAX = 12 * 1024 * 1024;
+const MAX = 20 * 1024 * 1024, MAX_FILES = 10;   // all files together (the browser shrinks large photos first)
 const DL_KINDS = ["ircc_letter", "medical", "biometrics", "passport", "imm5744", "status_check", "court", "internal", "agreement_end", "other"];
 const DOC_CATS = ["documents", "forms", "correspondence", "decisions", "agreements", "representative"];
 
@@ -68,9 +68,10 @@ const schema = {
     actions: {
       type: "array", items: {
         type: "object", additionalProperties: false,
-        required: ["type", "why", "text", "date", "deadline_kind", "owner", "priority", "case_fields", "contact_fields", "doc_category", "doc_type", "doc_name"],
+        required: ["type", "file", "why", "text", "date", "deadline_kind", "owner", "priority", "case_fields", "contact_fields", "doc_category", "doc_type", "doc_name"],
         properties: {
           type: { type: "string", enum: ["note", "task", "deadline", "case_update", "contact_update", "save_document"] },
+          file: { type: "integer", description: "save_document: the number of the file to save (1, 2, …); otherwise 0" },
           why: S("Short reason, quoting the part of the file it comes from"),
           text: S("note: the note text. task: the task title. deadline: the deadline title. Otherwise \"\""),
           date: S("task due date or deadline date as YYYY-MM-DD, or \"\""),
@@ -105,6 +106,8 @@ Rules:
 - Client documents (passport, police certificate, marriage certificate…): save_document in "documents" with a clear doc_type; contact_update for a date of birth or
   citizenship shown on an ID; a deadline (kind passport) for a passport expiry date.
 - Receipts and bills: kind "receipt", no actions (they go through Expense Receipts).
+- Several files: they are numbered File 1, File 2…; propose one save_document per file worth keeping, with its number in "file".
+  Use "kind" for the main item. Files can be converted text of Word or Excel documents: treat them as the documents they came from.
 - IRCC number rules: UCI is 8 or 10 digits (0000-0000 or 00-0000-0000). Private refugee sponsorship application numbers are G + 9 digits (from ROC-O);
   family class usually F + 9 digits; Express Entry / economic E; visitor V; study S; work W; citizenship C.
 - Notes are kept on the client file: write them in plain professional English, short.`;
@@ -144,16 +147,19 @@ Deno.serve(async (req) => {
   }
 
   const text = String(body.text ?? "").slice(0, 60000).trim();
-  const file = body.file as { name?: string; mime?: string; data?: string } | undefined;
-  if (!text && !file?.data) return json(req, { error: "Add a file or paste an email." }, 400);
+  // Files: PDFs and photos as they are; Word, Excel, emails and other text already turned into text by the browser
+  const files = (Array.isArray(body.files) ? body.files : body.file ? [body.file] : []).slice(0, MAX_FILES) as { name?: string; mime?: string; data?: string; text?: string }[];
+  if (!text && !files.length) return json(req, { error: "Add a file or paste an email." }, 400);
+  const total = files.reduce((t, f) => t + String(f.data ?? "").length * 0.75 + String(f.text ?? "").length, 0);
+  if (total > MAX) return json(req, { error: "The files are too large together (20 MB at most). Send fewer at a time." }, 400);
   const blocks: any[] = [];
-  if (file?.data) {
-    const mime = String(file.mime || ""), size = Math.floor(String(file.data).length * 0.75);
-    if (size > MAX) return json(req, { error: "The file is too large (12 MB at most)." }, 400);
-    if (mime === "application/pdf") blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: file.data } });
-    else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) blocks.push({ type: "image", source: { type: "base64", media_type: mime, data: file.data } });
-    else if (/^text\/|message\/rfc822/.test(mime) || /\.(txt|eml)$/i.test(file.name || "")) blocks.push({ type: "document", source: { type: "text", media_type: "text/plain", data: new TextDecoder().decode(Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0))) } });
-    else return json(req, { error: "Upload a PDF, a photo (JPG, PNG) or a text/.eml email, or paste the email text." }, 400);
+  for (const [n, f] of files.entries()) {
+    const mime = String(f.mime || ""), label = `File ${n + 1}: ${String(f.name || "unnamed").slice(0, 120)}`;
+    blocks.push({ type: "text", text: label });
+    if (typeof f.text === "string") blocks.push({ type: "document", source: { type: "text", media_type: "text/plain", data: f.text.slice(0, 200000) }, title: label });
+    else if (mime === "application/pdf") blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: f.data }, title: label });
+    else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) blocks.push({ type: "image", source: { type: "base64", media_type: mime, data: f.data } });
+    else return json(req, { error: `${f.name || "A file"}: this kind of file can't be read. Save it as PDF or JPG and try again.` }, 400);
   }
 
   // What the dashboard knows, so Claude can match the client and case
@@ -165,7 +171,7 @@ Deno.serve(async (req) => {
   const hint = body.contact_id ? `\nThe RCIC says this is about client id ${String(body.contact_id).slice(0, 40)}.` : "";
   const ctx = `Today: ${today} (Alberta).${hint}\n\nClients (id | name | email | phone | citizenship | stage):\n${(cs ?? []).map((c: any) => `${c.id} | ${c.full_name} | ${c.email ?? ""} | ${c.phone ?? ""} | ${c.citizenship ?? ""} | ${c.stage}`).join("\n")}
 \nCases (id | client id | number | type | title | status | UCI | application no. | visa office):\n${(ks ?? []).map((k: any) => `${k.id} | ${k.contact_id} | ${k.case_number} | ${k.application_type ?? ""} | ${k.title ?? ""} | ${k.status} | ${k.uci ?? ""} | ${k.ircc_file_number ?? ""} | ${k.visa_office ?? ""}`).join("\n")}`;
-  blocks.push({ type: "text", text: `${ctx}\n\n${text ? `Pasted email / text:\n"""\n${text}\n"""\n\n` : ""}${file?.name ? `File name: ${file.name}\n` : ""}Read it and propose the dashboard actions.` });
+  blocks.push({ type: "text", text: `${ctx}\n\n${text ? `Pasted email / text:\n"""\n${text}\n"""\n\n` : ""}${files.length ? `${files.length} file(s) are attached above.\n` : ""}Read it and propose the dashboard actions.` });
 
   const client = new Anthropic();
   let msg;
