@@ -170,13 +170,9 @@ async function editor(el, id) {
       <div class="vs-side">
         <div class="card"><div class="card-h"><h3>${icon('chat')} Comments &amp; questions</h3><small class="dk-muted">${W ? 'Your marketing person can ask here; you are notified' : 'Ask anything about this video; the owner is notified'}</small></div><div class="card-b" id="dcBox"></div></div>
         <div class="card" style="margin-top:14px"><div class="card-h" style="flex-wrap:wrap;gap:8px"><h3>${icon('folder')} Files</h3>
+          <div class="seg vs-view" title="How to show the files"><button data-view="sec">${icon('layers')} Sections</button><button data-view="who">${icon('folder')} Folders</button></div>
           <div class="vs-sum">${Object.entries(SEC).map(([k, x]) => `<a href="javascript:void 0" data-go="${k}"><i class="vs-dot ${k}"></i>${x.t} <b>${M.filter((m) => secOf(m) === k).length}</b></a>`).join('')}</div></div>
-          <div class="card-b vs-secs">${Object.entries(SEC).map(([k, x]) => { const fs = M.filter((m) => secOf(m) === k);
-            return `<section class="vs-sec ${k}" id="sec-${k}" data-sec="${k}"><div class="vs-sec-h"><span class="vs-sec-i">${icon(x.ic)}</span><div><b>${x.t}</b><small>${x.d}</small></div><em>${fs.length} file${fs.length === 1 ? '' : 's'}</em>
-                ${canPut(k) ? `<label class="btn btn-sm btn-gold">${icon('plus')} Add files<input type="file" data-up="${k}" multiple hidden accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.ppt,.pptx,.zip,.srt,.psd,.ai"></label>` : ''}</div>
-              <div class="vs-upl" data-prog="${k}"></div>
-              ${fs.length ? `<div class="vf-grid">${fs.map((m) => tile(m, k)).join('')}</div>`
-                : `<div class="vs-empty">${canPut(k) ? `${icon('upload')}<b>Drag &amp; drop files here, or use Add files</b><small>${k === 'final' && !W ? 'Put the finished video here · ' : ''}up to 2 GB per file · videos, pictures, audio, PDF</small>` : 'Nothing here yet.'}</div>`}</section>`; }).join('')}</div></div></div></div></div>`;
+          <div class="card-b vs-secs" id="fbox"></div></div></div></div></div>`;
   const $ = (q) => el.querySelector(q), prev = $('#prev');
   dcThread($('#dcBox'), 'script', id);
   const paint = () => {
@@ -274,23 +270,35 @@ async function editor(el, id) {
     }
     toast(`Saved in ${SEC[sec].t}`); reload();
   };
-  el.querySelectorAll('[data-up]').forEach((inp) => (inp.onchange = (e) => { if (e.target.files.length) up([...e.target.files], inp.dataset.up); }));
-  el.querySelectorAll('.vs-sec').forEach((sec) => {
-    if (!canPut(sec.dataset.sec)) return;
-    sec.addEventListener('dragover', (e) => { e.preventDefault(); sec.classList.add('on'); });
-    sec.addEventListener('dragleave', (e) => { if (!sec.contains(e.relatedTarget)) sec.classList.remove('on'); });
-    sec.addEventListener('drop', (e) => { e.preventDefault(); sec.classList.remove('on'); if (e.dataTransfer.files.length) up([...e.dataTransfer.files], sec.dataset.sec); });
-  });
-  el.querySelectorAll('[data-go]').forEach((a) => (a.onclick = () => $(`#sec-${a.dataset.go}`).scrollIntoView({ behavior: 'smooth', block: 'center' })));
+  // The files card: by section (where uploads go) or as folders, one per person who uploaded
+  let view = (() => { try { return localStorage.getItem('gi_vs_view') || 'sec'; } catch (e) { return 'sec'; } })(), who = null;
+  const drawFiles = () => {
+    const box = $('#fbox');
+    el.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+    $('.vs-sum').hidden = view !== 'sec';
+    box.innerHTML = view === 'sec' ? sectionsHtml(M, W) : who === null ? foldersHtml(M) : folderHtml(M, who);
+    box.querySelectorAll('[data-up]').forEach((inp) => (inp.onchange = (e) => { if (e.target.files.length) up([...e.target.files], inp.dataset.up); }));
+    box.querySelectorAll('.vs-sec').forEach((sec) => {
+      if (!canPut(sec.dataset.sec)) return;
+      sec.addEventListener('dragover', (e) => { e.preventDefault(); sec.classList.add('on'); });
+      sec.addEventListener('dragleave', (e) => { if (!sec.contains(e.relatedTarget)) sec.classList.remove('on'); });
+      sec.addEventListener('drop', (e) => { e.preventDefault(); sec.classList.remove('on'); if (e.dataTransfer.files.length) up([...e.dataTransfer.files], sec.dataset.sec); });
+    });
+    paintThumbs();
+  };
+  el.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; who = null; try { localStorage.setItem('gi_vs_view', view); } catch (e) { /* private window */ } drawFiles(); }));
+  el.querySelectorAll('[data-go]').forEach((a) => (a.onclick = () => $(`#sec-${a.dataset.go}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })));
   // Short-lived OneDrive links (about an hour), asked for once per file while the page is open
   const links = {}, link = (mid) => (links[mid] ||= callFn('marketing-files', { action: 'open', id: mid }).catch((err) => { delete links[mid]; throw err; }));
-  const byId = (mid) => M.find((m) => m.id === mid), order = Object.keys(SEC).flatMap((k) => M.filter((m) => secOf(m) === k));
+  const byId = (mid) => M.find((m) => m.id === mid);
   const download = async (m) => { const r = await link(m.id); const a = document.createElement('a'); a.href = r.url; a.download = m.name; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); };
-  $('.vs-secs').addEventListener('click', async (e) => {
+  $('#fbox').addEventListener('click', async (e) => {
+    const f = e.target.closest('[data-fo],[data-back]');
+    if (f) { who = f.dataset.back !== undefined ? null : f.dataset.fo; drawFiles(); return; }
     const b = e.target.closest('[data-pv],[data-dl],[data-od],[data-to],[data-rm]'); if (!b) return;
     b.closest('details')?.removeAttribute('open');
     const m = byId(b.dataset.pv || b.dataset.dl || b.dataset.od || b.dataset.mvid || b.dataset.rm); if (!m) return;
-    if (b.dataset.pv) return viewer(order, order.indexOf(m), { link, download, thumbs });
+    if (b.dataset.pv) { const order = [...$('#fbox').querySelectorAll('.vs-th[data-pv]')].map((x) => byId(x.dataset.pv)); return viewer(order, order.indexOf(m), { link, download, thumbs }); }
     if (b.dataset.dl) { b.disabled = true; try { await download(m); } catch (err) { fail(err); } b.disabled = false; return; }
     if (b.dataset.od) { const w = window.open('about:blank', '_blank'); try { const r = await link(m.id); if (w) w.location = r.web_url || r.url; } catch (err) { w?.close(); fail(err); } return; }
     if (b.dataset.to) { try { await callFn('marketing-files', { action: 'move', id: m.id, section: b.dataset.to }); toast(`Moved to ${SEC[b.dataset.to].t}`); reload(); } catch (err) { fail(err); } return; }
@@ -301,11 +309,16 @@ async function editor(el, id) {
   el.addEventListener('click', (e) => el.querySelectorAll('details.vs-more[open]').forEach((d) => { if (!d.contains(e.target)) d.removeAttribute('open'); }));
   // Preview pictures and video length from OneDrive (the icon stays if there is none)
   let thumbs = {};
-  if (M.some((m) => /^(image|video)/.test(m.mime))) callFn('marketing-files', { action: 'thumbs', script_id: id }).then((t) => {
-    thumbs = Object.fromEntries(Object.entries(t || {}).map(([k, v]) => [k, typeof v === 'string' ? { t: v } : v]));
+  function paintThumbs() {
     el.querySelectorAll('[data-thumb]').forEach((b) => { const x = thumbs[b.dataset.thumb]; if (!x) return;
       if (x.t) { b.style.backgroundImage = `url("${x.t}")`; b.classList.add('has'); }
       const d = b.querySelector('.vs-dur'); if (d && x.d) { d.textContent = dur(x.d / 1000); d.hidden = false; } });
+    el.querySelectorAll('[data-fthumb]').forEach((b) => { const x = thumbs[b.dataset.fthumb]; if (x?.t) b.style.backgroundImage = `url("${x.t}")`; });
+  }
+  drawFiles();
+  if (M.some((m) => /^(image|video)/.test(m.mime))) callFn('marketing-files', { action: 'thumbs', script_id: id }).then((t) => {
+    thumbs = Object.fromEntries(Object.entries(t || {}).map(([k, v]) => [k, typeof v === 'string' ? { t: v } : v]));
+    paintThumbs();
   }).catch(() => {});
 }
 
@@ -382,10 +395,39 @@ function viewer(list, at, { link, download, thumbs }) {
   show();
 }
 
-function tile(m, k) {
+const UPL = 'image/*,video/*,audio/*,.pdf,.doc,.docx,.ppt,.pptx,.zip,.srt,.psd,.ai';
+function sectionsHtml(M, W) {
+  return Object.entries(SEC).map(([k, x]) => { const fs = M.filter((m) => secOf(m) === k);
+    return `<section class="vs-sec ${k}" id="sec-${k}" data-sec="${k}"><div class="vs-sec-h"><span class="vs-sec-i">${icon(x.ic)}</span><div><b>${x.t}</b><small>${x.d}</small></div><em>${fs.length} file${fs.length === 1 ? '' : 's'}</em>
+        ${canPut(k) ? `<label class="btn btn-sm btn-gold">${icon('plus')} Add files<input type="file" data-up="${k}" multiple hidden accept="${UPL}"></label>` : ''}</div>
+      <div class="vs-upl" data-prog="${k}"></div>
+      ${fs.length ? `<div class="vf-grid">${fs.map((m) => tile(m, k)).join('')}</div>`
+        : `<div class="vs-empty">${canPut(k) ? `${icon('upload')}<b>Drag &amp; drop files here, or use Add files</b><small>${k === 'final' && !W ? 'Put the finished video here · ' : ''}up to 2 GB per file · videos, pictures, audio, PDF</small>` : 'Nothing here yet.'}</div>`}</section>`; }).join('');
+}
+// One folder per person who uploaded, newest activity first
+const people = (M) => [...new Set(M.map((m) => m.uploaded_by || ''))].map((u) => { const fs = M.filter((m) => (m.uploaded_by || '') === u).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  return { u, fs, last: fs[0]?.created_at, size: fs.reduce((t, m) => t + (+m.size || 0), 0) }; }).sort((a, b) => String(b.last).localeCompare(String(a.last)));
+const roleName = (u) => { const r = state.staff.find((x) => x.id === u)?.role; return r ? r[0].toUpperCase() + r.slice(1).replace(/_/g, ' ') : ''; };
+function foldersHtml(M) {
+  const ps = people(M);
+  if (!ps.length) return `<div class="vs-empty">${icon('folder')}<b>No files yet</b><small>Each person who adds files gets a folder here.</small></div>`;
+  return `<div class="vf-folders">${ps.map(({ u, fs, last, size }) => { const pic = fs.find((m) => /^(image|video)/.test(m.mime));
+    return `<button class="vf-folder" data-fo="${esc(u)}"><span class="vf-fic">${pic ? `<i class="vf-peek" data-fthumb="${pic.id}"></i>` : ''}<span class="vs-av">${u ? initials(u) : '?'}</span></span>
+      <span class="vf-fb"><b>${esc(staffName(u) || 'Someone')}</b><small>${esc(roleName(u))}${roleName(u) ? ' · ' : ''}${fs.length} file${fs.length === 1 ? '' : 's'} · ${fsize(size) || '0 KB'}</small>
+        <small>Last added ${timeAgo(last)}</small>
+        <span class="vf-fs">${Object.keys(SEC).map((k) => { const n = fs.filter((m) => secOf(m) === k).length; return n ? `<span title="${SEC[k].t}"><i class="vs-dot ${k}"></i>${n}</span>` : ''; }).join('')}</span></span></button>`; }).join('')}</div>`;
+}
+function folderHtml(M, u) {
+  const p = people(M).find((x) => x.u === u) || { fs: [], size: 0 };
+  return `<div class="vf-crumb"><button class="btn btn-sm" data-back>${icon('arrowL')} All folders</button><span>${icon('folder')} <b>${esc(staffName(u) || 'Someone')}</b></span><em>${p.fs.length} file${p.fs.length === 1 ? '' : 's'} · ${fsize(p.size) || '0 KB'}</em></div>
+    ${p.fs.length ? `<div class="vf-grid">${p.fs.map((m) => tile(m, secOf(m), true)).join('')}</div>` : '<div class="vs-empty">Nothing here.</div>'}
+    <small class="dk-muted" style="display:block;margin-top:10px">To add files, switch to <b>Sections</b> and choose where they go.</small>`;
+}
+
+function tile(m, k, chip = false) {
   const kind = kindOf(m), mine = m.uploaded_by === state.profile.id, moves = Object.keys(SEC).filter((x) => x !== k && canPut(x) && (writer() || mine));
   return `<div class="vs-tile"><button class="vs-th ${kind}" data-pv="${m.id}" data-thumb="${m.id}" title="Preview">${icon(kind === 'vid' ? 'video' : kind === 'img' ? 'camera' : kind === 'aud' ? 'pulse' : 'file')}
-      ${kind === 'vid' || kind === 'aud' ? `<i class="vs-play">${SVG.play}</i>` : ''}<span class="vs-dur" hidden></span></button>
+      ${kind === 'vid' || kind === 'aud' ? `<i class="vs-play">${SVG.play}</i>` : ''}<span class="vs-dur" hidden></span>${chip ? `<span class="vf-chip ${k}">${SEC[k].t}</span>` : ''}</button>
     <div class="vs-tb"><b title="${esc(m.name)}">${esc(m.name)}</b><small><span class="vs-av" title="${esc(staffName(m.uploaded_by))}">${initials(m.uploaded_by)}</span>${ext(m) ? `<span class="vs-ext">${ext(m)}</span>` : ''}${fsize(m.size)} · ${timeAgo(m.created_at)}</small></div>
     <div class="vs-ta"><button data-pv="${m.id}">${SVG.eye}<span>Preview</span></button><button data-dl="${m.id}">${SVG.dl}<span>Download</span></button>
       <details class="vs-more"><summary title="More">${SVG.more}</summary><div>
@@ -428,6 +470,19 @@ const CSS = `<style>
 .vs-drop.on{border-color:#0B2A5C;background:#EEF2F8}.vs-drop svg{width:22px;height:22px;color:#B8861F}.vs-drop small{color:#667085}
 .vs-up{display:grid;grid-template-columns:minmax(0,1fr) 120px 80px;gap:8px;align-items:center;font-size:12.5px;margin-top:8px}.vs-up span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vs-up i{display:block;height:7px;border-radius:99px;background:#ECE4D3;overflow:hidden}.vs-up i b{display:block;height:100%;background:linear-gradient(90deg,#F2C462,#C9932E);transition:width .2s}
+.vs-view{margin-left:auto}.vs-view button{display:inline-flex;gap:5px;align-items:center}.vs-view svg{width:14px;height:14px}.vs-sum[hidden]{display:none}
+.vf-folders{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.vf-folder{display:flex;gap:12px;align-items:center;text-align:left;border:1px solid #EFE6D3;border-radius:14px;background:#fff;padding:12px;cursor:pointer;font:inherit;color:inherit;transition:box-shadow .15s,transform .15s}
+.vf-folder:hover{box-shadow:0 10px 24px rgba(16,24,40,.12);transform:translateY(-2px)}
+.vf-fic{position:relative;flex:none;width:74px;height:58px;border-radius:6px 10px 10px 10px;background:linear-gradient(180deg,#F6CF73,#E2AE45);box-shadow:inset 0 -6px 0 rgba(0,0,0,.06)}
+.vf-fic::before{content:'';position:absolute;left:0;top:-7px;width:30px;height:10px;border-radius:5px 5px 0 0;background:#E9B850}
+.vf-peek{position:absolute;inset:7px 7px 12px;border-radius:5px;background:#FFF8E8 center/cover no-repeat;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.vf-fic .vs-av{position:absolute;right:-6px;bottom:-6px;width:26px;height:26px;font-size:10.5px;border:2px solid #fff}
+.vf-fb{min-width:0;display:flex;flex-direction:column;gap:2px}.vf-fb b{color:#0B2A5C;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vf-fb small{color:#667085;font-size:12px}
+.vf-fs{display:flex;gap:8px;margin-top:3px;font-size:12px;font-weight:700;color:#344054}.vf-fs span{display:inline-flex;gap:4px;align-items:center}
+.vf-crumb{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:2px}.vf-crumb>span{display:inline-flex;gap:6px;align-items:center;color:#0B2A5C}.vf-crumb>span svg{width:16px;height:16px;color:#B8861F}
+.vf-crumb em{font-style:normal;font-size:12px;font-weight:700;color:#475467;background:#F2F4F7;border-radius:99px;padding:2px 9px}
+.vf-chip{position:absolute;left:7px;top:7px;font-size:10.5px;font-weight:700;border-radius:6px;padding:2px 7px;background:#0B2A5C;color:#fff}.vf-chip.work{background:#E2AE45;color:#3A2A05}.vf-chip.final{background:#12B76A}
 .vs-sum{display:flex;flex-wrap:wrap;gap:6px}.vs-sum a{display:inline-flex;gap:6px;align-items:center;font-size:12.5px;color:#344054;border:1px solid #E4DAC6;border-radius:99px;padding:4px 10px;background:#fff}.vs-sum b{color:#0B2A5C}
 .vs-dot{width:8px;height:8px;border-radius:50%;background:#0B2A5C}.vs-dot.work{background:#E2AE45}.vs-dot.final{background:#12B76A}
 .vs-secs{display:flex;flex-direction:column;gap:12px}

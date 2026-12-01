@@ -355,6 +355,7 @@ table.t{width:100%;border-collapse:collapse}
 .avatar.xl{width:96px;height:96px;font-size:30px}
 .photo-row{display:flex;gap:18px;align-items:center}
 .content{padding:8px 30px 48px;max-width:1500px}
+.content:has(.dk-hero){max-width:none}   /* the dashboard's cards stretch to fill wide screens */
 .card{border-color:#EFE9DD}
 .btn-gold{background:linear-gradient(135deg,#F6D88E,#E2AE45);border-color:#E2AE45;color:#0B2A5C}
 .dk-muted{color:var(--muted);font-size:13px}
