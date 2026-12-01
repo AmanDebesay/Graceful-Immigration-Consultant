@@ -122,16 +122,27 @@ export async function render(el) {
   let rows = [];
   async function draw() {
     el.querySelectorAll('#f button').forEach((b) => b.classList.toggle('on', b.dataset.k === filter));
-    let q = db.from('agreements').select('id, number, type, title, status, sent_at, viewed_at, client_signed_at, created_at, review_requested_at, reviewer_id, fee_basis:data->>fee_basis, contacts(full_name)').order('created_at', { ascending: false }).limit(500);
+    let q = db.from('agreements').select('id, number, type, title, status, sign_method, sent_at, viewed_at, client_signed_at, copy_sent_at, drive_item_id, created_at, review_requested_at, reviewer_id, fee_basis:data->>fee_basis, contacts(full_name)').order('created_at', { ascending: false }).limit(500);
     if (filter === 'out') q = q.in('status', ['sent', 'viewed']); else if (filter === 'review') q = q.eq('status', 'draft').not('review_requested_at', 'is', null); else if (filter !== 'all') q = q.eq('status', filter);
     rows = (await q).data || [];
-    el.querySelector('#list').innerHTML = rows.length ? `<table class="t"><thead><tr><th>No.</th><th>Agreement</th><th>Client</th><th>Status</th><th>Sent</th><th>Signed</th></tr></thead><tbody>
+    el.querySelector('#list').innerHTML = rows.length ? `<table class="t"><thead><tr><th>No.</th><th>Agreement</th><th>Client</th><th>Status</th><th>Progress</th><th>Signed</th></tr></thead><tbody>
       ${rows.map((a) => `<tr class="click" data-id="${a.id}"><td><b>${esc(a.number)}</b></td><td>${esc(AGR_TYPE[a.type])}${proBonoBadge(a.fee_basis)}</td><td>${esc(a.contacts?.full_name || '')}</td>
-        <td>${agrBadge(a.status)}${reviewBadge(a)}${a.review_requested_at && a.status === 'draft' ? `<br><small style="color:var(--muted)">for ${esc(staffName(a.reviewer_id))}</small>` : ''}</td><td>${a.sent_at ? timeAgo(a.sent_at) : '—'}</td><td>${a.client_signed_at ? fmtDate(a.client_signed_at) : '—'}</td></tr>`).join('')}</tbody></table>`
+        <td>${agrBadge(a.status)}${reviewBadge(a)}${a.review_requested_at && a.status === 'draft' ? `<br><small style="color:var(--muted)">for ${esc(staffName(a.reviewer_id))}</small>` : ''}</td><td>${progress(a)}</td><td>${a.client_signed_at ? fmtDate(a.client_signed_at) : '—'}</td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${icon('file')}<div>No agreements yet.</div></div>`;
     el.querySelectorAll('tr[data-id]').forEach((tr) => (tr.onclick = () => (location.hash = `#/agreements/${tr.dataset.id}`)));
   }
   el.querySelector('#csv').onclick = () => downloadCsv('agreements.csv', [['Number', 'Type', 'Fee arrangement', 'Client', 'Status', 'Sent', 'Signed'],
     ...rows.map((a) => [a.number, AGR_TYPE[a.type], a.fee_basis === 'pro_bono' ? 'Pro bono' : 'Paid', a.contacts?.full_name, a.status, a.sent_at, a.client_signed_at])]);
   draw();
+}
+
+// Where an agreement is in signing, in one line with five dots (sent, opened, signed, copy given, filed).
+function progress(a) {
+  if (!['sent', 'viewed', 'signed'].includes(a.status)) return '<span style="color:var(--muted)">—</span>';
+  const signed = a.status === 'signed', paper = a.sign_method === 'paper';
+  const dots = [!!a.sent_at, paper ? signed : !!a.viewed_at || signed, signed, !!a.copy_sent_at, !!a.drive_item_id];
+  const txt = !signed ? (paper ? 'Waiting for paper signatures' : a.viewed_at ? `Opened ${timeAgo(a.viewed_at)} · not signed` : `Sent ${timeAgo(a.sent_at)} · not opened`)
+    : !a.copy_sent_at ? 'Signed · copy not given yet' : !a.drive_item_id ? 'Signed · not saved to folder' : 'Complete';
+  const col = txt === 'Complete' ? '#067647' : signed ? '#9A6B00' : '#475467';
+  return `<span style="display:inline-flex;gap:3px;vertical-align:middle;margin-right:6px">${dots.map((d) => `<i style="width:8px;height:8px;border-radius:50%;background:${d ? '#12B76A' : '#D0C7B2'}"></i>`).join('')}</span><small style="color:${col}">${esc(txt)}</small>`;
 }

@@ -1,4 +1,4 @@
-import { db, state, can, esc, icon, fmtDateTime, rpc, callFn, toast, fail, modal, confirmBox, staffName } from '../core.js';
+import { db, state, can, esc, icon, fmtDateTime, timeAgo, rpc, callFn, toast, fail, modal, confirmBox, staffName } from '../core.js';
 import { render as renderDoc, requiredMissing, withSignatures, certificate, defaultTitles, LH_DEFAULTS } from '../agreement-templates.js';
 import { agrBadge, AGR_TYPE, PRO_BONO_REASON, proBonoBadge, isLetter } from './agreements.js';
 import { NE_REASON, CLOSE_KIND } from '../agreement-templates.js';
@@ -88,6 +88,42 @@ export function printDoc(html, title, banner = '') {
 
 const signLink = (token) => `${location.origin}${location.pathname.replace(/app\/?.*$/, '')}public/sign.html?t=${token}`;
 
+// Progress bar at the top of a sent or signed agreement: what has happened and the one thing to do next.
+const TR_CSS = `<style>
+.sx-panel{margin-bottom:14px}.sx-steps{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.sx-step{flex:1;min-width:120px;display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:12px;background:#F6F2E8;border:1px solid #EADFC8}
+.sx-step i{width:22px;height:22px;border-radius:50%;border:2px solid #C9BFA8;display:grid;place-items:center;background:#fff}.sx-step i svg{width:13px;height:13px}
+.sx-step.on{background:#ECFDF3;border-color:#ABEFC6}.sx-step.on i{background:#12B76A;border-color:#12B76A;color:#fff}
+.sx-step.cur{background:#FFF8E8;border-color:#E8C77A}.sx-step.cur i{border-color:#C9A24A}
+.sx-step b{font-size:13px;color:#0B2A5C}.sx-step small{font-size:11.5px;color:#667085}
+.sx-next{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13.5px;color:#344054}.sx-next .grow{flex:1}
+</style>`;
+function tracker(a, people, manage) {
+  if (!['sent', 'viewed', 'signed'].includes(a.status)) return '';
+  const f = (t) => (t ? new Date(t).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+  const signed = a.status === 'signed', paper = a.sign_method === 'paper', joint = people.length > 1;
+  const n = people.filter((x) => x.signed_at).length, last = people.map((x) => x.signed_at).filter(Boolean).sort().pop();
+  const who = joint ? 'the clients' : esc(a.contacts?.full_name?.split(' ')[0] || 'the client');
+  const steps = paper
+    ? [[!!a.sent_at, 'Printed for signing', f(a.sent_at)], [signed, 'Signed & scan uploaded', signed ? f(a.client_signed_at) : '']]
+    : [[!!a.sent_at, 'Signed by RCIC & sent', f(a.sent_at)], [!!a.viewed_at || signed, joint ? 'Opened by a client' : 'Opened by client', f(a.viewed_at)],
+      [signed, joint ? `All clients signed (${n}/${people.length})` : 'Client signed', signed ? f(last || a.client_signed_at) : joint && n ? `${n} of ${people.length} signed` : '']];
+  steps.push([!!a.copy_sent_at, 'Copy given to client', f(a.copy_sent_at)], [!!a.drive_item_id, 'Saved in client folder', a.drive_item_id ? 'OneDrive · 01 Agreements' : '']);
+  const cur = steps.findIndex((s) => !s[0]);
+  const bar = steps.map(([done, label, when], i) => `<div class="sx-step${done ? ' on' : i === cur ? ' cur' : ''}"><i>${done ? icon('check') : ''}</i><b>${label}</b><small>${when || (done ? '' : i === cur ? 'next step' : 'waiting')}</small></div>`).join('');
+  const canCopyEmail = a.signing_token && a.contacts?.email && !joint;
+  let next;
+  if (!signed && paper) next = `${icon('clock')} <span><b>Waiting for paper signatures.</b> Print, sign, then upload the scan.</span>`;
+  else if (!signed) next = `${icon('clock')} <span><b>${a.viewed_at ? `Opened ${esc(timeAgo(a.viewed_at))}` : 'Not opened yet'}</b> · sent ${esc(timeAgo(a.sent_at))}. Waiting for ${who} to sign.</span><span class="grow"></span>
+      ${manage && a.signing_token ? `<button class="btn btn-sm" id="nxCopyLink">Copy link</button><button class="btn btn-sm btn-primary" id="nxShare">${icon('mail')} Email link again</button>` : ''}`;
+  else if (!a.copy_sent_at) next = `${icon('mail')} <span><b>Next:</b> give ${who} a copy of the signed agreement (RA 5.5).</span><span class="grow"></span>
+      ${manage ? `${canCopyEmail ? `<button class="btn btn-sm btn-gold" id="nxCopy">${icon('mail')} Email signed copy</button>` : joint ? '<span class="dk-muted">Use <b>Send copy</b> next to each client.</span>' : ''}<button class="btn btn-sm" id="nxMark">Already given</button>` : ''}`;
+  else if (!a.drive_item_id) next = `${icon('folder')} <span><b>Next:</b> save the signed copy in the client folder.</span><span class="grow"></span>
+      ${manage ? `<button class="btn btn-sm btn-gold" id="nxDrive">${icon('folder')} Save to client folder</button>` : ''}`;
+  else next = `${icon('check')} <span><b>Complete.</b> Signed, copy given and filed. Nothing left to do.</span>`;
+  return `${TR_CSS}<div class="card sx-panel no-print"><div class="card-b"><div class="sx-steps">${bar}</div><div class="sx-next">${next}</div></div></div>`;
+}
+
 export async function render(el, [id], { setTitle }) {
   const { data: a, error } = await db.from('agreements').select('*, contacts(id, full_name, email, phone), cases(case_number), agreement_signers(*)').eq('id', id).single();
   if (error) { el.innerHTML = '<div class="alert err">Agreement not found.</div>'; return; }
@@ -110,12 +146,13 @@ export async function render(el, [id], { setTitle }) {
       ${manage && a.status !== 'void' ? `<button class="btn btn-danger" id="void">Void</button>` : ''}</div>
     ${paperWaiting ? `<div class="alert info no-print"><b>Waiting for paper signatures.</b> This document is locked exactly as it will be printed. 1) Click <b>Print for signing</b>. 2) You and ${(a.agreement_signers || []).length || /JOINT/.test(a.body_html || '') ? 'every client' : 'the client'} sign and date the last page and initial each “Client initials” box. 3) Scan or photograph every page and click <b>Upload signed copy</b>.</div>` : ''}
     ${a.status === 'void' ? `<div class="alert err no-print">Voided ${fmtDateTime(a.voided_at)}: ${esc(a.void_reason || '')}</div>` : ''}
+    ${tracker(a, people, manage)}
     <div class="grid g-main">
       <div class="card" style="padding:34px 30px"><div id="doc">${doc}</div>${a.status === 'signed' ? certificate(a, events || []) : ''}</div>
       <div class="grid no-print" style="align-content:start">
         <div class="card"><div class="card-h"><h3>Progress</h3></div><div class="card-b timeline">
           ${(events || []).map((v) => `<div class="tl"><div class="tl-dot">${icon(v.event === 'signed' ? 'check' : v.event === 'viewed' ? 'search' : v.event === 'voided' ? 'x' : 'file')}</div>
-            <div class="tl-body"><div class="meta">${fmtDateTime(v.created_at)}${v.ip ? ' · IP ' + esc(v.ip) : ''}</div><b>${esc({ created: 'Draft created', sent: 'Signed by RCIC and sent', viewed: 'Opened by client', signed: 'Signed by client', client_signed: 'Signed by one client', paper_prepared: 'Locked and printed for paper signing', paper_signed: 'Signed on paper (scan uploaded)', voided: 'Voided', link_renewed: 'Signing link renewed', review_requested: 'Sent to RCIC for review', review_returned: 'Returned for changes' }[v.event] || v.event)}</b>
+            <div class="tl-body"><div class="meta">${fmtDateTime(v.created_at)}${v.ip ? ' · IP ' + esc(v.ip) : ''}</div><b>${esc({ created: 'Draft created', copy_sent: 'Signed copy given to client', sent: 'Signed by RCIC and sent', viewed: 'Opened by client', signed: 'Signed by client', client_signed: 'Signed by one client', paper_prepared: 'Locked and printed for paper signing', paper_signed: 'Signed on paper (scan uploaded)', voided: 'Voided', link_renewed: 'Signing link renewed', review_requested: 'Sent to RCIC for review', review_returned: 'Returned for changes' }[v.event] || v.event)}</b>
             ${v.details?.signed_by ? ` · ${esc(v.details.signed_by)}` : ''}${v.details?.name ? ` · ${esc(v.details.name)}` : ''}${v.details?.by ? ` · ${esc(v.details.by)}` : ''}${v.details?.note ? `<div style="font-size:12.5px;color:var(--muted)">“${esc(v.details.note)}”</div>` : ''}</div></div>`).join('')}</div></div>
         ${(a.agreement_signers || []).length ? `<div class="card"><div class="card-h"><h3>Clients signing</h3></div><div class="card-b">
           ${people.map((x, i) =>
@@ -166,12 +203,23 @@ export async function render(el, [id], { setTitle }) {
     } }],
   }));
   // RA 5.5: email the signed copy as confirmation (sent from Outlook, kept in Sent Items and on the client file)
+  const copied = (to, how = 'email') => rpc('agreement_copy_sent', { p_id: a.id, p_to: to || null, p_how: how }).then(() => render(el, [id], { setTitle })).catch(fail);
+  el.querySelector('#nxShare')?.addEventListener('click', () => shareModal(a.signing_token, a));
+  el.querySelector('#nxCopy')?.addEventListener('click', () => el.querySelector('#sendCopy')?.click());
+  el.querySelector('#nxDrive')?.addEventListener('click', () => el.querySelector('#toDrive')?.click());
+  el.querySelector('#nxCopyLink')?.addEventListener('click', async () => { await navigator.clipboard.writeText(signLink(a.signing_token)); toast('Signing link copied'); });
+  el.querySelector('#nxMark')?.addEventListener('click', () => modal({
+    title: 'Signed copy given to the client', body: `<p style="margin-bottom:10px">RA 5.5: the client must get a copy of the signed agreement. How did they get it?</p>
+      <div class="field"><select class="input" id="how"><option value="email">Emailed from Outlook</option><option value="portal">In the client portal</option><option value="in_person">Given in person (printed)</option></select></div>`,
+    actions: [{ label: 'Cancel' }, { label: 'Mark as given', cls: 'btn-gold', onClick: async (m) => copied(a.contacts?.full_name, m.querySelector('#how').value) }],
+  }));
   el.querySelector('#sendCopy')?.addEventListener('click', async () => (await import('../crm.js')).composeEmail({
+    onSent: () => copied(a.contacts?.email),
     contact: a.contacts, subject: `Your signed ${AGR_TYPE[a.type]} (${a.number})`,
     body: `Hello ${a.contacts.full_name.split(' ')[0]},\n\nThank you for signing. As confirmation, your signed copy of ${AGR_TYPE[a.type]} ${a.number} is available at this secure link (valid until ${new Date(a.token_expires_at).toLocaleDateString('en-CA')}):\n\n${signLink(a.signing_token)}\n\nYou can print it or save it as a PDF from that page. Please keep it for your records.` }));
   el.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = async () => {
     const x = people[b.dataset.copy];
-    (await import('../crm.js')).composeEmail({ contact: { ...a.contacts, full_name: x.name }, to: x.email, subject: `Your signed ${AGR_TYPE[a.type]} (${a.number})`,
+    (await import('../crm.js')).composeEmail({ onSent: () => copied(x.email), contact: { ...a.contacts, full_name: x.name }, to: x.email, subject: `Your signed ${AGR_TYPE[a.type]} (${a.number})`,
       body: `Hello ${String(x.name || '').split(' ')[0]},\n\nThank you for signing. Every client named in the agreement has now signed. As confirmation, your signed copy of ${AGR_TYPE[a.type]} ${a.number} is available at this secure link (valid until ${new Date(a.token_expires_at).toLocaleDateString('en-CA')}):\n\n${signLink(x.token)}\n\nYou can print it or save it as a PDF from that page. Please keep it for your records.` });
   }));
   el.querySelector('#void')?.addEventListener('click', () => modal({
