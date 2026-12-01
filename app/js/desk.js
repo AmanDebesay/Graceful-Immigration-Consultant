@@ -9,10 +9,12 @@ const ZONES = [
   ['Asia/Dubai', 'Dubai'], ['Asia/Jerusalem', 'Tel Aviv'], ['Europe/London', 'London'], ['Europe/Rome', 'Rome'], ['America/Toronto', 'Toronto / Ottawa'],
   ['America/Vancouver', 'Vancouver'], ['America/Winnipeg', 'Winnipeg'], ['America/New_York', 'New York'], ['Asia/Kolkata', 'New Delhi'], ['Asia/Manila', 'Manila'],
 ];
-const CITIES = { lethbridge: ['Lethbridge', 49.69, -112.84], calgary: ['Calgary', 51.05, -114.07], edmonton: ['Edmonton', 53.55, -113.49],
-  medicinehat: ['Medicine Hat', 50.04, -110.68], vancouver: ['Vancouver', 49.28, -123.12], winnipeg: ['Winnipeg', 49.9, -97.14],
-  toronto: ['Toronto', 43.65, -79.38], ottawa: ['Ottawa', 45.42, -75.69] };
-const DEFAULTS = { clock: true, weather: true, todo: true, notes: true, daily: 'off', city: 'lethbridge', zones: ['Africa/Asmara', 'Africa/Addis_Ababa'], hidden: false };
+const CITIES = { lethbridge: ['Lethbridge', 49.69, -112.84, 'America/Edmonton'], calgary: ['Calgary', 51.05, -114.07, 'America/Edmonton'],
+  edmonton: ['Edmonton', 53.55, -113.49, 'America/Edmonton'], medicinehat: ['Medicine Hat', 50.04, -110.68, 'America/Edmonton'],
+  vancouver: ['Vancouver', 49.28, -123.12, 'America/Vancouver'], winnipeg: ['Winnipeg', 49.9, -97.14, 'America/Winnipeg'],
+  toronto: ['Toronto', 43.65, -79.38, 'America/Toronto'], ottawa: ['Ottawa', 45.42, -75.69, 'America/Toronto'], london: ['London', 51.51, -0.13, 'Europe/London'] };
+const DEFAULTS = { clock: true, weather: true, todo: true, notes: true, daily: 'off', cities: ['lethbridge', 'calgary', 'toronto'],
+  zones: ['America/Toronto', 'Europe/London', 'Africa/Asmara', 'Africa/Addis_Ababa'], hidden: false, v: 2 };
 
 // Daily verse / quote: references only; the verse text comes from public Bible and Quran services (World English Bible,
 // Saheeh International) the first time each day and is kept for the day.
@@ -55,6 +57,8 @@ export async function mountDesk(box) {
   if (error) online = false; else if (data) row = data;
   let S = { ...DEFAULTS, ...(row.settings || {}) }, todos = Array.isArray(row.todos) ? row.todos : [], notes = row.notes || '';
   let timer = null, saveT = null;
+  // Desks saved before several weather cities: keep their city first, add Calgary and Toronto weather and the Toronto and London clocks
+  if (S.v !== 2) { S.cities = [...new Set([S.city || 'lethbridge', 'calgary', 'toronto'])].filter((k) => CITIES[k]); S.zones = [...new Set(['America/Toronto', 'Europe/London', ...(S.zones || [])])].slice(0, 6); S.v = 2; delete S.city; }
 
   const save = () => { clearTimeout(saveT); saveT = setTimeout(async () => {
     const r = { settings: S, todos, notes }; store.set(cacheKey, r);
@@ -69,7 +73,7 @@ export async function mountDesk(box) {
         <button class="dsk-ib" id="dskSet" title="Choose what is on your desk">${icon('settings')}</button></div>
       <div class="dsk-cards">
       ${S.clock ? `<div class="dk-card dsk-c dsk-clock"><div class="dsk-big" id="dskNow"></div><div class="dsk-date" id="dskDate"></div><div class="dsk-zones" id="dskZones"></div></div>` : ''}
-      ${S.weather ? `<div class="dk-card dsk-c dsk-wx" id="dskWx"><div class="dsk-h">${icon('globe')} Weather · ${esc(CITIES[S.city]?.[0] || 'Lethbridge')}</div><div class="dsk-muted">Loading…</div></div>` : ''}
+      ${S.weather ? `<div class="dk-card dsk-c dsk-wx" id="dskWx"><div class="dsk-h">${icon('globe')} Weather</div><div class="dsk-muted">Loading…</div></div>` : ''}
       ${S.daily !== 'off' ? `<div class="dk-card dsk-c dsk-daily" id="dskDaily"><div class="dsk-h">${icon('sparkle')} ${esc(DAILY[S.daily])} of the day</div><div class="dsk-muted">Loading…</div></div>` : ''}
       ${S.todo ? `<div class="dk-card dsk-c"><div class="dsk-h">${icon('checksq')} My to-do<span id="dskLeft"></span></div>
           <form class="dsk-add" id="dskAdd"><input class="input" id="dskNew" placeholder="Add a to-do and press Enter" maxlength="200"><button class="btn btn-sm btn-gold" title="Add">${icon('plus')}</button></form>
@@ -97,7 +101,8 @@ export async function mountDesk(box) {
       const t = (z, o = {}) => now.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: z, ...o });
       const n = box.querySelector('#dskNow'); if (!n) return;
       n.textContent = t(here);
-      box.querySelector('#dskDate').textContent = now.toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', timeZone: here });
+      box.querySelector('#dskDate').textContent = `Lethbridge & Calgary · ${now.toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric', timeZone: here })}`;
+      box.querySelectorAll('[data-tzc]').forEach((x) => (x.textContent = t(x.dataset.tzc)));
       const hereDay = now.toLocaleDateString('en-CA', { timeZone: here });
       box.querySelector('#dskZones').innerHTML = (S.zones || []).filter((z) => z !== here).map((z) => {
         const h = +now.toLocaleString('en-CA', { hour: 'numeric', hour12: false, timeZone: z }) % 24, d = now.toLocaleDateString('en-CA', { timeZone: z });
@@ -108,20 +113,26 @@ export async function mountDesk(box) {
     paint(); timer = setInterval(paint, 20000);
   }
 
+  // Several cities in one request; the first gets the 3-day forecast, the others a line each (with their time if it differs)
   async function weather() {
-    const wx = box.querySelector('#dskWx'), [name, lat, lon] = CITIES[S.city] || CITIES.lethbridge, key = `gi_wx_${S.city}`;
+    const wx = box.querySelector('#dskWx'), ks = (S.cities || []).filter((k) => CITIES[k]);
+    if (!ks.length) ks.push('lethbridge');
+    const key = `gi_wx2_${ks.join(',')}`;
     let w = store.get(key);
     if (!w || Date.now() - w.at > 30 * 60e3) {
       try {
-        const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=America%2FEdmonton&forecast_days=4`);
-        if (!r.ok) throw new Error(r.status); w = { at: Date.now(), d: await r.json() }; store.set(key, w);
+        const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${ks.map((k) => CITIES[k][1]).join(',')}&longitude=${ks.map((k) => CITIES[k][2]).join(',')}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=4`);
+        if (!r.ok) throw new Error(r.status); const d = await r.json(); w = { at: Date.now(), d: Array.isArray(d) ? d : [d] }; store.set(key, w);
       } catch (e) { if (!w) { if (wx?.isConnected) wx.querySelector('.dsk-muted').textContent = 'Weather is not available right now.'; return; } }
     }
     if (!wx?.isConnected) return;
-    const c = w.d.current, dl = w.d.daily, [em, txt] = WMO[c.weather_code] || ['🌡️', ''];
-    wx.innerHTML = `<div class="dsk-h">${icon('globe')} Weather · ${esc(name)}</div>
-      <div class="dsk-wnow"><span class="dsk-wem">${em}</span><div><b>${Math.round(c.temperature_2m)}°C</b><small>${esc(txt)} · feels ${Math.round(c.apparent_temperature)}° · wind ${Math.round(c.wind_speed_10m)} km/h</small></div></div>
-      <div class="dsk-wdays">${dl.time.slice(1, 4).map((d, i) => `<div><small>${new Date(d + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'short' })}</small><span>${(WMO[dl.weather_code[i + 1]] || ['🌡️'])[0]}</span><b>${Math.round(dl.temperature_2m_max[i + 1])}°</b><em>${Math.round(dl.temperature_2m_min[i + 1])}°</em></div>`).join('')}</div>`;
+    const [m0, ...rest] = w.d, c = m0.current, dl = m0.daily, [em, txt] = WMO[c.weather_code] || ['🌡️', ''];
+    wx.innerHTML = `<div class="dsk-h">${icon('globe')} Weather</div>
+      <div class="dsk-wnow"><span class="dsk-wem">${em}</span><div><small class="dsk-wc">${esc(CITIES[ks[0]][0])}</small><b>${Math.round(c.temperature_2m)}°C</b><small>${esc(txt)} · feels ${Math.round(c.apparent_temperature)}° · wind ${Math.round(c.wind_speed_10m)} km/h</small></div></div>
+      <div class="dsk-wdays">${dl.time.slice(1, 4).map((d, i) => `<div><small>${new Date(d + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'short' })}</small><span>${(WMO[dl.weather_code[i + 1]] || ['🌡️'])[0]}</span><b>${Math.round(dl.temperature_2m_max[i + 1])}°</b><em>${Math.round(dl.temperature_2m_min[i + 1])}°</em></div>`).join('')}</div>
+      ${rest.length ? `<div class="dsk-wrows">${rest.map((x, i) => { const k = ks[i + 1], tz = CITIES[k][3], [e2, t2] = WMO[x.current.weather_code] || ['🌡️', ''];
+        return `<div class="dsk-wrow" title="${esc(t2)}"><span><b>${esc(CITIES[k][0])}</b>${tz !== 'America/Edmonton' ? `<small data-tzc="${tz}">${new Date().toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', timeZone: tz })}</small>` : ''}</span>
+          <i>${e2}</i><b class="dsk-wt">${Math.round(x.current.temperature_2m)}°</b><small>${Math.round(x.daily.temperature_2m_max[0])}° / ${Math.round(x.daily.temperature_2m_min[0])}°</small></div>`; }).join('')}</div>` : ''}`;
   }
 
   async function daily() {
@@ -162,12 +173,12 @@ export async function mountDesk(box) {
     modal({ title: 'My Desk', body: `<p class="dk-muted" style="margin-top:0">Only you see your desk. Choose what is on it.</p>
         <div class="dsk-opts">${tg('clock', 'Clocks')}${tg('weather', 'Weather')}${tg('todo', 'My to-do')}${tg('notes', 'Notes')}</div>
         <div class="field"><label>Verse or quote of the day</label><select class="input" id="sDaily">${Object.entries(DAILY).map(([k, l]) => `<option value="${k}" ${S.daily === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-        <div class="field"><label>Weather for</label><select class="input" id="sCity">${Object.entries(CITIES).map(([k, [l]]) => `<option value="${k}" ${S.city === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div class="field"><label>Weather for <small class="dk-muted">up to 4; the first one checked gets the forecast</small></label><div class="dsk-zsel">${Object.entries(CITIES).map(([k, [l]]) => `<label><input type="checkbox" data-c="${k}" ${(S.cities || []).includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
         <div class="field"><label>Other clocks <small class="dk-muted">Lethbridge time is always shown</small></label><div class="dsk-zsel">${ZONES.slice(1).map(([z, l]) => `<label><input type="checkbox" data-z="${z}" ${(S.zones || []).includes(z) ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>`,
       actions: [{ label: 'Hide My Desk', onClick: () => { S.hidden = true; save(); draw(); } }, { label: 'Cancel' },
         { label: 'Save', cls: 'btn-gold', onClick: (m) => {
           m.querySelectorAll('[data-s]').forEach((c) => (S[c.dataset.s] = c.checked));
-          S.daily = m.querySelector('#sDaily').value; S.city = m.querySelector('#sCity').value;
+          S.daily = m.querySelector('#sDaily').value; S.cities = [...m.querySelectorAll('[data-c]:checked')].map((c) => c.dataset.c).slice(0, 4);
           S.zones = [...m.querySelectorAll('[data-z]:checked')].map((c) => c.dataset.z).slice(0, 6);
           save(); draw(); toast('Desk updated');
         } }] });
@@ -183,15 +194,20 @@ const CSS = `<style>
 .dsk-cards{display:grid;gap:14px;grid-template-columns:1fr}
 .dsk-c{padding:16px 18px}.dsk-h{display:flex;gap:6px;align-items:center;font-weight:700;color:#0B2A5C;font-size:14px;margin-bottom:10px}.dsk-h svg{width:16px;height:16px;color:#B8861F}
 .dsk-h span,.dsk-h small{margin-left:auto;font-size:12px;font-weight:600;color:#667085}.dsk-muted{color:#667085;font-size:12.5px}
-.dsk-clock{text-align:center;background:linear-gradient(160deg,#0B2A5C,#163B7A) !important;color:#fff;border:0 !important}
-.dsk-big{font-family:var(--serif);font-size:44px;font-weight:700;letter-spacing:.01em;line-height:1.05}.dsk-date{color:#E9D8AE;font-size:13.5px;margin:4px 0 10px}
+.dsk-clock{text-align:center;background:linear-gradient(160deg,#0B2A5C,#163B7A) !important;color:#fff !important;border:0 !important}
+.dsk-big{font-family:var(--serif);font-size:44px;font-weight:700;letter-spacing:.01em;line-height:1.05;color:#fff !important}.dsk-date{color:#F2C462 !important;font-size:13.5px;font-weight:600;margin:4px 0 10px}
+.dsk-clock .dsk-z span,.dsk-clock .dsk-z b{color:#fff !important}.dsk-clock .dsk-z em{color:#C9D3E6 !important}
 .dsk-zones{display:flex;flex-direction:column;gap:6px;text-align:left}
-.dsk-z{display:flex;gap:8px;align-items:center;background:rgba(255,255,255,.07);border-radius:10px;padding:7px 10px;font-size:13px}.dsk-z span{flex:1}
+.dsk-z{display:flex;gap:8px;align-items:center;background:rgba(255,255,255,.12);border-radius:10px;padding:7px 10px;font-size:13px}.dsk-z span{flex:1}
 .dsk-z em{font-style:normal;font-size:11.5px;color:#B9C2D3}.dsk-z b{font-variant-numeric:tabular-nums;min-width:66px;text-align:right}
 .dsk-z i{width:9px;height:9px;border-radius:50%;flex:none}.dsk-z i.day{background:#F2C462;box-shadow:0 0 6px #F2C462}.dsk-z i.night{background:#7C8DB5}
 .dsk-wnow{display:flex;gap:12px;align-items:center}.dsk-wem{font-size:40px;line-height:1}.dsk-wnow b{display:block;font-size:28px;color:#0B2A5C}.dsk-wnow small{color:#475467;font-size:12.5px}
 .dsk-wdays{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}.dsk-wdays div{background:#F7F2E7;border-radius:10px;padding:7px 4px;text-align:center;display:flex;flex-direction:column;gap:1px}
 .dsk-wdays small{font-size:11.5px;color:#667085;font-weight:600}.dsk-wdays span{font-size:20px}.dsk-wdays b{color:#0B2A5C;font-size:13.5px}.dsk-wdays em{font-style:normal;color:#667085;font-size:12px}
+.dsk-wc{display:block;font-weight:700;color:#B8861F !important;font-size:12px !important}
+.dsk-wrows{display:flex;flex-direction:column;gap:6px;margin-top:10px;border-top:1px solid #F0E9DA;padding-top:10px}
+.dsk-wrow{display:flex;gap:8px;align-items:center;font-size:13px}.dsk-wrow>span{flex:1;display:flex;gap:6px;align-items:baseline}.dsk-wrow>span b{color:#0B2A5C}
+.dsk-wrow>span small{color:#667085;font-size:11.5px}.dsk-wrow i{font-style:normal;font-size:18px}.dsk-wt{color:#0B2A5C;font-size:15px;min-width:34px;text-align:right}.dsk-wrow>small{color:#667085;font-size:12px;min-width:62px;text-align:right}
 .dsk-daily blockquote{margin:0;font-family:var(--serif);font-size:16px;line-height:1.5;color:#1C2333;border-left:3px solid #E2AE45;padding-left:12px}
 .dsk-daily cite{display:block;margin-top:8px;font-style:normal;font-size:12.5px;font-weight:700;color:#B8861F}
 .dsk-add{display:flex;gap:6px;margin-bottom:8px}.dsk-add .input{flex:1;min-width:0}
