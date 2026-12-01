@@ -14,6 +14,13 @@ const DL_KINDS = ["ircc_letter", "medical", "biometrics", "passport", "imm5744",
 const DOC_CATS = ["documents", "forms", "correspondence", "decisions", "agreements", "representative"];
 
 const S = (description: string) => ({ type: "string", description });
+// A clear message when the AI provider refuses: key not valid / no credit left / busy
+function aiFail(req: Request, e: unknown, fallback: string) {
+  if (e instanceof Anthropic.AuthenticationError) return json(req, { error: "The AI key is not valid any more. A new key must be created at console.anthropic.com and saved in Supabase (ANTHROPIC_API_KEY)." }, 503);
+  if (e instanceof Anthropic.RateLimitError) return json(req, { error: "The AI is busy right now. Try again in a minute." }, 429);
+  if (/credit balance|billing/i.test(String((e as any)?.message ?? ""))) return json(req, { error: "The AI account has no credit left. Add credit at console.anthropic.com (Settings, Billing)." }, 402);
+  return json(req, { error: fallback }, 502);
+}
 
 // Agreement fields the AI may fill (the matter only: never client identity, business details or legal mechanics)
 const AGR_FIELDS: Record<string, string> = {
@@ -139,7 +146,7 @@ Deno.serve(async (req) => {
       } as any);
     } catch (e) {
       console.error("Claude error", e);
-      return json(req, { error: e instanceof Anthropic.RateLimitError ? "The AI is busy right now. Try again in a minute." : "The AI could not read the notes. Try again." }, 502);
+      return aiFail(req, e, "The AI could not read the notes. Try again.");
     }
     await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
     try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
@@ -184,7 +191,7 @@ Deno.serve(async (req) => {
     } as any);
   } catch (e) {
     console.error("Claude error", e);
-    return json(req, { error: e instanceof Anthropic.RateLimitError ? "The AI is busy right now. Try again in a minute." : "The AI could not read this. Try again." }, e instanceof Anthropic.RateLimitError ? 429 : 502);
+    return aiFail(req, e, "The AI could not read this. Try again.");
   }
   await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
   const out = (msg.content as any[]).find((b) => b.type === "text")?.text ?? "";
