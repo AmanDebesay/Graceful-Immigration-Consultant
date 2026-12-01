@@ -1,7 +1,7 @@
 // Online Bookings: every consultation booked on the website (paid, awaiting payment, released, refunded),
 // and the promo codes clients can use when booking.
-import { db, can, esc, icon, modal, toast, fmtDate, fmtDateTime, confirmBox, state } from '../core.js';
-import { money } from '../fin.js';
+import { db, can, canDraftAgreements, esc, icon, modal, toast, fail, fmtDate, fmtDateTime, confirmBox, state } from '../core.js';
+import { money, orgSettings } from '../fin.js';
 
 const STATUS = {
   awaiting_payment: ['Awaiting payment', 'b-gold'], paid: ['Paid', 'b-GREEN'], free: ['Free (promo)', 'b-blue'],
@@ -36,7 +36,8 @@ export async function render(el, _p, { setTitle } = {}) {
     const { data: rows = [], error } = await q;
     const body = el.querySelector('#body');
     if (error) { body.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
-    body.innerHTML = `<div class="card"><div class="table-wrap">${rows.length ? `<table class="t"><thead><tr><th>Appointment</th><th>Client</th><th>Status</th><th style="text-align:right">Amount</th><th>Booked</th><th></th></tr></thead><tbody>
+    const agrOf = await agreementsFor(rows);
+    body.innerHTML = `<div class="card"><div class="table-wrap">${rows.length ? `<table class="t"><thead><tr><th>Appointment</th><th>Client</th><th>Status</th><th style="text-align:right">Amount</th><th>Booked</th><th>Agreement</th><th></th></tr></thead><tbody>
       ${rows.map((r) => { const d = r.details || {}; return `<tr>
         <td><b>${esc(at(d))}</b><br><small style="color:var(--muted)">${d.serviceId === 'cal-30' ? '30-minute' : d.serviceId === 'cal-60' ? '1-hour' : ''} consultation${d.inCanada === false ? ' · lives outside Canada' : ''}</small></td>
         <td>${esc(d.name || '')}<br><small style="color:var(--muted)">${esc(d.email || '')}${d.phone ? ' · ' + esc(d.phone) : ''}</small></td>
@@ -44,9 +45,58 @@ export async function render(el, _p, { setTitle } = {}) {
           ${r.cancel_reason ? `<br><small style="color:var(--muted)">${esc(r.cancel_reason)}</small>` : ''}</td>
         <td style="text-align:right">${money(total(d))}${r.promo_code ? `<br><small style="color:var(--muted)">${esc(r.promo_code)} −${money(r.discount)}</small>` : ''}</td>
         <td>${esc(fmtDateTime(r.booked_at || r.created_at))}${r.paid_at ? `<br><small style="color:var(--muted)">paid ${esc(fmtDateTime(r.paid_at))}</small>` : ''}</td>
+        <td>${agrCell(r, agrOf.get(r.id))}</td>
         <td style="text-align:right">${manage && ['paid', 'paid_after_cancel', 'free', 'awaiting_payment'].includes(r.status) ? `<button class="btn btn-sm" data-m="${r.id}">Mark…</button>` : ''}</td></tr>`; }).join('')}
       </tbody></table>` : `<div class="empty">${icon('calendar')}<div>No website bookings ${filter === 'all' ? 'yet' : 'with this status'}.</div></div>`}</div></div>`;
     body.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => mark(rows.find((x) => x.id === b.dataset.m))));
+    body.querySelectorAll('[data-ga]').forEach((b) => (b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Generating…';
+      try { await generate(rows.find((x) => x.id === b.dataset.ga)); } catch (e) { fail(e); b.disabled = false; b.textContent = 'Generate agreement'; }
+    }));
+  }
+
+  // ── Consultation agreement from a booking: no typing needed ──
+  const dayOf = (d) => d?.start ? new Date(d.start).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' }) : '';
+  async function agreementsFor(rows) {
+    const out = new Map(), emails = [...new Set(rows.map((r) => String(r.details?.email || '').toLowerCase()).filter(Boolean))];
+    if (!emails.length) return out;
+    const { data: cs } = await db.from('contacts').select('id, email').in('email', emails);
+    const byEmail = new Map((cs || []).map((c) => [String(c.email).toLowerCase(), c.id]));
+    const ids = [...new Set((cs || []).map((c) => c.id))];
+    const { data: ags } = ids.length ? await db.from('agreements').select('id, number, status, contact_id, data').in('contact_id', ids).eq('type', 'consultation').neq('status', 'void').order('created_at', { ascending: false }) : { data: [] };
+    for (const r of rows) {
+      const cid = byEmail.get(String(r.details?.email || '').toLowerCase());
+      const a = (ags || []).find((g) => g.contact_id === cid && g.data?.consult_date === dayOf(r.details)) || null;
+      out.set(r.id, { cid, a });
+    }
+    return out;
+  }
+  function agrCell(r, x = {}) {
+    const AS = { draft: ['Draft: review & send', 'b-gold'], sent: ['Sent to sign', 'b-blue'], viewed: ['Viewed', 'b-gold'], signed: ['Signed', 'b-GREEN'] };
+    if (x.a) return `<a href="#/agreements/${x.a.id}" class="badge ${AS[x.a.status]?.[1] || ''}" style="text-decoration:none">${esc(x.a.number || '')} · ${AS[x.a.status]?.[0] || esc(x.a.status)}</a>`;
+    if (!['paid', 'free', 'paid_after_cancel'].includes(r.status)) return '<span style="color:var(--muted)">—</span>';
+    return canDraftAgreements() ? `<button class="btn btn-sm btn-gold" data-ga="${r.id}">${icon('file')} Generate agreement</button>` : '<span style="color:var(--muted)">Not yet</span>';
+  }
+  async function generate(r) {
+    const d = r.details || {}, email = String(d.email || '').toLowerCase();
+    const [settings, { defaults }] = await Promise.all([orgSettings(), import('../agreement-templates.js')]);
+    // The client file is made when they pay; if it is missing (e.g. an old booking), make it from the booking.
+    let { data: contact } = await db.from('contacts').select('*').eq('email', email).order('created_at').limit(1).maybeSingle();
+    if (!contact) {
+      const { data: c, error } = await db.from('contacts').insert({ full_name: String(d.name || email).slice(0, 120), email, phone: d.phone || null, source: 'website', created_by: state.profile.id }).select('*').single();
+      if (error) throw error; contact = c;
+    }
+    const minutes = d.serviceId === 'cal-30' ? 30 : 60, free = r.status === 'free' || total(d) === 0;
+    const fee = Number(d.net ?? (minutes === 30 ? settings.consult_fee_30 : settings.consult_fee_60) ?? 0);
+    const data = defaults('consultation', { contact, settings, consult: { minutes, fee }, proBono: free ? 'Free consultation (promo code)' : null });
+    Object.assign(data, { consult_date: dayOf(d) || data.consult_date, consult_method: 'Video call (Microsoft Teams)', fee,
+      payment_method: free ? 'Not applicable (no fee)' : 'Paid by card when booking on the website' });
+    if (d.inCanada === false) data.gst_rate = 0;
+    const { data: row, error } = await db.from('agreements').insert({ type: 'consultation', title: `Initial Consultation Agreement — ${contact.full_name}`,
+      contact_id: contact.id, data, created_by: state.profile.id }).select('id').single();
+    if (error) throw error;
+    toast('Agreement ready: check it, then Send to client for signature');
+    location.hash = `#/agreements/${row.id}`;
   }
 
   function mark(r) {
