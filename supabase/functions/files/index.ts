@@ -9,9 +9,28 @@
 //   delete          → move to the OneDrive recycle bin and remove from the list
 //   save_agreement  → save a signed agreement's signed copy to "01 Agreements"
 //   save_ircc_form  → copy IRCC's current official PDF of a form into the client's "03 Forms & submissions"
+//   fill_ircc_form  → approve a prepared form (IMM 5476): fill IRCC's official PDF with the reviewed answers and save it
+//                     there under its IRCC-style name (IMM5476_Given_Family.pdf)
 import { adminClient, callerProfile, corsHeaders, hasPerm, json } from "../_shared/common.ts";
 import { graphConfigured } from "../_shared/m365.ts";
-import { cleanName, clientFolder, deleteItem, driveConfig, getItem, replaceSession, rootFolder, saveAgreementToDrive, SUBFOLDER, updateItem, uploadSession } from "../_shared/drive.ts";
+import { cleanName, clientFolder, deleteItem, driveConfig, getItem, replaceSession, rootFolder, saveAgreementToDrive, SUBFOLDER, updateItem, uploadSession, uploadSessionReplace } from "../_shared/drive.ts";
+import { fillXfa } from "../_shared/xfa.js";
+import * as IMM5476 from "../_shared/forms/imm5476.js";
+import { DOMParser, XMLSerializer } from "npm:@xmldom/xmldom@0.8.10";
+
+const FILLABLE: Record<string, any> = { IMM5476 };
+// IRCC's current official PDF of a form (from the forms library, canada.ca only)
+async function officialPdf(admin: any, code: string) {
+  const { data: form } = await admin.from("ircc_forms").select("code, title, edition, pdf_url").eq("code", code).maybeSingle();
+  if (!form?.pdf_url) throw new Error("This form has no PDF on file yet. Run “Check for updates now” on IRCC Forms.");
+  const src = new URL(form.pdf_url);
+  if (src.protocol !== "https:" || src.hostname !== "www.canada.ca") throw new Error("Only official canada.ca forms can be used.");
+  const r = await fetch(src, { headers: { "User-Agent": "Mozilla/5.0 (Practice Hub)" }, signal: AbortSignal.timeout(30000) });
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  if (!r.ok || bytes.length < 1000 || String.fromCharCode(...bytes.slice(0, 5)) !== "%PDF-") throw new Error("IRCC didn't return the PDF. Try again in a minute.");
+  if (bytes.length > 60 * 1024 * 1024) throw new Error("The form is too large.");
+  return { form, bytes };
+}
 
 const ext = (n: string) => (/\.[A-Za-z0-9]{1,8}$/.exec(n) || [""])[0];
 const stem = (n: string) => n.slice(0, n.length - ext(n).length);
@@ -101,6 +120,40 @@ Deno.serve(async (req) => {
         if (error) throw error;
         await admin.from("audit_log").insert({ actor_id: caller.id, action: "ircc_form_saved", entity: "contact", entity_id: contactId, details: { code: form.code, edition: form.edition } });
         return json(req, data);
+      }
+      case "fill_ircc_form": {
+        if (!(await canUpload())) return json(req, { error: "You don't have permission to save client documents." }, 403);
+        const { data: dr } = await admin.from("ircc_form_drafts").select("*").eq("id", String(body.draft_id ?? "")).maybeSingle();
+        if (!dr) return json(req, { error: "This form was not found." }, 404);
+        if (dr.status === "approved") return json(req, { error: "This form is already approved and saved." }, 400);
+        const mod = FILLABLE[dr.code]; if (!mod) return json(req, { error: "This form can't be filled automatically yet." }, 400);
+        // The reviewed answers: short plain strings only
+        const v: Record<string, string> = {};
+        for (const [k, x] of Object.entries(body.values ?? dr.values ?? {})) if (/^[a-z_]{2,20}$/.test(k) && x != null) v[k] = String(x).trim().slice(0, 200);
+        if (!v.a_family || !v.r_family || !v.r_cicc) return json(req, { error: "The applicant's family name, your name and your CICC number are required." }, 400);
+        if (v.a_dob && !/^\d{4}-\d{2}-\d{2}$/.test(v.a_dob)) return json(req, { error: "Write the date of birth as YYYY-MM-DD." }, 400);
+        const { form, bytes } = await officialPdf(admin, dr.code);
+        const filled = await fillXfa(bytes, (doc: any) => mod.fill(doc, v), { DOMParser, XMLSerializer });
+        const name = mod.fileName(v);
+        const f = await clientFolder(admin, dr.contact_id, "forms");
+        const sess = await uploadSessionReplace(f.user, f.folderId, name);
+        const up = await fetch(sess.uploadUrl, { method: "PUT", headers: { "Content-Length": String(filled.length), "Content-Range": `bytes 0-${filled.length - 1}/${filled.length}` }, body: filled });
+        const item = await up.json().catch(() => null);
+        if (!up.ok || !item?.id) return json(req, { error: "OneDrive didn't accept the file. Try again." }, 502);
+        const code = dr.code.replace(/^(IMM|CIT)(\d)/, "$1 $2");
+        const docRow = { contact_id: dr.contact_id, case_id: dr.case_id, category: "forms", doc_type: `IRCC form ${code}${form.edition ? ` (${form.edition})` : ""}`, name: item.name,
+          drive_item_id: item.id, web_url: item.webUrl, size: item.size, mime: "application/pdf", uploaded_by: caller.id };
+        const { data: old } = await admin.from("client_documents").select("id").eq("drive_item_id", item.id).maybeSingle();
+        const { data: doc, error } = old ? await admin.from("client_documents").update(docRow).eq("id", old.id).select().single() : await admin.from("client_documents").insert(docRow).select().single();
+        if (error) throw error;
+        await admin.from("ircc_form_drafts").update({ status: "approved", values: v, document_id: doc.id, file_name: item.name, edition: form.edition, approved_by: caller.id, approved_at: new Date().toISOString() }).eq("id", dr.id);
+        if (dr.task_id) await admin.from("tasks").update({ done: true, done_at: new Date().toISOString() }).eq("id", dr.task_id);
+        // Remember the representative's address parts for the next form
+        const rep: Record<string, string> = {};
+        for (const k of ["unit", "street_no", "street", "city", "province", "postal", "country", "phone_cc", "fax", "fax_cc"]) if (v[`r_${k}`]) rep[k] = v[`r_${k}`];
+        await admin.from("org_settings").update({ ircc_rep: rep }).eq("id", 1);
+        await admin.from("audit_log").insert({ actor_id: caller.id, action: "ircc_form_filled", entity: "contact", entity_id: dr.contact_id, details: { code: dr.code, edition: form.edition, file: item.name } });
+        return json(req, { document: doc, web_url: item.webUrl, name: item.name, edition: form.edition });
       }
       case "register": {
         if (!(await canUpload())) return json(req, { error: "You don't have permission to upload client documents." }, 403);

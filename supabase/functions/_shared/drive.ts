@@ -73,6 +73,11 @@ export const uploadSession = (user: string, folderId: string, name: string) =>
   g(`${base(user)}/items/${folderId}:/${enc(name)}:/createUploadSession`, {
     method: "POST", body: JSON.stringify({ item: { "@microsoft.graph.conflictBehavior": "rename" } }),
   });
+/** Upload session that replaces a file of the same name (OneDrive keeps the earlier one in version history). */
+export const uploadSessionReplace = (user: string, folderId: string, name: string) =>
+  g(`${base(user)}/items/${folderId}:/${enc(name)}:/createUploadSession`, {
+    method: "POST", body: JSON.stringify({ item: { "@microsoft.graph.conflictBehavior": "replace" } }),
+  });
 // New content for an existing file: OneDrive keeps the earlier version in the file's version history.
 export const replaceSession = (user: string, id: string) =>
   g(`${base(user)}/items/${enc(id)}/createUploadSession`, { method: "POST", body: JSON.stringify({ item: { "@microsoft.graph.conflictBehavior": "replace" } }) });
