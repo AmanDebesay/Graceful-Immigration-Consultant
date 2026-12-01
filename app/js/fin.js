@@ -573,15 +573,16 @@ export async function issueReceipt(pre = {}) {
   const opBank = accs.find((a) => a.system_key === 'operating_bank')?.id;
   const income = accs.find((a) => a.system_key === 'service_income')?.id;
   const et = pre.id ? pre : null;
+  const left = et ? num(Number(et.amount) - Number(et.receipted_amount || 0)) : 0;
   const opMail = s.pay_email || 'payments@gracefulimmigration.ca', trMail = s.trust_email || 'clientfunds@gracefulimmigration.ca';
   let open = [];
   const m = modal({
     title: et ? 'Issue receipt for this e-Transfer' : 'Issue a receipt', wide: true,
     body: `${IR_CSS}${et ? `<div class="ir-et"><b>Interac e-Transfer</b> from <b>${esc(et.sender_name || 'unknown sender')}</b> · <b>${money(et.amount)}</b> · ${fmtDate(et.received_at)}${et.reference ? ` · ref ${esc(et.reference)}` : ''}
-        ${et.message ? `<br>Message: “${esc(et.message)}”` : ''}<br><small class="dk-muted">Sent to ${esc(et.sent_to || 'unknown address')}. Check it shows in the bank account before issuing the receipt.</small></div>` : ''}
-      <div class="row-2"><div class="field"><label>Client</label><select class="input" id="c">${contactOptions(contacts, et?.contact_id)}</select></div>
+        ${et.message ? `<br>Message: “${esc(et.message)}”` : ''}<br><small class="dk-muted">Sent to ${esc(et.sent_to || 'unknown address')}. Check it shows in the bank account before issuing the receipt.</small>${Number(et.receipted_amount) > 0 ? `<br><b>${money(et.receipted_amount)}</b> already has receipts, <b>${money(left)}</b> left.` : ''}<br><small>One e-Transfer for several people? Enter just this person's part below. The rest stays on the list for the next receipt.</small></div>` : ''}
+      <div class="row-2"><div class="field"><label style="display:flex;justify-content:space-between">Client <a href="#" id="newC" style="font-weight:600">+ New client</a></label><select class="input" id="c">${contactOptions(contacts, et?.contact_id)}</select></div>
         <div class="field"><label>Received from (shown on the receipt)</label><input class="input" id="from" placeholder="The client, or the fee payer"></div></div>
-      <div class="row-2"><div class="field"><label>Amount received (CAD)</label><input class="input" type="number" step="0.01" min="0" id="a" value="${et?.amount ?? ''}"></div>
+      <div class="row-2"><div class="field"><label>Amount received (CAD)</label><input class="input" type="number" step="0.01" min="0" id="a" value="${et ? left : ''}"></div>
         <div class="field"><label>Date received</label><input class="input" type="date" id="d" value="${et ? new Date(et.received_at).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' }) : today()}"></div></div>
       <div class="row-2"><div class="field"><label>Payment method</label><select class="input" id="m">${METHODS.map(([k, l]) => `<option value="${k}" ${k === 'etransfer' ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         <div class="field"><label>Reference no.</label><input class="input" id="r" value="${esc(et?.reference || '')}" placeholder="e-Transfer reference, cheque no."></div></div>
@@ -601,6 +602,7 @@ export async function issueReceipt(pre = {}) {
       const from = v('#from').trim(), date = v('#d') || today();
       if (!cid) throw new Error('Choose the client.');
       if (amt <= 0) throw new Error('Enter the amount received.');
+      if (et && amt > left + 0.001) throw new Error(`Only ${money(left)} of this e-Transfer is left to receipt.`);
       if (!acct) throw new Error('Choose which account the money went into.');
       let kind, id;
       if (acct === 'trust') {
@@ -631,7 +633,11 @@ export async function issueReceipt(pre = {}) {
         kind = 'payment';
       }
       if (from && id) await rpc('update_receipt', { p_kind: kind, p_id: id, p_received_from: from }).catch(() => {});
-      if (et) await db.from('etransfers').update({ status: 'receipted', contact_id: cid, account: acct, [kind === 'trust' ? 'trust_id' : 'payment_id']: id }).eq('id', et.id);
+      if (et) {
+        const done = num(Number(et.receipted_amount || 0) + amt);
+        await db.from('etransfers').update({ status: done >= Number(et.amount) - 0.005 ? 'receipted' : 'new', receipted_amount: done, receipts: [...(et.receipts || []), { kind, id, amount: amt }],
+          contact_id: cid, account: acct, [kind === 'trust' ? 'trust_id' : 'payment_id']: id }).eq('id', et.id);
+      }
       clearFinCache(); toast(acct === 'trust' ? 'Retainer recorded in the client (trust) account' : 'Payment recorded as income'); changed();
       window.dispatchEvent(new Event('refresh-counts'));
       location.hash = `#/client-receipts/${kind}/${id}`;
@@ -657,6 +663,23 @@ export async function issueReceipt(pre = {}) {
     showFor(); gstNote();
   }
   el.querySelectorAll('[name="acct"]').forEach((r) => (r.onchange = showAcct));
+  // The person who paid isn't in Contacts yet: add them here without leaving the form.
+  $('#newC').onclick = (e) => {
+    e.preventDefault();
+    const guess = String(et?.sender_name || $('#from').value || '').toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (x) => x.toUpperCase());
+    modal({ title: 'New client', body: `<div class="field"><label>Full name</label><input class="input" id="nn" value="${esc(guess)}"></div>
+        <div class="row-2"><div class="field"><label>Email (optional)</label><input class="input" id="ne" type="email"></div><div class="field"><label>Phone (optional)</label><input class="input" id="np"></div></div>
+        <small class="dk-muted">Check the spelling: this name goes on the receipt and the client file. You can add more details later in Contacts.</small>`,
+      actions: [{ label: 'Cancel' }, { label: 'Add client', cls: 'btn-primary', onClick: async (mm) => {
+        const full_name = mm.querySelector('#nn').value.trim(); if (!full_name) throw new Error('Enter the name.');
+        const { data: c, error } = await db.from('contacts').insert({ full_name, email: mm.querySelector('#ne').value.trim().toLowerCase() || null, phone: mm.querySelector('#np').value.trim() || null,
+          source: 'other', created_by: state.profile.id }).select('id, full_name, email, location, country').single();
+        if (error) throw new Error(error.code === '23505' ? 'A contact with this email already exists. Choose them in the list.' : error.message);
+        contacts.push(c); clearFinCache();
+        $('#c').insertAdjacentHTML('beforeend', `<option value="${c.id}">${esc(c.full_name)}${c.email ? ' · ' + esc(c.email) : ''}</option>`);
+        $('#c').value = c.id; await loadClient(); toast('Client added');
+      } }] });
+  };
   $('#c').onchange = loadClient; $('#for').onchange = () => { showFor(); const b = open.find((i) => i.id === $('#for').value)?.bill_to?.name; if (b) $('#from').value = b; };
   $('#i').onchange = () => { const it = items.find((x) => x.id === $('#i').value); if (it && !$('#desc').value) $('#desc').value = it.description || it.name; if (it && rate) $('#g').checked = !!it.taxable; gstNote(); };
   $('#a').oninput = gstNote; $('#g').onchange = gstNote;

@@ -59,8 +59,8 @@ async function list(el) {
       ${rows.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Received</th><th>From</th><th>Message</th><th>Went into</th><th>Client</th><th style="text-align:right">Amount</th><th></th></tr></thead><tbody>
         ${rows.map((r) => `<tr><td>${fmtDate(r.received_at)}</td><td><b>${esc(r.sender_name || 'Unknown')}</b>${r.reference ? `<br><small class="dk-muted">Ref ${esc(r.reference)}</small>` : ''}</td>
           <td>${esc(r.message || '—')}</td><td>${acct(r.account)}</td><td>${r.contacts?.full_name ? esc(r.contacts.full_name) : '<span class="dk-muted">choose</span>'}</td>
-          <td style="text-align:right"><b>${money(r.amount)}</b></td>
-          <td style="text-align:right;white-space:nowrap"><button class="btn btn-sm btn-gold" data-et="${r.id}">${icon('check')} Issue receipt</button> <button class="btn btn-sm" data-etx="${r.id}" title="Not a client payment (e.g. a transfer between your own accounts)">Not a client payment</button></td></tr>`).join('')}</tbody></table></div>`
+          <td style="text-align:right"><b>${money(r.amount)}</b>${Number(r.receipted_amount) > 0 ? `<br><small class="dk-muted">${money(r.amount - r.receipted_amount)} left</small>` : ''}</td>
+          <td style="text-align:right;white-space:nowrap"><button class="btn btn-sm btn-gold" data-et="${r.id}">${icon('check')} Issue receipt</button> <button class="btn btn-sm" data-etl="${r.id}" title="You already issued the receipt(s) for this money">Already has receipts</button> <button class="btn btn-sm btn-ghost" data-etx="${r.id}" title="Not a client payment (e.g. a transfer between your own accounts)">Not a client payment</button></td></tr>`).join('')}</tbody></table></div>`
         : '<div class="card-b dk-muted" style="font-size:13.5px">No new e-Transfers. Each Interac “money deposited” email to payments@ (operating) or clientfunds@ (client trust) shows here within 15 minutes, ready for a receipt.</div>'}</div>`;
     box.querySelector('#etCheck').onclick = async (e) => {
       const b = e.currentTarget; b.disabled = true; b.innerHTML = 'Checking…';
@@ -73,12 +73,37 @@ async function list(el) {
       } catch (err) { fail(err); b.disabled = false; b.innerHTML = `${icon('history')} Check email now`; }
     };
     box.querySelectorAll('[data-et]').forEach((b) => (b.onclick = () => issueReceipt(rows.find((r) => r.id === b.dataset.et)).catch(fail)));
+    box.querySelectorAll('[data-etl]').forEach((b) => (b.onclick = () => linkExisting(rows.find((r) => r.id === b.dataset.etl))));
     box.querySelectorAll('[data-etx]').forEach((b) => (b.onclick = async () => {
       if (!(await confirmBox('Not a client payment', 'Remove this e-Transfer from the list without a receipt? Use this for money that is not from a client (for example a transfer between your own accounts).', 'Remove'))) return;
       const { error } = await db.from('etransfers').update({ status: 'ignored' }).eq('id', b.dataset.etx);
       if (error) return fail(error);
       toast('Removed'); window.dispatchEvent(new Event('refresh-counts')); etransfers();
     }));
+  }
+  // Link receipts already issued for this e-Transfer (e.g. one $400 e-Transfer = two $200 retainer receipts).
+  function linkExisting(et) {
+    const used = new Set((et.receipts || []).map((x) => x.id));
+    const day = Date.parse(et.received_at), near = (d) => Math.abs(Date.parse(d + 'T12:00:00') - day) <= 10 * 86400000;
+    const cands = rows.filter((r) => !r.voided && !used.has(r.id) && r.date && near(r.date));
+    const left = num(Number(et.amount) - Number(et.receipted_amount || 0));
+    modal({ title: `Receipts for ${money(et.amount)} from ${et.sender_name || 'this e-Transfer'}`,
+      body: `<p class="dk-muted" style="margin-bottom:10px">Tick the receipts you already issued for this money (${money(left)} left). Receipts from 10 days around ${fmtDate(et.received_at)} are shown.</p>
+        ${cands.length ? `<div class="table-wrap"><table class="t"><tbody>${cands.map((r) => `<tr><td><input type="checkbox" data-lk="${r.id}" data-amt="${r.amount}" data-k="${r.kind}" ${String(r.from).toUpperCase() === String(et.sender_name || '').toUpperCase() ? 'checked' : ''}></td>
+          <td><b>${esc(r.number || '')}</b><br><small class="dk-muted">${fmtDate(r.date)}</small></td><td>${esc(r.from)}${r.client && r.client !== r.from ? `<br><small class="dk-muted">for ${esc(r.client)}</small>` : ''}</td><td>${esc(r.what || '')}</td><td style="text-align:right"><b>${money(r.amount)}</b></td></tr>`).join('')}</tbody></table></div>
+          <p style="text-align:right;margin-top:8px">Ticked: <b id="lkSum">${money(0)}</b></p>` : '<div class="empty">No receipts around that date. Use Issue receipt instead.</div>'}`,
+      onOpen: (m) => { const sum = () => { m.querySelector('#lkSum') && (m.querySelector('#lkSum').textContent = money([...m.querySelectorAll('[data-lk]:checked')].reduce((n, i) => n + Number(i.dataset.amt), 0))); }; m.addEventListener('change', sum); sum(); },
+      actions: [{ label: 'Cancel' }, { label: 'Link', cls: 'btn-primary', onClick: async (m) => {
+        const picked = [...m.querySelectorAll('[data-lk]:checked')].map((i) => ({ kind: i.dataset.k, id: i.dataset.lk, amount: Number(i.dataset.amt) }));
+        if (!picked.length) throw new Error('Tick at least one receipt.');
+        const tot = num(picked.reduce((n, x) => n + x.amount, 0));
+        if (tot > left + 0.001) throw new Error(`The ticked receipts (${money(tot)}) are more than the ${money(left)} left on this e-Transfer.`);
+        const done = num(Number(et.receipted_amount || 0) + tot);
+        const { error } = await db.from('etransfers').update({ receipted_amount: done, receipts: [...(et.receipts || []), ...picked], status: done >= Number(et.amount) - 0.005 ? 'receipted' : 'new' }).eq('id', et.id);
+        if (error) throw error;
+        toast(done >= Number(et.amount) - 0.005 ? 'Linked. This e-Transfer is fully receipted.' : `Linked. ${money(et.amount - done)} still needs a receipt.`);
+        window.dispatchEvent(new Event('refresh-counts')); etransfers();
+      } }] });
   }
   function drawPending() {
     const pend = rows.filter((r) => r.pending), box = el.querySelector('#pend');
