@@ -3,7 +3,7 @@
 // The client stays on the receipt as the person the services are for.
 import { db, state, can, esc, icon, fmtDate, toast, fail, rpc, modal, today, confirmBox, callFn } from '../core.js';
 import { receiptHtml, receiptEmailHtml, receiptPdf } from '../receipt-template.js';
-import { money, num, METHOD_LABEL, orgSettings, receivePayment, trustTxn, quickSale, payerFor, downloadCsv, accounts, itemsList, clearFinCache } from '../fin.js';
+import { money, num, METHOD_LABEL, orgSettings, receivePayment, trustTxn, quickSale, payerFor, downloadCsv, accounts, itemsList, clearFinCache, issueReceipt } from '../fin.js';
 
 export async function render(el, [kind, id] = [], ctx = {}) {
   if (kind && id) return receipt(el, kind, id, ctx);
@@ -20,20 +20,9 @@ async function list(el) {
       <div class="grow"></div><button class="btn" id="csv">${icon('file')} Export</button>
       ${manage ? `<button class="btn btn-gold" id="issue">${icon('plus')} Issue a receipt</button>` : ''}</div>
     <div class="alert info" style="margin-bottom:14px">Every payment you record gets a receipt here, addressed to whoever paid. When a fee payer (a spouse, parent or employer) pays for a client, the receipt is issued to the payer and names the client as the person the services are for.</div>
-    <div id="pend"></div><div class="card"><div class="table-wrap" id="tbl"></div></div>`;
+    <div id="etr"></div><div id="pend"></div><div class="card"><div class="table-wrap" id="tbl"></div></div>`;
 
-  el.querySelector('#issue')?.addEventListener('click', () => modal({
-    title: 'Issue a receipt',
-    body: `<p style="margin-bottom:12px">What was the money for? The payment is recorded in the books, then the receipt opens.</p>
-      <div class="grid" style="gap:10px">
-        <button class="card kpi" data-k="inv" style="text-align:left;cursor:pointer;font:inherit;padding:14px"><b>${icon('file')} Payment of an invoice</b><br><small class="dk-muted">The client (or payer) paid an invoice you already sent.</small></button>
-        <button class="card kpi" data-k="quick" style="text-align:left;cursor:pointer;font:inherit;padding:14px"><b>${icon('dollar')} Payment without an invoice</b><br><small class="dk-muted">For example a consultation fee paid before the meeting.</small></button>
-        <button class="card kpi" data-k="trust" style="text-align:left;cursor:pointer;font:inherit;padding:14px"><b>${icon('lock')} Retainer paid in advance (trust)</b><br><small class="dk-muted">Money for work not done yet. It goes into the trust account.</small></button></div>`,
-    onOpen: (m) => m.querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => {
-      m.closest('.overlay').remove();
-      ({ inv: () => receivePayment(), quick: () => quickSale(), trust: () => trustTxn('deposit') })[b.dataset.k]();
-    })),
-  }));
+  el.querySelector('#issue')?.addEventListener('click', () => issueReceipt().catch(fail));
   el.querySelector('#flt').onclick = (e) => { if (e.target.dataset.f) { filter = e.target.dataset.f; draw(); } };
   el.querySelector('#q').oninput = (e) => { q = e.target.value.trim().toLowerCase(); draw(); };
   window.addEventListener('books-changed', () => load(), { once: true });
@@ -53,7 +42,43 @@ async function list(el) {
       ...(trust || []).map((t) => ({ kind: 'trust', id: t.id, number: t.number, date: t.txn_date, amount: t.amount, method: t.method, ref: t.reference, voided: !!t.moved_to_payment, moved: !!t.moved_to_payment, sent: t.receipt_sent_at,
         client: t.contacts?.full_name || '', from: t.received_from || t.contacts?.full_name || '', what: 'Retainer held in trust' })),
     ].sort((a, b) => (b.date || '').localeCompare(a.date || '') || String(b.number).localeCompare(String(a.number)));
-    draw();
+    draw(); etransfers();
+  }
+  // e-Transfers found in the payments@ / clientfunds@ emails that have no receipt yet.
+  async function etransfers(checked) {
+    const box = el.querySelector('#etr');
+    if (!manage) return;
+    const [{ data: list }, { data: integ }] = await Promise.all([
+      db.from('etransfers').select('*, contacts(full_name)').eq('status', 'new').order('received_at', { ascending: false }).limit(100),
+      db.from('integration_settings').select('etransfer_checked_at').eq('id', 1).maybeSingle()]);
+    const rows = list || [], at = integ?.etransfer_checked_at;
+    const acct = (a) => a === 'trust' ? '<span class="badge b-blue">Client (trust) account</span>' : a === 'operating' ? '<span class="badge b-GREEN">Operating account</span>' : '<span class="badge">Not sure: you choose</span>';
+    box.innerHTML = `<div class="card" style="margin-bottom:14px"><div class="card-h"><h3>${icon('mail')} New e-Transfers ${rows.length ? `<span class="badge b-RED">${rows.length}</span>` : ''}</h3>
+        <small class="dk-muted">${checked || (at ? `From the Interac emails · checked ${fmtDate(at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'From the Interac emails to payments@ and clientfunds@')}</small><div class="grow"></div>
+        <button class="btn btn-sm" id="etCheck">${icon('history')} Check email now</button></div>
+      ${rows.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Received</th><th>From</th><th>Message</th><th>Went into</th><th>Client</th><th style="text-align:right">Amount</th><th></th></tr></thead><tbody>
+        ${rows.map((r) => `<tr><td>${fmtDate(r.received_at)}</td><td><b>${esc(r.sender_name || 'Unknown')}</b>${r.reference ? `<br><small class="dk-muted">Ref ${esc(r.reference)}</small>` : ''}</td>
+          <td>${esc(r.message || '—')}</td><td>${acct(r.account)}</td><td>${r.contacts?.full_name ? esc(r.contacts.full_name) : '<span class="dk-muted">choose</span>'}</td>
+          <td style="text-align:right"><b>${money(r.amount)}</b></td>
+          <td style="text-align:right;white-space:nowrap"><button class="btn btn-sm btn-gold" data-et="${r.id}">${icon('check')} Issue receipt</button> <button class="btn btn-sm" data-etx="${r.id}" title="Not a client payment (e.g. a transfer between your own accounts)">Not a client payment</button></td></tr>`).join('')}</tbody></table></div>`
+        : '<div class="card-b dk-muted" style="font-size:13.5px">No new e-Transfers. Each Interac “money deposited” email to payments@ (operating) or clientfunds@ (client trust) shows here within 15 minutes, ready for a receipt.</div>'}</div>`;
+    box.querySelector('#etCheck').onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true; b.innerHTML = 'Checking…';
+      try {
+        const r = await callFn('etransfer-inbox', {});
+        const bad = Object.entries(r.errors || {}).filter(([, v]) => !/alias/.test(v));
+        toast(r.added ? `${r.added} new e-Transfer${r.added > 1 ? 's' : ''} found` : 'No new e-Transfers');
+        etransfers(bad.length ? `Couldn't read ${bad.map(([k, v]) => `${k} (${v})`).join(', ')}` : '');
+        if (r.added) window.dispatchEvent(new Event('refresh-counts'));
+      } catch (err) { fail(err); b.disabled = false; b.innerHTML = `${icon('history')} Check email now`; }
+    };
+    box.querySelectorAll('[data-et]').forEach((b) => (b.onclick = () => issueReceipt(rows.find((r) => r.id === b.dataset.et)).catch(fail)));
+    box.querySelectorAll('[data-etx]').forEach((b) => (b.onclick = async () => {
+      if (!(await confirmBox('Not a client payment', 'Remove this e-Transfer from the list without a receipt? Use this for money that is not from a client (for example a transfer between your own accounts).', 'Remove'))) return;
+      const { error } = await db.from('etransfers').update({ status: 'ignored' }).eq('id', b.dataset.etx);
+      if (error) return fail(error);
+      toast('Removed'); window.dispatchEvent(new Event('refresh-counts')); etransfers();
+    }));
   }
   function drawPending() {
     const pend = rows.filter((r) => r.pending), box = el.querySelector('#pend');

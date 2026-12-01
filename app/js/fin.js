@@ -547,3 +547,118 @@ export async function quickSale(contactId) {
   el.querySelector('#qi').addEventListener('change', gstRule);
   fill(); gstRule();
 }
+
+// ── Issue a receipt (one form) ──
+// Money came in: who paid, how much, and one question: which account did it go into?
+//   Operating account → income now: it pays one of the client's open invoices, or a fee with no invoice yet
+//                       (an invoice is created and marked paid behind the scenes).
+//   Client (trust) account → a retainer held for the client. Not income until the work is invoiced and the money
+//                       is moved from trust (CICC client account rules), so it is recorded as a trust deposit.
+// `pre` can be a detected e-Transfer (row of `etransfers`), which fills in the form and is marked done on save.
+const IR_CSS = `<style>.ir-acct{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:4px 0 12px}.ir-acct label{display:block;border:2px solid var(--line,#E3DCCD);border-radius:12px;padding:12px 14px;cursor:pointer;background:#fff}
+.ir-acct label:has(input:checked){border-color:#0B2A5C;background:#F3F6FC}.ir-acct input{margin-right:6px}.ir-acct b{color:#0B2A5C}.ir-acct small{display:block;color:#667085;margin-top:4px;line-height:1.4}
+.ir-et{background:#FFF8E8;border:1px solid #F0D9A0;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13.5px}@media(max-width:640px){.ir-acct{grid-template-columns:1fr}}</style>`;
+
+/** Net amount before GST so that net + GST (rounded like the invoice lines) equals the total received. */
+function netOf(total, rate) {
+  if (!rate) return total;
+  const base = num(total / (1 + rate / 100));
+  for (const d of [0, 0.01, -0.01, 0.02, -0.02]) { const u = num(base + d); if (num(u + num(u * rate / 100)) === total) return u; }
+  return base;
+}
+
+export async function issueReceipt(pre = {}) {
+  const [contacts, accs, items, s] = await Promise.all([contactsList(), accounts(), itemsList(), orgSettings()]);
+  const rate = s.gst_number ? Number(s.gst_rate || 5) : 0;
+  const opBank = accs.find((a) => a.system_key === 'operating_bank')?.id;
+  const income = accs.find((a) => a.system_key === 'service_income')?.id;
+  const et = pre.id ? pre : null;
+  const opMail = s.pay_email || 'payments@gracefulimmigration.ca', trMail = s.trust_email || 'clientfunds@gracefulimmigration.ca';
+  let open = [];
+  const m = modal({
+    title: et ? 'Issue receipt for this e-Transfer' : 'Issue a receipt', wide: true,
+    body: `${IR_CSS}${et ? `<div class="ir-et"><b>Interac e-Transfer</b> from <b>${esc(et.sender_name || 'unknown sender')}</b> · <b>${money(et.amount)}</b> · ${fmtDate(et.received_at)}${et.reference ? ` · ref ${esc(et.reference)}` : ''}
+        ${et.message ? `<br>Message: “${esc(et.message)}”` : ''}<br><small class="dk-muted">Sent to ${esc(et.sent_to || 'unknown address')}. Check it shows in the bank account before issuing the receipt.</small></div>` : ''}
+      <div class="row-2"><div class="field"><label>Client</label><select class="input" id="c">${contactOptions(contacts, et?.contact_id)}</select></div>
+        <div class="field"><label>Received from (shown on the receipt)</label><input class="input" id="from" placeholder="The client, or the fee payer"></div></div>
+      <div class="row-2"><div class="field"><label>Amount received (CAD)</label><input class="input" type="number" step="0.01" min="0" id="a" value="${et?.amount ?? ''}"></div>
+        <div class="field"><label>Date received</label><input class="input" type="date" id="d" value="${et ? new Date(et.received_at).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' }) : today()}"></div></div>
+      <div class="row-2"><div class="field"><label>Payment method</label><select class="input" id="m">${METHODS.map(([k, l]) => `<option value="${k}" ${k === 'etransfer' ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div class="field"><label>Reference no.</label><input class="input" id="r" value="${esc(et?.reference || '')}" placeholder="e-Transfer reference, cheque no."></div></div>
+      <label style="font-weight:600;display:block;margin-top:4px">Which account did the money go into?</label>
+      <div class="ir-acct">
+        <label><input type="radio" name="acct" value="operating" ${et?.account === 'operating' ? 'checked' : ''}><b>Operating account</b><small>Fees already earned: a consultation, or an invoice you sent. Counted as <b>income</b> now. (e-Transfers to ${esc(opMail)})</small></label>
+        <label><input type="radio" name="acct" value="trust" ${et?.account === 'trust' ? 'checked' : ''}><b>Client (trust) account</b><small>A retainer for work not done yet. Held for the client, <b>not income yet</b>: it becomes income when you invoice and move it. (e-Transfers to ${esc(trMail)})</small></label></div>
+      <div id="opBox" hidden>
+        <div class="field"><label>What is it for?</label><select class="input" id="for"></select></div>
+        <div id="noInv"><div class="row-2"><div class="field"><label>Product / service</label><select class="input" id="i"><option value="">— Choose —</option>${items.map((it) => `<option value="${it.id}">${esc(it.name)}</option>`).join('')}</select></div>
+          <div class="field"><label>Description (on the receipt)</label><input class="input" id="desc" placeholder="e.g. Initial consultation, 60 minutes"></div></div>
+          <label class="row" style="gap:8px;margin-bottom:6px"><input type="checkbox" id="g" ${rate ? 'checked' : 'disabled'}> ${rate ? `The amount includes GST ${rate}%` : 'Not registered for GST'} <small class="dk-muted" id="gAmt"></small></label></div>
+      </div>
+      <div id="trBox" hidden><div class="field"><label>Memo (optional)</label><input class="input" id="memo" placeholder="e.g. Retainer for study permit application"></div><div id="tb"></div></div>`,
+    actions: [{ label: 'Cancel' }, { label: 'Save & open receipt', cls: 'btn-gold', onClick: async (el) => {
+      const v = (q) => el.querySelector(q).value, cid = v('#c'), amt = num(v('#a')), acct = el.querySelector('[name="acct"]:checked')?.value;
+      const from = v('#from').trim(), date = v('#d') || today();
+      if (!cid) throw new Error('Choose the client.');
+      if (amt <= 0) throw new Error('Enter the amount received.');
+      if (!acct) throw new Error('Choose which account the money went into.');
+      let kind, id;
+      if (acct === 'trust') {
+        id = await rpc('trust_transaction', { p_contact: cid, p_date: date, p_type: 'deposit', p_amount: amt, p_method: v('#m'), p_reference: v('#r') || null, p_memo: v('#memo').trim() || 'Retainer held in trust' });
+        kind = 'trust';
+      } else {
+        let invId = v('#for');
+        const desc = v('#desc').trim();
+        if (invId) {
+          const inv = open.find((x) => x.id === invId);
+          if (inv && amt > Number(inv.balance) + 0.001) throw new Error(`That is more than the ${money(inv.balance)} still owing on ${inv.number}. Record the extra as a separate receipt.`);
+        } else {
+          if (!desc) throw new Error('Add a description of what was paid for.');
+          const it = items.find((x) => x.id === v('#i')), gst = rate && el.querySelector('#g').checked;
+          const client = contacts.find((c) => c.id === cid), payer = await payerFor(cid);
+          const billTo = payer && from === payer.name ? payer : from && from !== client?.full_name ? { name: from } : null;
+          const { data: inv, error } = await db.from('invoices').insert({ contact_id: cid, created_by: state.profile.id, issue_date: date, due_date: date, bill_to: billTo }).select('id').single();
+          if (error) throw error;
+          const { error: le } = await db.from('invoice_lines').insert({ invoice_id: inv.id, position: 0, item_id: it?.id || null, description: desc, quantity: 1,
+            unit_price: gst ? netOf(amt, rate) : amt, taxable: !!gst, tax_rate: gst ? rate : 0, account_id: it?.income_account_id || income });
+          if (le) throw le;
+          await rpc('post_invoice', { p_invoice: inv.id });
+          invId = inv.id;
+        }
+        const { data: posted } = await db.from('invoices').select('balance').eq('id', invId).single();
+        id = await rpc('receive_payment', { p_contact: cid, p_date: date, p_method: v('#m'), p_deposit_account: opBank || null, p_reference: v('#r') || null,
+          p_memo: desc || null, p_applications: [{ invoice_id: invId, amount: Math.min(amt, Number(posted?.balance ?? amt)) }] });
+        kind = 'payment';
+      }
+      if (from && id) await rpc('update_receipt', { p_kind: kind, p_id: id, p_received_from: from }).catch(() => {});
+      if (et) await db.from('etransfers').update({ status: 'receipted', contact_id: cid, account: acct, [kind === 'trust' ? 'trust_id' : 'payment_id']: id }).eq('id', et.id);
+      clearFinCache(); toast(acct === 'trust' ? 'Retainer recorded in the client (trust) account' : 'Payment recorded as income'); changed();
+      window.dispatchEvent(new Event('refresh-counts'));
+      location.hash = `#/client-receipts/${kind}/${id}`;
+    } }],
+  });
+  const el = m.el, $ = (q) => el.querySelector(q);
+  const showAcct = () => { const a = el.querySelector('[name="acct"]:checked')?.value; $('#opBox').hidden = a !== 'operating'; $('#trBox').hidden = a !== 'trust'; };
+  const gstNote = () => { const a = num($('#a').value); $('#gAmt').textContent = rate && $('#g').checked && a ? `(GST ${money(num(a - netOf(a, rate)))}, fee ${money(netOf(a, rate))})` : ''; };
+  const showFor = () => { $('#noInv').hidden = !!$('#for').value; };
+  async function loadClient() {
+    const cid = $('#c').value;
+    const client = contacts.find((c) => c.id === cid);
+    $('#from').value = cid ? (await payerFor(cid))?.name || client?.full_name || '' : (et?.sender_name || '');
+    if (rate && outsideCanada(client)) { $('#g').checked = false; toast(ZERO_RATED_NOTE); }
+    open = [];
+    if (cid) open = (await db.from('invoices').select('id, number, issue_date, total, balance, bill_to').eq('contact_id', cid).in('status', ['open', 'partial']).order('issue_date')).data || [];
+    const pick = et?.invoice_id && open.some((i) => i.id === et.invoice_id) ? et.invoice_id : '';
+    $('#for').innerHTML = open.map((i) => `<option value="${i.id}" ${i.id === pick ? 'selected' : ''}>Pays invoice ${esc(i.number)} · ${money(i.balance)} still owing</option>`).join('')
+      + `<option value="" ${pick || open.length ? '' : 'selected'}>A fee with no invoice yet (e.g. consultation)</option>`;
+    if (!pick) $('#for').value = open.length === 1 && Math.abs(Number(open[0].balance) - num($('#a').value)) < 0.005 ? open[0].id : '';
+    const bill = open.find((i) => i.id === $('#for').value)?.bill_to?.name; if (bill) $('#from').value = bill;
+    $('#tb').innerHTML = cid ? `<small class="dk-muted">${esc(client?.full_name || '')} has <b>${money(await rpc('trust_balance', { p_contact: cid }).catch(() => 0))}</b> in trust now.</small>` : '';
+    showFor(); gstNote();
+  }
+  el.querySelectorAll('[name="acct"]').forEach((r) => (r.onchange = showAcct));
+  $('#c').onchange = loadClient; $('#for').onchange = () => { showFor(); const b = open.find((i) => i.id === $('#for').value)?.bill_to?.name; if (b) $('#from').value = b; };
+  $('#i').onchange = () => { const it = items.find((x) => x.id === $('#i').value); if (it && !$('#desc').value) $('#desc').value = it.description || it.name; if (it && rate) $('#g').checked = !!it.taxable; gstNote(); };
+  $('#a').oninput = gstNote; $('#g').onchange = gstNote;
+  showAcct(); loadClient();
+}

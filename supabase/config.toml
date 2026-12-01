@@ -471,3 +471,6 @@ verify_jwt = false
 
 [functions.staff-sign]
 verify_jwt = false
+
+[functions.etransfer-inbox]
+verify_jwt = false
