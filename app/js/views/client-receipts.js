@@ -196,7 +196,7 @@ async function receipt(el, kind, id, { setTitle } = {}) {
       ${r.receipt_sent_at ? `<span class="badge b-GREEN">Sent ${esc(fmtDate(r.receipt_sent_at))}</span>` : ''}
       ${manage && !r.voided ? `<button class="btn btn-primary" id="edit">${icon('edit')} Edit</button><button class="btn" id="from">${icon('users')} Received from</button>` : ''}
       <button class="btn" id="print">${icon('file')} Print</button><button class="btn" id="pdf">${icon('file')} Download PDF</button>
-      ${manage && !r.voided ? `${r.receipt_sent_at ? '' : '<button class="btn" id="given" title="You gave or sent it another way">Mark as sent</button>'}<button class="btn btn-gold" id="mail">${icon('mail')} Email receipt</button>` : ''}
+      ${manage && !r.voided ? `${r.receipt_sent_at ? '' : '<button class="btn" id="given" title="You gave or sent it another way">Mark as sent</button>'}<button class="btn" id="mail" title="Open the email first to change the wording or recipients">${icon('edit')} Edit email</button><button class="btn btn-gold" id="send" title="Email the receipt with the PDF now">${icon('send')} ${r.receipt_sent_at ? 'Send again' : 'Send receipt'}</button>` : ''}
     </div>
     ${manage && r.receipt_pending && !r.receipt_sent_at && !r.voided ? `<div class="rc-ok"><div><b>${icon('bell')} Online payment: this receipt is waiting for your OK</b><span>Check the receipt below. <b>Confirm &amp; send</b> emails it to <b>${esc(email || 'no email on file')}</b> from the office mailbox, in a formal email with your logo and the PDF receipt attached.</span></div>
       <div class="rc-ok-b"><button class="btn btn-gold" id="okSend" ${email ? '' : 'disabled'}>${icon('check')} Confirm &amp; send</button><button class="btn" id="okEdit">${icon('edit')} Edit message first</button><button class="btn" id="okSkip">Don't send</button></div></div>` : ''}
@@ -337,9 +337,16 @@ async function receipt(el, kind, id, { setTitle } = {}) {
     } }],
   }));
   // One click: the formal email with the PDF receipt, from the office mailbox.
-  el.querySelector('#okSend')?.addEventListener('click', async (ev) => {
-    if (!email) return fail(new Error('There is no email address for whoever paid. Add it on the contact, or use “Email receipt”.'));
-    const b = ev.currentTarget, old = b.innerHTML; b.disabled = true; b.innerHTML = 'Sending…';
+  el.querySelector('#send')?.addEventListener('click', async (ev) => {
+    const b = ev.currentTarget;
+    if (!email) return fail(new Error('There is no email address for whoever paid. Add it on the contact, or use “Edit email” to type one.'));
+    if (!(await confirmBox(r.receipt_sent_at ? 'Send the receipt again' : 'Send the receipt', `Email receipt ${model.number} (${money(r.amount)}) with the PDF to ${email}?`, 'Send'))) return;
+    quickSend(b);
+  });
+  el.querySelector('#okSend')?.addEventListener('click', (ev) => quickSend(ev.currentTarget));
+  async function quickSend(b) {
+    if (!email) return fail(new Error('There is no email address for whoever paid. Add it on the contact, or use “Edit email”.'));
+    const old = b.innerHTML; b.disabled = true; b.innerHTML = 'Sending…';
     try {
       const pdf = await receiptPdf(html), first = String(fromName).split(' ')[0] || 'there';
       const text = `Hello ${first},\n\nThank you for your payment of ${money(r.amount)} received on ${fmtDate(model.date, { year: 'numeric', month: 'long', day: 'numeric' })}${model.client ? ` on behalf of ${model.client}` : ''}. Your official receipt is attached as a PDF, and the details are below.\n\nIf you have any questions, please reply to this email or call ${s.phone}.`;
@@ -348,7 +355,7 @@ async function receipt(el, kind, id, { setTitle } = {}) {
       await rpc('update_receipt', { p_kind: kind, p_id: id, p_sent: true });
       toast(`Receipt sent to ${email}`); window.dispatchEvent(new Event('refresh-counts')); again();
     } catch (e) { fail(e); b.disabled = false; b.innerHTML = old; }
-  });
+  }
   el.querySelector('#okEdit')?.addEventListener('click', () => el.querySelector('#mail')?.click());
   el.querySelector('#okSkip')?.addEventListener('click', async () => {
     if (!(await confirmBox('Don’t send this receipt', 'Remove it from the waiting list without sending? You can still email it later.', 'Don’t send'))) return;
