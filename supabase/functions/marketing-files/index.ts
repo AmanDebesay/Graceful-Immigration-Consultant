@@ -3,7 +3,7 @@
 //   upload_session  → OneDrive upload URL for one image/video in a section; the browser uploads straight to Microsoft (large videos in pieces)
 //   register        → after upload: check the file is in the script's folder, add it to the script
 //   move            → move a file to another section (and its OneDrive sub-folder)
-//   thumbs          → preview pictures for the script's files
+//   thumbs          → preview pictures (and video length) for the script's files
 //   open            → short-lived download link + OneDrive link
 //   delete          → move to the OneDrive recycle bin and remove from the script (writers only)
 //   save_pdf        → save the script PDF (made in the browser) into the folder, replacing the previous copy
@@ -107,14 +107,18 @@ Deno.serve(async (req) => {
         const { data: ms } = await admin.from("video_script_media").select("id, drive_item_id, mime").eq("script_id", s.id);
         const pics = (ms ?? []).filter((m) => /^(image|video)\//.test(m.mime ?? "")).slice(0, 60);
         if (!pics.length) return json(req, {});
-        const { user } = await driveConfig(admin), token = await graphToken(), out: Record<string, string> = {};
+        const { user } = await driveConfig(admin), token = await graphToken(), out: Record<string, { t: string | null; d: number | null }> = {};
         // Graph answers up to 20 requests in one call.
         for (let i = 0; i < pics.length; i += 20) {
           const part = pics.slice(i, i + 20);
           const r = await fetch("https://graph.microsoft.com/v1.0/$batch", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ requests: part.map((m, j) => ({ id: String(j), method: "GET", url: `/users/${encodeURIComponent(user)}/drive/items/${encodeURIComponent(m.drive_item_id)}/thumbnails?select=medium` })) }) });
+            body: JSON.stringify({ requests: part.map((m, j) => ({ id: String(j), method: "GET", url: `/users/${encodeURIComponent(user)}/drive/items/${encodeURIComponent(m.drive_item_id)}?$select=id,video&$expand=thumbnails` })) }) });
           const res = await r.json().catch(() => null);
-          for (const x of res?.responses ?? []) { const url = x.body?.value?.[0]?.medium?.url; if (x.status === 200 && url) out[part[+x.id].id] = url; }
+          for (const x of res?.responses ?? []) {
+            if (x.status !== 200) continue;
+            const th = x.body?.thumbnails?.[0], t = th?.large?.url || th?.medium?.url, d = x.body?.video?.duration;
+            if (t || d) out[part[+x.id].id] = { t: t ?? null, d: d ?? null };
+          }
         }
         return json(req, out);
       }

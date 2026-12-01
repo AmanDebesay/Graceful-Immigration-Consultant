@@ -172,10 +172,10 @@ async function editor(el, id) {
           <div class="vs-sum">${Object.entries(SEC).map(([k, x]) => `<a href="javascript:void 0" data-go="${k}"><i class="vs-dot ${k}"></i>${x.t} <b>${M.filter((m) => secOf(m) === k).length}</b></a>`).join('')}</div></div>
           <div class="card-b vs-secs">${Object.entries(SEC).map(([k, x]) => { const fs = M.filter((m) => secOf(m) === k);
             return `<section class="vs-sec ${k}" id="sec-${k}" data-sec="${k}"><div class="vs-sec-h"><span class="vs-sec-i">${icon(x.ic)}</span><div><b>${x.t}</b><small>${x.d}</small></div><em>${fs.length} file${fs.length === 1 ? '' : 's'}</em>
-                ${canPut(k) ? `<label class="btn btn-sm">${icon('upload')} Add files<input type="file" data-up="${k}" multiple hidden accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.ppt,.pptx,.zip,.srt,.psd,.ai"></label>` : ''}</div>
+                ${canPut(k) ? `<label class="btn btn-sm btn-gold">${icon('plus')} Add files<input type="file" data-up="${k}" multiple hidden accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.ppt,.pptx,.zip,.srt,.psd,.ai"></label>` : ''}</div>
               <div class="vs-upl" data-prog="${k}"></div>
-              ${fs.length ? `<div class="vs-grid">${fs.map((m) => tile(m, k)).join('')}</div>`
-                : `<div class="vs-empty">${canPut(k) ? `Drop files here${k === 'final' && !W ? ' when the video is finished' : ''} · up to 2 GB each` : 'Nothing here yet.'}</div>`}</section>`; }).join('')}</div></div></div></div>`;
+              ${fs.length ? `<div class="vf-grid">${fs.map((m) => tile(m, k)).join('')}</div>`
+                : `<div class="vs-empty">${canPut(k) ? `${icon('upload')}<b>Drag &amp; drop files here, or use Add files</b><small>${k === 'final' && !W ? 'Put the finished video here · ' : ''}up to 2 GB per file · videos, pictures, audio, PDF</small>` : 'Nothing here yet.'}</div>`}</section>`; }).join('')}</div></div></div></div>`;
   const $ = (q) => el.querySelector(q), prev = $('#prev');
   dcThread($('#dcBox'), 'script', id);
   const paint = () => {
@@ -281,23 +281,116 @@ async function editor(el, id) {
     sec.addEventListener('drop', (e) => { e.preventDefault(); sec.classList.remove('on'); if (e.dataTransfer.files.length) up([...e.dataTransfer.files], sec.dataset.sec); });
   });
   el.querySelectorAll('[data-go]').forEach((a) => (a.onclick = () => $(`#sec-${a.dataset.go}`).scrollIntoView({ behavior: 'smooth', block: 'center' })));
-  el.querySelectorAll('[data-mv]').forEach((sel) => (sel.onchange = async () => { const to = sel.value; if (!to) return; sel.disabled = true;
-    try { await callFn('marketing-files', { action: 'move', id: sel.dataset.mv, section: to }); toast(`Moved to ${SEC[to].t}`); reload(); } catch (err) { fail(err); sel.disabled = false; sel.value = ''; } }));
-  // Previews of pictures and videos (short-lived links from OneDrive; the icon stays if there is none)
+  // Short-lived OneDrive links (about an hour), asked for once per file while the page is open
+  const links = {}, link = (mid) => (links[mid] ||= callFn('marketing-files', { action: 'open', id: mid }).catch((err) => { delete links[mid]; throw err; }));
+  const byId = (mid) => M.find((m) => m.id === mid), order = Object.keys(SEC).flatMap((k) => M.filter((m) => secOf(m) === k));
+  const download = async (m) => { const r = await link(m.id); const a = document.createElement('a'); a.href = r.url; a.download = m.name; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); };
+  $('.vs-secs').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-pv],[data-dl],[data-od],[data-to],[data-rm]'); if (!b) return;
+    b.closest('details')?.removeAttribute('open');
+    const m = byId(b.dataset.pv || b.dataset.dl || b.dataset.od || b.dataset.mvid || b.dataset.rm); if (!m) return;
+    if (b.dataset.pv) return viewer(order, order.indexOf(m), { link, download, thumbs });
+    if (b.dataset.dl) { b.disabled = true; try { await download(m); } catch (err) { fail(err); } b.disabled = false; return; }
+    if (b.dataset.od) { const w = window.open('about:blank', '_blank'); try { const r = await link(m.id); if (w) w.location = r.web_url || r.url; } catch (err) { w?.close(); fail(err); } return; }
+    if (b.dataset.to) { try { await callFn('marketing-files', { action: 'move', id: m.id, section: b.dataset.to }); toast(`Moved to ${SEC[b.dataset.to].t}`); reload(); } catch (err) { fail(err); } return; }
+    if (!(await confirmBox('Delete file', `Move “${m.name}” to the OneDrive recycle bin and remove it from the script?`, 'Delete', true))) return;
+    try { await callFn('marketing-files', { action: 'delete', id: m.id }); toast('File deleted'); reload(); } catch (err) { fail(err); }
+  });
+  // Close an open ⋯ menu when clicking anywhere else
+  el.addEventListener('click', (e) => el.querySelectorAll('details.vs-more[open]').forEach((d) => { if (!d.contains(e.target)) d.removeAttribute('open'); }));
+  // Preview pictures and video length from OneDrive (the icon stays if there is none)
+  let thumbs = {};
   if (M.some((m) => /^(image|video)/.test(m.mime))) callFn('marketing-files', { action: 'thumbs', script_id: id }).then((t) => {
-    el.querySelectorAll('[data-thumb]').forEach((b) => { const u = t?.[b.dataset.thumb]; if (u) { b.style.backgroundImage = `url("${u}")`; b.classList.add('has'); } });
+    thumbs = Object.fromEntries(Object.entries(t || {}).map(([k, v]) => [k, typeof v === 'string' ? { t: v } : v]));
+    el.querySelectorAll('[data-thumb]').forEach((b) => { const x = thumbs[b.dataset.thumb]; if (!x) return;
+      if (x.t) { b.style.backgroundImage = `url("${x.t}")`; b.classList.add('has'); }
+      const d = b.querySelector('.vs-dur'); if (d && x.d) { d.textContent = dur(x.d / 1000); d.hidden = false; } });
   }).catch(() => {});
-  el.querySelectorAll('[data-open]').forEach((b) => (b.onclick = async () => { const w = window.open('about:blank', '_blank'); try { const r = await callFn('marketing-files', { action: 'open', id: b.dataset.open }); if (w) w.location = r.web_url || r.url; } catch (err) { w?.close(); fail(err); } }));
-  el.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = async () => { if (!(await confirmBox('Delete file', 'Move this file to the OneDrive recycle bin and remove it from the script?', 'Delete', true))) return; try { await callFn('marketing-files', { action: 'delete', id: b.dataset.rm }); toast('File deleted'); reload(); } catch (err) { fail(err); } }));
+}
+
+const SVG = {
+  eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 4 12l7 7M20 5l-7 7 7 7"/></svg>',
+  fwd: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m13 5 7 7-7 7M4 5l7 7-7 7"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg>',
+};
+const kindOf = (m) => (/^image/.test(m.mime) ? 'img' : /^video/.test(m.mime) ? 'vid' : /^audio/.test(m.mime) ? 'aud' : /pdf$/.test(m.mime || '') || /\.pdf$/i.test(m.name) ? 'pdf' : 'doc');
+const ext = (m) => (String(m.name).match(/\.([a-z0-9]{1,5})$/i)?.[1] || '').toUpperCase();
+const dur = (t) => { t = Math.max(0, Math.round(t || 0)); const h = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`; };
+
+// Full-screen viewer: pictures, video and audio play here (back/forward 10 s, speed, full screen); arrows move through the files.
+function viewer(list, at, { link, download, thumbs }) {
+  const ov = document.createElement('div'); ov.className = 'vs-lb'; document.body.appendChild(ov);
+  let i = at, media = null;
+  const close = () => { media?.pause?.(); ov.remove(); document.removeEventListener('keydown', key); };
+  const show = async () => {
+    const m = list[i], k = kindOf(m), sec = SEC[secOf(m)];
+    media = null;
+    ov.innerHTML = `<div class="vs-lb-top"><div><b>${esc(m.name)}</b><small><i class="vs-dot ${secOf(m)}"></i>${sec.t} · ${ext(m) || 'File'} · ${fsize(m.size)} · ${esc(staffName(m.uploaded_by))} · ${timeAgo(m.created_at)}</small></div>
+        <span class="vs-lb-n">${i + 1} / ${list.length}</span><button class="btn btn-sm" data-l="dl">${SVG.dl} Download</button><button class="btn btn-sm" data-l="od">${icon('external')} OneDrive</button><button class="btn btn-sm btn-ghost vs-lb-x" data-l="x" title="Close (Esc)">${icon('x')}</button></div>
+      <div class="vs-lb-main"><button class="vs-lb-arr" data-l="prev" ${list.length < 2 ? 'hidden' : ''} title="Previous file">${SVG.prev}</button>
+        <div class="vs-lb-stage">${thumbs[m.id]?.t ? `<img class="vs-lb-ph" src="${esc(thumbs[m.id].t)}" alt="">` : ''}<div class="loading"><div class="spin"></div></div></div>
+        <button class="vs-lb-arr" data-l="next" ${list.length < 2 ? 'hidden' : ''} title="Next file">${SVG.next}</button></div>
+      ${k === 'vid' || k === 'aud' ? `<div class="vs-lb-ctl"><button data-l="b10" title="Back 10 seconds (←)">${SVG.back}<small>10</small></button><button class="vs-lb-pp" data-l="pp" title="Play / pause (space)">${SVG.play}</button><button data-l="f10" title="Forward 10 seconds (→)">${SVG.fwd}<small>10</small></button>
+        <span class="vs-lb-t">0:00 / 0:00</span><label>Speed <select data-l="rate">${[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => `<option value="${r}" ${r === 1 ? 'selected' : ''}>${r}×</option>`).join('')}</select></label></div>` : ''}`;
+    const stage = ov.querySelector('.vs-lb-stage');
+    let r;
+    try { r = await link(m.id); } catch (err) { stage.innerHTML = `<div class="vs-lb-doc">${icon('alert')}<b>Couldn't open this file</b><small>${esc(err.message || err)}</small></div>`; return; }
+    if (list[i] !== m) return;   // moved on while loading
+    if (k === 'img') stage.innerHTML = `<img src="${esc(r.url)}" alt="${esc(m.name)}">`;
+    else if (k === 'vid') stage.innerHTML = `<video src="${esc(r.url)}" controls autoplay playsinline preload="metadata"${thumbs[m.id]?.t ? ` poster="${esc(thumbs[m.id].t)}"` : ''}></video>`;
+    else if (k === 'aud') stage.innerHTML = `<div class="vs-lb-doc">${icon('pulse')}<b>${esc(m.name)}</b><audio src="${esc(r.url)}" controls autoplay></audio></div>`;
+    else stage.innerHTML = `<div class="vs-lb-doc">${icon('file')}<b>${esc(m.name)}</b><small>${ext(m) || 'This'} files open in OneDrive.</small>
+      <div style="display:flex;gap:8px"><button class="btn btn-gold" data-l="od">${icon('external')} Open in OneDrive</button><button class="btn" data-l="dl">${SVG.dl} Download</button></div></div>`;
+    media = stage.querySelector('video,audio');
+    if (media) {
+      const t = ov.querySelector('.vs-lb-t'), pp = ov.querySelector('.vs-lb-pp');
+      const tick = () => { if (t) t.textContent = `${dur(media.currentTime)} / ${dur(media.duration)}`; };
+      media.addEventListener('timeupdate', tick); media.addEventListener('loadedmetadata', tick);
+      media.addEventListener('play', () => { if (pp) pp.innerHTML = SVG.pause; });
+      media.addEventListener('pause', () => { if (pp) pp.innerHTML = SVG.play; });
+    }
+  };
+  const seek = (d) => { if (media) media.currentTime = Math.min(Math.max(0, media.currentTime + d), media.duration || 1e9); };
+  const go = (d) => { if (list.length < 2) return; media?.pause?.(); i = (i + d + list.length) % list.length; show(); };
+  ov.addEventListener('click', async (e) => {
+    if (e.target === ov || e.target.classList.contains('vs-lb-main')) return close();
+    const a = e.target.closest('[data-l]')?.dataset.l; if (!a || a === 'rate') return;
+    const m = list[i];
+    if (a === 'x') close(); else if (a === 'prev') go(-1); else if (a === 'next') go(1);
+    else if (a === 'b10') seek(-10); else if (a === 'f10') seek(10);
+    else if (a === 'pp' && media) media.paused ? media.play() : media.pause();
+    else if (a === 'dl') { try { await download(m); } catch (err) { fail(err); } }
+    else if (a === 'od') { const w = window.open('about:blank', '_blank'); try { const r = await link(m.id); if (w) w.location = r.web_url || r.url; } catch (err) { w?.close(); fail(err); } }
+  });
+  ov.addEventListener('change', (e) => { if (e.target.dataset.l === 'rate' && media) media.playbackRate = +e.target.value; });
+  // Keys: Esc closes; with a video ← → jump 10 s and space plays/pauses, otherwise ← → change file
+  const key = (e) => {
+    if (e.target.closest?.('select,input,textarea')) return;
+    if (e.key === 'Escape') return close();
+    if (media && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); return seek(e.key === 'ArrowLeft' ? -10 : 10); }
+    if (media && e.key === ' ') { e.preventDefault(); return media.paused ? media.play() : media.pause(); }
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') go(-1); else if (e.key === 'ArrowRight' || e.key === 'PageDown') go(1);
+  };
+  document.addEventListener('keydown', key);
+  show();
 }
 
 function tile(m, k) {
-  const kind = /^image/.test(m.mime) ? 'img' : /^video/.test(m.mime) ? 'vid' : /^audio/.test(m.mime) ? 'aud' : 'doc';
-  const mine = m.uploaded_by === state.profile.id, moves = Object.keys(SEC).filter((x) => x !== k && canPut(x) && (writer() || mine));
-  return `<div class="vs-tile"><button class="vs-th ${kind}" data-open="${m.id}" data-thumb="${m.id}" title="Open">${icon(kind === 'vid' ? 'video' : kind === 'img' ? 'camera' : kind === 'aud' ? 'pulse' : 'file')}${kind === 'vid' ? '<i class="vs-play"></i>' : ''}</button>
-    <div class="vs-tb"><b title="${esc(m.name)}">${esc(m.name)}</b><small><span class="vs-av" title="${esc(staffName(m.uploaded_by))}">${initials(m.uploaded_by)}</span>${fsize(m.size)} · ${timeAgo(m.created_at)}</small></div>
-    <div class="vs-ta">${moves.length ? `<select class="input" data-mv="${m.id}" title="Move to another section"><option value="">Move to…</option>${moves.map((x) => `<option value="${x}">${SEC[x].t}</option>`).join('')}</select>` : ''}
-      ${writer() ? `<button class="btn btn-sm btn-ghost" data-rm="${m.id}" title="Delete">${icon('trash')}</button>` : ''}</div></div>`;
+  const kind = kindOf(m), mine = m.uploaded_by === state.profile.id, moves = Object.keys(SEC).filter((x) => x !== k && canPut(x) && (writer() || mine));
+  return `<div class="vs-tile"><button class="vs-th ${kind}" data-pv="${m.id}" data-thumb="${m.id}" title="Preview">${icon(kind === 'vid' ? 'video' : kind === 'img' ? 'camera' : kind === 'aud' ? 'pulse' : 'file')}
+      ${kind === 'vid' || kind === 'aud' ? `<i class="vs-play">${SVG.play}</i>` : ''}<span class="vs-dur" hidden></span></button>
+    <div class="vs-tb"><b title="${esc(m.name)}">${esc(m.name)}</b><small><span class="vs-av" title="${esc(staffName(m.uploaded_by))}">${initials(m.uploaded_by)}</span>${ext(m) ? `<span class="vs-ext">${ext(m)}</span>` : ''}${fsize(m.size)} · ${timeAgo(m.created_at)}</small></div>
+    <div class="vs-ta"><button data-pv="${m.id}">${SVG.eye}<span>Preview</span></button><button data-dl="${m.id}">${SVG.dl}<span>Download</span></button>
+      <details class="vs-more"><summary title="More">${SVG.more}</summary><div>
+        <button data-od="${m.id}">${icon('external')} Open in OneDrive</button>
+        ${moves.map((x) => `<button data-to="${x}" data-mvid="${m.id}">${icon(SEC[x].ic)} Move to ${SEC[x].t}</button>`).join('')}
+        ${writer() ? `<button class="danger" data-rm="${m.id}">${icon('trash')} Delete</button>` : ''}</div></details></div></div>`;
 }
 
 const CSS = `<style>
@@ -333,18 +426,46 @@ const CSS = `<style>
 .vs-sec-h em{font-style:normal;font-size:12px;font-weight:700;color:#475467;background:#F2F4F7;border-radius:99px;padding:2px 9px}
 .vs-sec-i{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:#EEF2F8;color:#0B2A5C;flex:none}.vs-sec.work .vs-sec-i{background:#FFF1D6;color:#B54708}.vs-sec.final .vs-sec-i{background:#D1FADF;color:#067647}.vs-sec-i svg{width:18px;height:18px}
 .vs-sec-h label.btn{cursor:pointer}
-.vs-empty{margin-top:10px;border:2px dashed #E4DAC6;border-radius:10px;padding:14px;text-align:center;color:#667085;font-size:12.5px}
-.vs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-top:10px}
-.vs-tile{border:1px solid #EFE6D3;border-radius:12px;background:#fff;overflow:hidden;display:flex;flex-direction:column}
-.vs-th{position:relative;height:110px;border:0;display:grid;place-items:center;background:#EEF2F8 center/cover no-repeat;color:#0B2A5C;cursor:pointer}
-.vs-th.img{background-color:#FCE7F6;color:#C11574}.vs-th.vid{background-color:#FFF1D6;color:#B54708}.vs-th.aud{background-color:#F4EBFF;color:#6941C6}.vs-th svg{width:26px;height:26px}
-.vs-th.has svg{display:none}.vs-th:hover{filter:brightness(.96)}
-.vs-play{position:absolute;width:34px;height:34px;border-radius:50%;background:rgba(11,42,92,.75);display:grid;place-items:center}.vs-play::after{content:'';border-left:11px solid #fff;border-top:7px solid transparent;border-bottom:7px solid transparent;margin-left:3px}
-.vs-th:not(.has) .vs-play{display:none}
-.vs-tb{padding:8px 10px 4px;min-width:0}.vs-tb b{display:block;font-size:12.5px;color:#0B2A5C;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.vs-tb small{display:flex;gap:6px;align-items:center;color:#667085;font-size:11.5px;margin-top:3px}
+.vs-empty{margin-top:10px;border:2px dashed #E4DAC6;border-radius:12px;padding:18px;text-align:center;color:#667085;font-size:12.5px;display:flex;flex-direction:column;align-items:center;gap:3px}
+.vs-empty svg{width:24px;height:24px;color:#B8861F}.vs-empty b{color:#0B2A5C;font-size:13.5px}
+.vf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:12px;margin-top:12px}
+.vs-tile{border:1px solid #EFE6D3;border-radius:14px;background:#fff;display:flex;flex-direction:column;box-shadow:0 2px 6px rgba(16,24,40,.05);transition:box-shadow .15s,transform .15s}
+.vs-tile:hover{box-shadow:0 10px 24px rgba(16,24,40,.12);transform:translateY(-2px)}
+.vs-th{position:relative;aspect-ratio:16/10;border:0;border-radius:13px 13px 0 0;display:grid;place-items:center;background:#EEF2F8 center/cover no-repeat;color:#0B2A5C;cursor:zoom-in;overflow:hidden}
+.vs-th.img{background-color:#FCE7F6;color:#C11574}.vs-th.vid{background-color:#1C2333;color:#F2C462;cursor:pointer}.vs-th.aud{background-color:#F4EBFF;color:#6941C6;cursor:pointer}.vs-th.pdf{background-color:#FEE4E2;color:#B42318}
+.vs-th>svg{width:30px;height:30px}.vs-th.has>svg{display:none}
+.vs-play{position:absolute;width:46px;height:46px;border-radius:50%;background:rgba(11,42,92,.78);color:#fff;display:grid;place-items:center;box-shadow:0 4px 14px rgba(0,0,0,.3);transition:transform .15s}
+.vs-play svg{width:20px;height:20px;margin-left:3px}.vs-th:not(.has) .vs-play{display:none}.vs-tile:hover .vs-play{transform:scale(1.1)}
+.vs-dur{position:absolute;right:7px;bottom:7px;background:rgba(0,0,0,.72);color:#fff;font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px}
+.vs-tb{padding:9px 11px 4px;min-width:0}.vs-tb b{display:block;font-size:13px;color:#0B2A5C;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vs-tb small{display:flex;gap:6px;align-items:center;color:#667085;font-size:11.5px;margin-top:4px;white-space:nowrap;overflow:hidden}
 .vs-av{width:20px;height:20px;border-radius:50%;background:#0B2A5C;color:#fff;font-size:9.5px;font-weight:700;display:grid;place-items:center;flex:none}
-.vs-ta{display:flex;gap:4px;align-items:center;padding:4px 8px 8px}.vs-ta select{flex:1;min-width:0;height:30px;padding:2px 6px;font-size:12px}
+.vs-ext{font-size:10px;font-weight:800;letter-spacing:.04em;color:#0B2A5C;background:#EEF2F8;border-radius:5px;padding:1px 5px}
+.vs-ta{display:flex;align-items:center;border-top:1px solid #F2ECDF;margin-top:6px}
+.vs-ta>button,.vs-more>summary{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;border:0;background:none;padding:7px 4px;font:inherit;font-size:11.5px;font-weight:600;color:#344054;cursor:pointer;list-style:none}
+.vs-ta>button:hover,.vs-more>summary:hover{color:#0B2A5C;background:#FAF6EC}.vs-ta>button:first-child{border-bottom-left-radius:13px}.vs-ta>button:disabled{opacity:.5}
+.vs-ta svg{width:17px;height:17px}.vs-more{position:relative;flex:0 0 44px}.vs-more>summary{height:100%;justify-content:center;border-bottom-right-radius:13px}.vs-more>summary::-webkit-details-marker{display:none}
+.vs-more>div{position:absolute;right:4px;bottom:calc(100% + 4px);z-index:20;background:#fff;border:1px solid #E4DAC6;border-radius:12px;box-shadow:0 14px 34px rgba(16,24,40,.18);padding:5px;min-width:220px;display:flex;flex-direction:column}
+.vs-more>div button{display:flex;gap:8px;align-items:center;border:0;background:none;text-align:left;padding:8px 10px;border-radius:8px;font:inherit;font-size:13px;color:#1C2333;cursor:pointer}
+.vs-more>div button:hover{background:#F6F1E6}.vs-more>div button.danger{color:#B42318}.vs-more>div svg{width:15px;height:15px}
+.vs-lb{position:fixed;inset:0;z-index:1000;background:rgba(5,12,28,.97);display:flex;flex-direction:column;color:#fff}
+.vs-lb-top{display:flex;gap:10px;align-items:center;padding:12px 18px;border-bottom:1px solid rgba(255,255,255,.08)}.vs-lb-top>div{flex:1;min-width:0}
+.vs-lb-top b{display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vs-lb-top small{display:flex;gap:6px;align-items:center;color:#B9C2D3;font-size:12px}
+.vs-lb-top .btn{background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.18)}.vs-lb-top .btn svg{width:15px;height:15px}.vs-lb-n{font-size:12.5px;color:#B9C2D3;white-space:nowrap}
+.vs-lb-main{flex:1;min-height:0;display:flex;align-items:center;gap:10px;padding:14px}
+.vs-lb-stage{flex:1;min-width:0;height:100%;min-height:0;display:flex;align-items:center;justify-content:center;position:relative}
+.vs-lb-stage>img,.vs-lb-stage>video{max-width:100%;max-height:100%;object-fit:contain;min-width:0;min-height:0;border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.5);background:#000}
+.vs-lb-stage>.vs-lb-ph{position:absolute;filter:blur(2px) brightness(.6)}.vs-lb-stage .loading{position:absolute}
+.vs-lb-arr{flex:none;width:46px;height:46px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;cursor:pointer}.vs-lb-arr:hover{background:rgba(255,255,255,.24)}.vs-lb-arr svg{width:22px;height:22px}
+.vs-lb-doc{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;background:rgba(255,255,255,.06);border-radius:16px;padding:34px 40px;max-width:520px}
+.vs-lb-doc>svg{width:44px;height:44px;color:#F2C462}.vs-lb-doc b{font-size:16px;word-break:break-word}.vs-lb-doc small{color:#B9C2D3}
+.vs-lb-ctl{display:flex;gap:10px;align-items:center;justify-content:center;padding:10px 18px 16px;flex-wrap:wrap}
+.vs-lb-ctl>button{position:relative;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;cursor:pointer}
+.vs-lb-ctl>button:hover{background:rgba(255,255,255,.24)}.vs-lb-ctl>button svg{width:20px;height:20px}
+.vs-lb-ctl>button small{position:absolute;bottom:3px;font-size:9px;font-weight:800}.vs-lb-ctl .vs-lb-pp{width:56px;height:56px;background:linear-gradient(135deg,#F2C462,#C9932E);color:#0B2A5C}
+.vs-lb-t{font-variant-numeric:tabular-nums;font-size:13px;color:#DDE3EE;min-width:96px;text-align:center}
+.vs-lb-ctl label{display:flex;gap:6px;align-items:center;font-size:12.5px;color:#B9C2D3}.vs-lb-ctl select{background:#1C2333;color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:4px 6px}
+@media (max-width:700px){.vs-lb-top{flex-wrap:wrap}.vs-lb-arr{width:36px;height:36px}.vs-lb-main{padding:8px;gap:4px}}
 .vs-files{display:flex;flex-direction:column;gap:8px;margin-top:12px}
 .vs-file{display:flex;gap:10px;align-items:center;border:1px solid #EFE6D3;border-radius:12px;padding:8px 10px;background:#fff}.vs-file>div{flex:1;min-width:0}
 .vs-file b{display:block;font-size:13px;color:#0B2A5C;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vs-file small{color:#667085;font-size:11.5px}
