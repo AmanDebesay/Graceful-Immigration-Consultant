@@ -12,9 +12,10 @@ const ZONES = [
 const CITIES = { lethbridge: ['Lethbridge', 49.69, -112.84, 'America/Edmonton'], calgary: ['Calgary', 51.05, -114.07, 'America/Edmonton'],
   edmonton: ['Edmonton', 53.55, -113.49, 'America/Edmonton'], medicinehat: ['Medicine Hat', 50.04, -110.68, 'America/Edmonton'],
   vancouver: ['Vancouver', 49.28, -123.12, 'America/Vancouver'], winnipeg: ['Winnipeg', 49.9, -97.14, 'America/Winnipeg'],
-  toronto: ['Toronto', 43.65, -79.38, 'America/Toronto'], ottawa: ['Ottawa', 45.42, -75.69, 'America/Toronto'], london: ['London', 51.51, -0.13, 'Europe/London'] };
-const DEFAULTS = { clock: true, weather: true, todo: true, notes: true, daily: 'off', cities: ['lethbridge', 'calgary', 'toronto'],
-  zones: ['America/Toronto', 'Europe/London', 'Africa/Asmara', 'Africa/Addis_Ababa'], hidden: false, v: 2 };
+  toronto: ['Toronto', 43.65, -79.38, 'America/Toronto'], ottawa: ['Ottawa', 45.42, -75.69, 'America/Toronto'], london: ['London', 51.51, -0.13, 'Europe/London'],
+  asmara: ['Asmara', 15.33, 38.93, 'Africa/Asmara'], addis: ['Addis Ababa', 9.03, 38.74, 'Africa/Addis_Ababa'] };
+const DEFAULTS = { clock: true, weather: true, todo: true, notes: true, daily: 'off', cities: ['lethbridge', 'calgary', 'toronto', 'asmara', 'addis'],
+  zones: ['America/Toronto', 'Europe/London', 'Africa/Asmara', 'Africa/Addis_Ababa'], hidden: false, v: 3 };
 
 // Daily verse / quote: references only; the verse text comes from public Bible and Quran services (World English Bible,
 // Saheeh International) the first time each day and is kept for the day.
@@ -58,7 +59,8 @@ export async function mountDesk(box) {
   let S = { ...DEFAULTS, ...(row.settings || {}) }, todos = Array.isArray(row.todos) ? row.todos : [], notes = row.notes || '';
   let timer = null, saveT = null;
   // Desks saved before several weather cities: keep their city first, add Calgary and Toronto weather and the Toronto and London clocks
-  if (S.v !== 2) { S.cities = [...new Set([S.city || 'lethbridge', 'calgary', 'toronto'])].filter((k) => CITIES[k]); S.zones = [...new Set(['America/Toronto', 'Europe/London', ...(S.zones || [])])].slice(0, 6); S.v = 2; delete S.city; }
+  if (!(S.v >= 2)) { S.cities = [...new Set([S.city || 'lethbridge', 'calgary', 'toronto'])].filter((k) => CITIES[k]); S.zones = [...new Set(['America/Toronto', 'Europe/London', ...(S.zones || [])])].slice(0, 6); delete S.city; }
+  if (!(S.v >= 3)) { S.cities = [...new Set([...(S.cities || []), 'asmara', 'addis'])].slice(0, 6); S.v = 3; }
 
   const save = () => { clearTimeout(saveT); saveT = setTimeout(async () => {
     const r = { settings: S, todos, notes }; store.set(cacheKey, r);
@@ -173,12 +175,12 @@ export async function mountDesk(box) {
     modal({ title: 'My Desk', body: `<p class="dk-muted" style="margin-top:0">Only you see your desk. Choose what is on it.</p>
         <div class="dsk-opts">${tg('clock', 'Clocks')}${tg('weather', 'Weather')}${tg('todo', 'My to-do')}${tg('notes', 'Notes')}</div>
         <div class="field"><label>Verse or quote of the day</label><select class="input" id="sDaily">${Object.entries(DAILY).map(([k, l]) => `<option value="${k}" ${S.daily === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-        <div class="field"><label>Weather for <small class="dk-muted">up to 4; the first one checked gets the forecast</small></label><div class="dsk-zsel">${Object.entries(CITIES).map(([k, [l]]) => `<label><input type="checkbox" data-c="${k}" ${(S.cities || []).includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
+        <div class="field"><label>Weather for <small class="dk-muted">up to 6; the first one checked gets the forecast</small></label><div class="dsk-zsel">${Object.entries(CITIES).map(([k, [l]]) => `<label><input type="checkbox" data-c="${k}" ${(S.cities || []).includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
         <div class="field"><label>Other clocks <small class="dk-muted">Lethbridge time is always shown</small></label><div class="dsk-zsel">${ZONES.slice(1).map(([z, l]) => `<label><input type="checkbox" data-z="${z}" ${(S.zones || []).includes(z) ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>`,
       actions: [{ label: 'Hide My Desk', onClick: () => { S.hidden = true; save(); draw(); } }, { label: 'Cancel' },
         { label: 'Save', cls: 'btn-gold', onClick: (m) => {
           m.querySelectorAll('[data-s]').forEach((c) => (S[c.dataset.s] = c.checked));
-          S.daily = m.querySelector('#sDaily').value; S.cities = [...m.querySelectorAll('[data-c]:checked')].map((c) => c.dataset.c).slice(0, 4);
+          S.daily = m.querySelector('#sDaily').value; S.cities = [...m.querySelectorAll('[data-c]:checked')].map((c) => c.dataset.c).slice(0, 6);
           S.zones = [...m.querySelectorAll('[data-z]:checked')].map((c) => c.dataset.z).slice(0, 6);
           save(); draw(); toast('Desk updated');
         } }] });
