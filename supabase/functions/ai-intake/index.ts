@@ -3,6 +3,8 @@
 // where to save the file. Nothing is changed here; the owner approves each action in the dashboard, which applies it
 // with the normal permissions and checks. Only the owner's account is accepted (not other staff, by the owner's choice).
 // Client content is sent to the AI provider (Anthropic) to do this; token counts are logged, the content is not stored.
+// mode "agreement": fills the matter fields of an agreement being generated (tasks, fees, scope, exclusions, end…) from
+// the owner's notes, and says if another agreement type fits better. The legal wording stays the template's.
 import Anthropic from "npm:@anthropic-ai/sdk";
 import { adminClient, callerProfile, corsHeaders, json } from "../_shared/common.ts";
 
@@ -12,6 +14,48 @@ const DL_KINDS = ["ircc_letter", "medical", "biometrics", "passport", "imm5744",
 const DOC_CATS = ["documents", "forms", "correspondence", "decisions", "agreements", "representative"];
 
 const S = (description: string) => ({ type: "string", description });
+
+// Agreement fields the AI may fill (the matter only: never client identity, business details or legal mechanics)
+const AGR_FIELDS: Record<string, string> = {
+  program: "Program / application the agreement is for", preliminary_advice: "Advice already given (short)", scope: "Services to be provided, one per line",
+  timeframes: "Timelines, one per line", instructions: "Special client instructions", excluded: "Services NOT included, one per line",
+  billing: "flat or hourly", milestones: "Tasks / stages with what is included and the professional fee (CAD, before GST)", hourly_rate: "CAD per hour", est_hours: "Estimated hours",
+  retainer: "Retainer deposit to trust (CAD)", disbursements: "Disbursements, one per line", payment_days: "Days to pay an invoice",
+  end_trigger: "When a limited-scope agreement ends, in words", end_date: "End date YYYY-MM-DD or empty", purpose: "Purpose of the consultation", consult_length: "e.g. 60 minutes",
+  consult_method: "How the consultation happens", fee: "Consultation fee (CAD)", matter: "The matter (non-engagement)", reason: "Reason (amendment / closing)", changes: "Changes, one per line",
+  fee_change: "Fee change", close_kind: "completed, client_ended or withdrawn", file_status: "Status of the file at closing", deadlines: "Upcoming deadlines the client must know", next_steps: "Next steps for the client",
+  final_account: "Final account summary", documents_list: "Documents being reviewed", deliverable: "What the review delivers", review_days: "Business days for the review",
+  payer_other: "true if someone other than the client pays", payer_name: "Payer's name", payer_relationship: "Payer's relationship to the client", payer_email: "Payer email", payer_phone: "Payer phone",
+  relationship: "Personal relationship (pro bono for family or friends)",
+};
+const AGR_TYPES: Record<string, string> = {
+  consultation: "Initial Consultation Agreement: paid advice before representation", retainer: "Retainer / Service Agreement: full representation on an application",
+  limited_scope: "Limited-scope retainer: named tasks only (status check, ATIP/GCMS notes, one email or webform), ends when they are done",
+  doc_review: "Document / application review: someone else prepared the forms", monitoring: "Ongoing monitoring plan: monthly watching of a file",
+  amendment: "Amendment to a signed retainer", non_engagement: "Non-engagement letter: declining the matter", termination: "Closing letter: the file ends",
+  payer: "Third-party payer agreement", conflict: "Conflict consent", consent_share: "Consent to share information",
+};
+function agreementSchema(fields: Record<string, unknown>) {
+  const props: Record<string, any> = {};
+  for (const [k, v] of Object.entries(fields)) {
+    if (!AGR_FIELDS[k]) continue;
+    props[k] = k === "milestones" ? { type: "array", description: AGR_FIELDS[k], items: { type: "object", additionalProperties: false, required: ["name", "included", "fee"], properties: { name: { type: "string" }, included: { type: "string" }, fee: { type: "number" } } } }
+      : typeof v === "number" ? { type: "number", description: AGR_FIELDS[k] } : typeof v === "boolean" ? { type: "boolean", description: AGR_FIELDS[k] } : { type: "string", description: AGR_FIELDS[k] };
+  }
+  return { type: "object", additionalProperties: false, required: ["suggested_type", "type_reason", "fields", "todo"], properties: {
+    suggested_type: { type: "string", enum: Object.keys(AGR_TYPES) }, type_reason: S("One sentence: why this type fits the notes"),
+    fields: { type: "object", additionalProperties: false, required: Object.keys(props), properties: props },
+    todo: { type: "array", items: { type: "string" }, description: "What the notes did not say and the RCIC must still decide or check (fees, dates, payer...), short" } } };
+}
+const AGR_SYSTEM = `You help an RCIC (Regulated Canadian Immigration Consultant, Alberta) prepare a client agreement under the CICC Code of Professional
+Conduct and the Retainer Agreement Regulation. The agreement's legal wording is fixed; you only fill the matter fields from the RCIC's notes.
+- Return every field. Where the notes say nothing about a field, return its CURRENT value unchanged.
+- Never invent fees, dates or amounts. If the notes give no fee for a task, keep fee 0 and add it to "todo".
+- Write tasks (milestones) as clear service names with what is included, e.g. "Application status check and report", "GCMS notes (ATIP) request", "One webform enquiry to IRCC".
+- "excluded" must name what is not included when the notes describe a narrow job.
+- Limited scope: set end_trigger from the notes (e.g. "when IRCC replies to the enquiry, or 90 days after signing, whichever is first").
+- suggested_type: the agreement type that best fits the notes (a status check or GCMS request only is limited_scope; full application work is retainer).
+- Plain professional English. No client identity fields.`;
 const schema = {
   type: "object", additionalProperties: false,
   required: ["kind", "summary", "contact_id", "case_id", "match_reason", "actions"],
@@ -74,6 +118,30 @@ Deno.serve(async (req) => {
   if (!Deno.env.get("ANTHROPIC_API_KEY")) return json(req, { error: "The AI isn't set up yet." }, 503);
   let body: Record<string, any>;
   try { body = await req.json(); } catch { return json(req, { error: "Invalid request" }, 400); }
+
+  // Agreement fields from the owner's notes
+  if (body.mode === "agreement") {
+    const notes = String(body.notes ?? "").slice(0, 20000).trim(), type = String(body.type ?? "");
+    if (!notes) return json(req, { error: "Write your notes first." }, 400);
+    const fields = Object.fromEntries(Object.entries(body.fields ?? {}).filter(([k]) => AGR_FIELDS[k]));
+    if (!Object.keys(fields).length) return json(req, { error: "This agreement type has nothing the AI can fill." }, 400);
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" });
+    const client = new Anthropic();
+    let msg;
+    try {
+      msg = await client.beta.messages.create({
+        model: MODEL, max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema: agreementSchema(fields) } }, system: AGR_SYSTEM,
+        messages: [{ role: "user", content: `Today: ${today}. Agreement type chosen: ${type} (${AGR_TYPES[type] ?? ""}).\nTypes available:\n${Object.entries(AGR_TYPES).map(([k, v]) => `- ${k}: ${v}`).join("\n")}\n\nCurrent field values (JSON):\n${JSON.stringify(fields)}\n\nThe RCIC's notes:\n"""\n${notes}\n"""\n\nFill the fields from the notes.` }],
+      } as any);
+    } catch (e) {
+      console.error("Claude error", e);
+      return json(req, { error: e instanceof Anthropic.RateLimitError ? "The AI is busy right now. Try again in a minute." : "The AI could not read the notes. Try again." }, 502);
+    }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
+    catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+  }
 
   const text = String(body.text ?? "").slice(0, 60000).trim();
   const file = body.file as { name?: string; mime?: string; data?: string } | undefined;

@@ -1,4 +1,4 @@
-import { db, state, can, canDraftAgreements, esc, icon, fmtDate, timeAgo, modal, staffName } from '../core.js';
+import { db, state, can, canDraftAgreements, esc, icon, fmtDate, timeAgo, modal, staffName, callFn, confirmBox } from '../core.js';
 import { contactsList, contactOptions, downloadCsv } from '../fin.js';
 import { defaults } from '../agreement-templates.js';
 
@@ -38,6 +38,10 @@ export async function newAgreement({ contactId, caseId, type = 'retainer' } = {}
         <option value="conflict" ${type === 'conflict' ? 'selected' : ''}>Conflict consent, or separate sponsor / applicant retainers (CC)</option>
         <option value="monitoring" ${type === 'monitoring' ? 'selected' : ''}>Ongoing monitoring plan — monthly watching of a file (MP)</option>
         <option value="consent_share" ${type === 'consent_share' ? 'selected' : ''}>Consent to share information — payer, sponsor or relative (CS)</option></optgroup></select></div>
+      ${state.profile.role === 'owner' ? `<div class="field ag-ai"><label>${icon('sparkle')} Your notes for the AI <small>optional · only you</small></label>
+        <textarea class="input" id="ainotes" rows="4" placeholder="e.g. Wants a status check on his G5 sponsorship G123456789. One webform enquiry and GCMS notes. $150 flat, paid upfront by e-Transfer. Ends when IRCC replies or after 90 days."></textarea>
+        <small>The AI fills the tasks, fees, scope, exclusions and end of the agreement from your notes, and tells you if another type fits better. The legal wording stays as it is, and you review everything in the editor. Your notes are sent to the AI service.</small></div>
+        <style>.ag-ai{background:#FFF8E8;border:1px solid #EBD39A;border-radius:12px;padding:10px 12px}.ag-ai label{display:flex;gap:6px;align-items:center;color:#7A5410}.ag-ai label svg{width:15px;height:15px}.ag-ai small{color:#7A6A45;font-size:12px}</style>` : ''}
       <div class="field" id="paw" hidden><label>Agreement this relates to</label><select class="input" id="pa"></select><small style="color:var(--muted)" id="pahelp"></small></div>
       <div class="field" id="fbw"><label>Fee arrangement</label><select class="input" id="fb">
         <option value="paid">Paying client — professional fees apply</option><option value="pro_bono">Pro bono — no professional fees</option></select></div>
@@ -77,7 +81,7 @@ export async function newAgreement({ contactId, caseId, type = 'retainer' } = {}
       m.querySelector('#c').onchange = load; m.querySelector('#t').onchange = sync; m.querySelector('#p').onchange = sync; m.querySelector('#fb').onchange = sync;
       load(); sync();
     },
-    actions: [{ label: 'Cancel' }, { label: 'Generate agreement', cls: 'btn-gold', onClick: async (m) => {
+    actions: [{ label: 'Cancel' }, { label: 'Generate agreement', cls: 'btn-gold', onClick: async function run(m) {
       const t = m.querySelector('#t').value, cid = m.querySelector('#c').value, kid = t !== 'consultation' ? m.querySelector('#k').value || null : null;
       if (!cid) throw new Error('Choose a client.');
       const pkg = t === 'retainer' ? (pkgs || []).find((x) => x.id === m.querySelector('#p').value) || null : null;
@@ -88,7 +92,23 @@ export async function newAgreement({ contactId, caseId, type = 'retainer' } = {}
       const main = FEE_TYPES.includes(t), free = main && m.querySelector('#fb').value === 'pro_bono';
       const parent = ['amendment', 'termination', 'payer'].includes(t) ? m.getParents().find((x) => x.id === m.querySelector('#pa').value) || null : null;
       const fee = minutes === 30 ? settings.consult_fee_30 ?? 30 : settings.consult_fee_60 ?? 60;
-      const data = defaults(t, { contact, settings, caseRow, pkg, consult: { minutes, fee }, proBono: free ? m.querySelector('#r').value : null, parent });
+      let data = defaults(t, { contact, settings, caseRow, pkg, consult: { minutes, fee }, proBono: free ? m.querySelector('#r').value : null, parent });
+      const notes = m.querySelector('#ainotes')?.value.trim();
+      let aiTodo = null;
+      if (notes) {
+        const ask = (type, fields) => callFn('ai-intake', { mode: 'agreement', type, notes, fields });
+        let r = await ask(t, data);
+        if (r.suggested_type && r.suggested_type !== t && ['consultation', 'retainer', 'limited_scope', 'doc_review', 'monitoring'].includes(r.suggested_type)
+          && await confirmBox('A different agreement may fit', `${r.type_reason || ''} Use a ${AGR_TYPE[r.suggested_type]} instead of a ${AGR_TYPE[t]}?`, `Use ${AGR_TYPE[r.suggested_type]}`)) {
+          m.querySelector('#t').value = r.suggested_type;
+          return run(m);   // start again with the new type: its own defaults, then the AI
+        }
+        const f = r.fields || {};
+        if (Array.isArray(f.milestones)) f.milestones = f.milestones.filter((x) => x && x.name).map((x) => ({ name: String(x.name), included: String(x.included || ''), fee: Math.max(0, Number(x.fee) || 0) }));
+        for (const [k, v] of Object.entries(f)) if (k in data && v !== undefined && v !== null) data[k] = typeof data[k] === 'number' ? Math.max(0, Number(v) || 0) : v;
+        if (free) data.milestones = (data.milestones || []).map((x) => ({ ...x, fee: 0 }));
+        aiTodo = r.todo || [];
+      }
       // Prefill the other signer from the client file (payer, sponsor) or the parent agreement's payer.
       if (['payer', 'conflict', 'consent_share'].includes(t)) {
         const { data: cf } = await db.from('client_files').select('payer_contact_id, sponsor_contact_id').eq('contact_id', cid).maybeSingle();
@@ -106,6 +126,8 @@ export async function newAgreement({ contactId, caseId, type = 'retainer' } = {}
         contact_id: cid, case_id: kid || parent?.case_id || null, parent_id: parent?.id || null, data, created_by: state.profile.id }).select('id').single();
       if (error) throw error;
       location.hash = `#/agreements/${row.id}`;
+      if (aiTodo) setTimeout(() => modal({ title: 'Filled from your notes', body: `<p style="margin-top:0">The AI filled the tasks, fees, scope and end of the agreement from your notes. Check every section in the editor before sending it.</p>
+        ${aiTodo.length ? `<p style="margin-bottom:4px"><b>Still to decide or check:</b></p><ul>${aiTodo.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`, actions: [{ label: 'Got it', cls: 'btn-gold' }] }), 600);
     } }],
   });
 }
