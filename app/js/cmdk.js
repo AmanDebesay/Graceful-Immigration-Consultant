@@ -1,5 +1,5 @@
 // Command bar (Ctrl+K, or "/" when not typing): jump to any page, client, case, invoice or agreement, or run an action
-// ("new invoice Henok", "IMM 5476 Daniel", "call Winta", "dark mode"). Arrow keys to move, Enter to run, Esc to close.
+// ("new invoice Maria", "IMM 5476 Ahmed", "call John", "dark mode"). Arrow keys to move, Enter to run, Esc to close.
 import { db, can, canDraftAgreements, esc, icon, fail } from './core.js';
 
 const CSS = `<style>
@@ -60,7 +60,7 @@ const ACTIONS = () => [
 function show() {
   open = true;
   const ov = document.createElement('div'); ov.className = 'ck-ov';
-  ov.innerHTML = `${CSS}<div class="ck" role="dialog" aria-label="Command bar"><div class="ck-in">${icon('search')}<input id="ckq" placeholder="Type a page, a client, or an action: “new invoice Henok”" autocomplete="off"><kbd>Esc</kbd></div>
+  ov.innerHTML = `${CSS}<div class="ck" role="dialog" aria-label="Command bar"><div class="ck-in">${icon('search')}<input id="ckq" placeholder="Type a page, a client, or an action: “new invoice Maria”" autocomplete="off"><kbd>Esc</kbd></div>
     <div class="ck-list" id="ckl"></div><div class="ck-ft"><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> run</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> anywhere</span></div></div>`;
   document.body.appendChild(ov);
   const input = ov.querySelector('#ckq'), list = ov.querySelector('#ckl');
@@ -78,7 +78,7 @@ function show() {
   async function search() {
     const raw = input.value.trim(), lower = raw.toLowerCase(), my = ++seq;
     const acts = ACTIONS().filter((a) => a[0]);
-    // "action + name": e.g. "invoice henok", "5476 daniel", "call winta"
+    // "action + name": e.g. "invoice maria", "5476 ahmed", "call john"
     const act = acts.filter((a) => a[5]).find((a) => { const keys = `${a[1]} ${a[4]}`.toLowerCase().split(/\s+/).filter((k) => k.length > 2 && !/^(new|the|use|of|a|or)$/.test(k)); return keys.some((k) => lower.startsWith(k) || lower.startsWith('new ' + k)); });
     const rest = act ? lower.replace(/^new\s+/, '').split(/\s+/).slice(1).join(' ') : '';
     const words = lower.split(/\s+/).filter(Boolean);
