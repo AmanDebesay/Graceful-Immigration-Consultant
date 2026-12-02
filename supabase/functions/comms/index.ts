@@ -166,6 +166,12 @@ Deno.serve(async (req) => {
           case "move": return json(req, { failed: await MX.moveMany(box, ids, s("destination", 400) || "archive") });
           case "delete": return json(req, { failed: await MX.deleteMany(box, ids) });
           case "sweep": return json(req, { moved: await MX.sweep(box, s("folder", 400) || "inbox", s("from", 200).toLowerCase()) });
+          case "file_existing": {
+            const w = (v: unknown) => (Array.isArray(v) ? v : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);
+            const f = s("folder", 400);
+            if (!f) return json(req, { error: "Choose a folder." }, 400);
+            return json(req, { moved: await MX.fileExisting(box, f, w(body.from), w(body.subject)) });
+          }
           case "empty": {
             const f = s("folder", 400);
             if (!["deleteditems", "junkemail"].includes(f)) return json(req, { error: "Only Deleted Items and Junk can be emptied." }, 400);

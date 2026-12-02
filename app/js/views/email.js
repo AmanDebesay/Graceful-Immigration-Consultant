@@ -850,6 +850,14 @@ export async function render(el) {
         toast(on ? 'Automatic replies are on' : 'Automatic replies are off');
       } }] });
   }
+  // Ready-made folders for the practice: sender or subject words (any of them) file the email into the folder.
+  const PRESETS = [
+    { folder: 'Signed Agreements', on: true, what: 'Notices that a client signed an agreement, and client replies to signed copies.', from: [], subject: ['Signed agreement:', 'Your signed'] },
+    { folder: 'E-Transfers', on: true, what: 'Interac e-Transfer emails (deposits and notices from interac.ca). The dashboard still finds them for Client Receipts.', from: ['interac.ca'], subject: [] },
+    { folder: 'IRCC', on: true, what: 'Everything from IRCC (cic.gc.ca, ircc): portal messages, acknowledgements, requests, decisions.', from: ['cic.gc.ca', 'ircc'], subject: [] },
+    { folder: 'IRB', on: false, what: 'Immigration and Refugee Board (irb-cisr.gc.ca): hearings, notices and decisions.', from: ['irb-cisr.gc.ca'], subject: [] },
+    { folder: 'CICC', on: false, what: 'Your regulator, the College (college-ic.ca): licence, renewal, notices.', from: ['college-ic.ca'], subject: [] },
+  ];
   async function rulesDialog() {
     let rs;
     try { rs = (await mx('rules')).rules; } catch (e) { return fail(e); }
@@ -861,7 +869,12 @@ export async function render(el) {
       return `When ${when_}: ${then_}`;
     };
     const mm = modal({ title: `Inbox rules · ${addrOf(box)}`, wide: true,
-      body: `<div class="ol-rules">${rs.map((r) => `<div class="ol-rulei"><label class="ol-switch sm"><input type="checkbox" data-tog="${esc(r.id)}" ${r.enabled ? 'checked' : ''}><span></span></label><div><b>${esc(r.name)}</b><small>${esc(desc(r))}</small></div><button class="btn btn-sm btn-ghost" data-del="${esc(r.id)}" title="Delete rule">${ic('trash', 14)}</button></div>`).join('') || '<div class="dk-muted" style="padding:12px 0">No rules yet.</div>'}</div>
+      body: `<details class="ol-newrule" open style="margin-bottom:12px;border:1px solid #EBD39A;border-radius:12px;padding:10px 12px;background:#FFFBF0"><summary><b>${ic('folder', 14)} Practice folders: set up in one click</b></summary>
+          <p class="dk-muted" style="font-size:12.5px;margin:6px 0 8px">Creates the folders in ${esc(addrOf(box))} and Outlook rules that file new emails into them automatically, on every device. Folders and rules that already exist are kept.</p>
+          ${PRESETS.map((p, i) => `<label class="row" style="gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" data-pf="${i}" ${p.on ? 'checked' : ''} style="margin-top:3px"><span><b>${esc(p.folder)}</b><br><small class="dk-muted">${esc(p.what)}</small></span></label>`).join('')}
+          <label class="row" style="gap:8px;margin:10px 0 4px"><input type="checkbox" id="pfOld" checked> Also move the matching emails already in the Inbox</label>
+          <div class="row" style="justify-content:flex-end"><button class="btn btn-gold" id="pfGo">${ic('folder', 14)} Set up folders</button></div></details>
+        <div class="ol-rules">${rs.map((r) => `<div class="ol-rulei"><label class="ol-switch sm"><input type="checkbox" data-tog="${esc(r.id)}" ${r.enabled ? 'checked' : ''}><span></span></label><div><b>${esc(r.name)}</b><small>${esc(desc(r))}</small></div><button class="btn btn-sm btn-ghost" data-del="${esc(r.id)}" title="Delete rule">${ic('trash', 14)}</button></div>`).join('') || '<div class="dk-muted" style="padding:12px 0">No rules yet.</div>'}</div>
         <details class="ol-newrule"><summary>${ic('plus', 14)} Add a rule</summary>
           <div class="field"><label>Name</label><input class="input" id="rN" placeholder="e.g. IRCC emails"></div>
           <div class="row-2"><div class="field"><label>Sender contains</label><input class="input" id="rF" placeholder="e.g. cic.gc.ca"></div><div class="field"><label>Subject contains</label><input class="input" id="rS" placeholder="Separate words with commas"></div></div>
@@ -873,6 +886,22 @@ export async function render(el) {
     const m = mm.el;
     m.querySelectorAll('[data-tog]').forEach((t) => (t.onchange = () => mx('rule_toggle', { id: t.dataset.tog, enabled: t.checked }).then(() => toast(t.checked ? 'Rule on' : 'Rule off')).catch(fail)));
     m.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => { if (!(await confirmBox('Delete rule', 'Delete this rule?', 'Delete', true))) return; await mx('rule_delete', { id: b.dataset.del }).catch(fail); mm.close(); rulesDialog(); }));
+    m.querySelector('#pfGo').onclick = async (e) => {
+      const b = e.currentTarget, pick = [...m.querySelectorAll('[data-pf]:checked')].map((x) => PRESETS[+x.dataset.pf]);
+      if (!pick.length) return fail(new Error('Tick at least one folder.'));
+      b.disabled = true; b.textContent = 'Setting up…';
+      try {
+        const tree = (await mx('folders')).folders, done = [];
+        for (const p of pick) {
+          let f = tree.find((x) => !x.wk && (x.name || '').toLowerCase() === p.folder.toLowerCase());
+          if (!f) f = (await mx('folder_create', { name: p.folder })).folder;
+          if (!rs.some((r) => r.name === `File: ${p.folder}`)) await mx('rule_save', { rule: { name: `File: ${p.folder}`, from: p.from.join(','), subject: p.subject.join(','), moveTo: f.id, stop: true } });
+          const moved = m.querySelector('#pfOld').checked ? (await mx('file_existing', { folder: f.id, from: p.from, subject: p.subject }).catch(() => ({ moved: 0 }))).moved : 0;
+          done.push(`${p.folder}${moved ? ` (${moved} moved)` : ''}`);
+        }
+        toast(`Set up: ${done.join(', ')}`); mm.close(); loadFolders(); rulesDialog();
+      } catch (err) { fail(err); b.disabled = false; b.innerHTML = `${ic('folder', 14)} Set up folders`; }
+    };
     m.querySelector('#rSave').onclick = async () => {
       try {
         await mx('rule_save', { rule: { name: m.querySelector('#rN').value, from: m.querySelector('#rF').value, subject: m.querySelector('#rS').value, moveTo: m.querySelector('#rM').value || null,

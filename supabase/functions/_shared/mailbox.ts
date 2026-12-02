@@ -146,6 +146,21 @@ export async function sweep(mailbox: string, folder: string, from: string) {
   return ids.length;
 }
 
+/** Moves Inbox emails whose sender or subject contains any of the words into a folder (up to 200 per word). */
+export async function fileExisting(mailbox: string, folderId: string, from: string[], subject: string[]) {
+  const ids = new Set<string>();
+  const q = [...from.map((w) => `from:${w}`), ...subject.map((w) => `subject:"${w}"`)];
+  for (const k of q) {
+    const d = await graph(`${U(mailbox)}/mailFolders/inbox/messages?$search=${enc(`"${k.replace(/"/g, '\\"')}"`)}&$top=200&$select=id,from,subject`).catch(() => null);
+    for (const m of (d?.value ?? []) as any[]) {
+      const f = String(m.from?.emailAddress?.address ?? "").toLowerCase(), s = String(m.subject ?? "").toLowerCase();
+      if (from.some((w) => f.includes(w.toLowerCase())) || subject.some((w) => s.includes(w.toLowerCase()))) ids.add(m.id);
+    }
+  }
+  if (ids.size) await moveMany(mailbox, [...ids], folderId);
+  return ids.size;
+}
+
 /** Empty a folder (Deleted Items or Junk): deletes up to 500 emails. */
 export async function emptyFolder(mailbox: string, folder: string) {
   let n = 0;
