@@ -1,0 +1,193 @@
+// Client journey: the steps of a client's file in order, worked out from the records (intake or booking → consultation
+// agreement → advice → retainer → payment → case → forms & documents → submission letter → submitted → decision).
+// A step that doesn't apply can be skipped with a reason (kept on the contact, and noted in the activity history).
+import { db, state, can, canDraftAgreements, esc, icon, fmtDate, staffName, modal, toast, fail } from './core.js';
+
+const RETAINERS = ['retainer', 'limited_scope', 'doc_review', 'monitoring'];
+const SENT = ['submitted', 'decision_pending', 'approved', 'refused'];
+const ENDED = ['approved', 'refused', 'withdrawn', 'closed'];
+const signed = (g) => g.status === 'signed' || !!g.client_signed_at;
+const first = (list, f = () => true) => (list || []).filter(f).sort((a, b) => String(a.at).localeCompare(String(b.at)))[0];
+
+// Each step: what counts as done (or waiting), where to look, what to do next, and common reasons to skip it.
+const STEPS = [
+  { k: 'intake', label: 'Intake & booking', tab: 'assessments',
+    state: (d) => {
+      const a = first(d.appts.map((x) => ({ ...x, at: x.created_at })), (x) => x.kind === 'consultation');
+      const s = first(d.intake.map((x) => ({ ...x, at: x.created_at })));
+      if (a) return { done: true, text: `${a.created_by ? `Booked by ${staffName(a.created_by)}` : 'Booked online by the client'} · ${fmtDate(a.starts_at)}` };
+      if (s) return { done: true, text: `Intake ${s.source === 'staff' ? 'by staff' : 'on the website'} · ${fmtDate(s.created_at)}` };
+    },
+    act: can('crm.edit') && ['Book consultation', async (c) => (await import('./crm.js')).editAppointment({}, { contactId: c.id })],
+    reasons: ['Returning client', 'Referred directly to the RCIC', 'Phone or walk-in consultation', 'Not needed for this service'] },
+  { k: 'consult', label: 'Consultation agreement', tab: 'agreements',
+    state: (d) => {
+      const g = d.agr.filter((x) => x.type === 'consultation');
+      const s = g.find(signed);
+      if (s) return { done: true, text: `Signed ${fmtDate(s.client_signed_at || s.created_at)}` };
+      if (g.some((x) => ['sent', 'viewed'].includes(x.status))) return { wait: true, text: 'Sent, waiting for the client to sign' };
+      if (g.length) return { wait: true, text: 'Draft ready to send' };
+    },
+    act: canDraftAgreements() && ['Generate agreement', async (c) => (await import('./views/agreements.js')).newAgreement({ contactId: c.id })],
+    reasons: ['Free consultation, no advice given', 'Covered by an existing retainer', 'Went straight to the retainer', 'Status check only'] },
+  { k: 'advice', label: 'Consultation & advice', tab: 'assessments', show: () => can('pathway.view'),
+    state: (d) => {
+      const f = d.pa.find((x) => x.status === 'final');
+      if (f) return { done: true, text: `Pathway assessment final · ${fmtDate(f.finalized_at || f.updated_at)}` };
+      if (d.pa.length) return { wait: true, text: 'Pathway assessment in progress' };
+    },
+    act: can('pathway.edit') && ['Start pathway assessment', async (c) => (await import('./views/pathways.js')).startPathway({ contactId: c.id })],
+    reasons: ['Advice given without the pathway tool', 'Status check or limited request', 'Client declined the assessment'] },
+  { k: 'retainer', label: 'Retainer', tab: 'agreements',
+    state: (d, c) => {
+      const g = d.agr.filter((x) => RETAINERS.includes(x.type));
+      const s = g.find(signed);
+      if (s) return { done: true, text: `Signed ${fmtDate(s.client_signed_at || s.created_at)}` };
+      if (g.some((x) => ['sent', 'viewed'].includes(x.status))) return { wait: true, text: 'Sent, waiting for the client to sign' };
+      if (c.stage === 'retained') return { done: true, text: 'Marked retained' };
+      if (g.length) return { wait: true, text: 'Draft ready to send' };
+    },
+    act: canDraftAgreements() && ['Generate agreement', async (c) => (await import('./views/agreements.js')).newAgreement({ contactId: c.id })],
+    reasons: ['Client did not retain', 'Limited help under the consultation agreement', 'Pro bono', 'Covered by an existing retainer'] },
+  { k: 'payment', label: 'Payment', tab: 'billing', show: () => can('finance.view'),
+    state: (d) => {
+      const t = first(d.trust.map((x) => ({ ...x, at: x.txn_date })), (x) => x.type === 'deposit');
+      const paid = first(d.inv.map((x) => ({ ...x, at: x.issue_date })), (x) => x.status === 'paid');
+      if (t) return { done: true, text: `Retainer into trust · ${fmtDate(t.txn_date)}` };
+      if (paid) return { done: true, text: `Invoice paid · ${fmtDate(paid.issue_date)}` };
+      const open = d.inv.find((x) => ['open', 'partial'].includes(x.status));
+      if (open) return { wait: true, text: `Invoice ${open.status === 'partial' ? 'partly paid' : 'waiting for payment'}` };
+    },
+    act: can('finance.manage') && ['New invoice', async (c) => (await import('./fin.js')).newInvoice(c.id)],
+    reasons: ['Pro bono / no fee', 'Fee waived', 'Third party will pay later', 'Paid and recorded outside the hub'] },
+  { k: 'case', label: 'Case opened', tab: 'cases',
+    state: (d) => { const k = first(d.cases.map((x) => ({ ...x, at: x.created_at }))); if (k) return { done: true, text: `${k.case_number} · ${fmtDate(k.created_at)}` }; },
+    act: can('crm.edit') && ['Open case', async (c) => (await import('./crm.js')).editCase({}, { contactId: c.id })],
+    reasons: ['Advice only, no application', 'Client did not proceed'] },
+  { k: 'docs', label: 'Forms & documents', tab: 'documents', show: () => can('documents.view'),
+    state: (d) => { if (d.docs.n) return { done: true, text: `${d.docs.n} file${d.docs.n === 1 ? '' : 's'} · latest ${fmtDate(d.docs.at)}` }; },
+    reasons: ['Client prepares their own forms', 'No forms or documents needed'] },
+  { k: 'letter', label: 'Submission letter', tab: 'letters', show: () => can('letters.view'),
+    state: (d) => {
+      const l = d.letters[0];
+      if (d.letters.some((x) => ['final', 'approved', 'sent'].includes(x.status))) return { done: true, text: `Ready · ${fmtDate(l.updated_at)}` };
+      if (l) return { wait: true, text: 'Draft in progress' };
+    },
+    act: can('letters.edit') && ['New submission letter', async (c) => (await import('./views/letters.js')).newLetter({ contactId: c.id })],
+    reasons: ['Not needed for this application', 'Written outside the hub'] },
+  { k: 'submitted', label: 'Submitted to IRCC', tab: 'cases',
+    state: (d) => { const k = d.cases.find((x) => SENT.includes(x.status)); if (k) return { done: true, text: `${k.case_number} submitted` }; },
+    reasons: ['Client submitted it themselves', 'Client withdrew before submitting', 'Not an IRCC application'] },
+  { k: 'decision', label: 'Decision & closing', tab: 'cases',
+    state: (d) => {
+      const k = d.cases.find((x) => ENDED.includes(x.status));
+      if (k) return { done: true, text: `${k.case_number} · ${k.status === 'approved' ? 'Approved' : k.status === 'refused' ? 'Refused' : k.status === 'withdrawn' ? 'Withdrawn' : 'Closed'}` };
+      if (d.cases.some((x) => x.status === 'decision_pending')) return { wait: true, text: 'Awaiting decision' };
+    },
+    reasons: ['File transferred to another representative', 'Client ended the service'] },
+];
+
+const q = (p) => p.then((r) => r.data || []).catch(() => []);
+
+async function load(id) {
+  const [intake, appts, agr, pa, inv, trust, cases, docs, letters] = await Promise.all([
+    can('intake.view') ? q(db.from('intake_submissions').select('created_at, source').eq('contact_id', id)) : [],
+    q(db.from('appointments').select('kind, starts_at, created_by, created_at').eq('contact_id', id)),
+    q(db.from('agreements').select('type, status, client_signed_at, created_at').eq('contact_id', id).neq('status', 'void')),
+    can('pathway.view') ? q(db.from('pathway_assessments').select('status, finalized_at, updated_at').eq('contact_id', id)) : [],
+    can('finance.view') ? q(db.from('invoices').select('status, issue_date').eq('contact_id', id)) : [],
+    can('finance.view') ? q(db.from('trust_transactions').select('type, txn_date').eq('contact_id', id)) : [],
+    q(db.from('cases').select('case_number, status, created_at').eq('contact_id', id).order('created_at')),
+    can('documents.view') ? db.from('client_documents').select('created_at', { count: 'exact' }).eq('contact_id', id).order('created_at', { ascending: false }).limit(1)
+      .then((r) => ({ n: r.count || 0, at: r.data?.[0]?.created_at })).catch(() => ({ n: 0 })) : { n: 0 },
+    can('letters.view') ? q(db.from('submission_letters').select('status, updated_at').eq('contact_id', id).order('updated_at', { ascending: false })) : [],
+  ]);
+  return { intake, appts, agr, pa, inv, trust, cases, docs, letters };
+}
+
+/** Draws the journey for a client into box. openTab(k) switches the client page to that tab. */
+export async function journeyBar(box, c, { openTab }) {
+  const d = await load(c.id);
+  if (!box.isConnected) return;
+  const skips = c.journey_skips || {};
+  const steps = STEPS.filter((s) => !s.show || s.show()).map((s) => {
+    const st = s.state(d, c) || {};
+    return { ...s, st: st.done ? 'done' : skips[s.k] ? 'skip' : st.wait ? 'wait' : 'todo', text: st.text || (skips[s.k] ? `Skipped: ${skips[s.k].reason}` : 'Not started') };
+  });
+  const next = steps.find((s) => s.st === 'todo' || s.st === 'wait');
+  if (next && next.st === 'todo') next.st = 'next';
+  const done = steps.filter((s) => s.st === 'done' || s.st === 'skip').length;
+  const edit = can('crm.edit');
+  box.innerHTML = `${CSS}<div class="jr"><div class="jr-h"><b>${icon('route')} Client journey</b><span class="jr-n">${done} of ${steps.length} steps</span><div class="grow"></div>
+      ${next ? `<span class="jr-next">Next: <b>${esc(next.label)}</b></span>${next.act && next.st === 'next' ? `<button class="btn btn-sm btn-gold" data-act="${next.k}">${esc(next.act[0])}</button>` : `<button class="btn btn-sm" data-open="${next.k}">Open</button>`}
+` : `<span class="jr-next ok">${icon('check')} Every step is done</span>`}
+      ${edit && steps.some((s) => s.st !== 'done' && s.st !== 'skip') ? `<button class="btn btn-sm btn-ghost" data-skip="${next && next.st === 'next' ? next.k : ''}" title="Mark a step as not needed for this client, with a reason">Skip a step…</button>` : ''}</div>
+    <ol class="jr-steps">${steps.map((s, i) => `<li class="jr-s ${s.st}" data-open="${s.k}" tabindex="0" title="${esc(s.text)}${s.st === 'skip' && skips[s.k].note ? ' · ' + esc(skips[s.k].note) : ''}">
+      <span class="jr-dot">${s.st === 'done' ? icon('check') : s.st === 'skip' ? '–' : i + 1}</span><b>${esc(s.label)}</b><small>${esc(s.text)}</small></li>`).join('')}</ol></div>`;
+  const step = (k) => steps.find((s) => s.k === k), again = () => journeyBar(box, c, { openTab });
+  box.onclick = async (e) => {
+    const a = e.target.closest('[data-act]'), sk = e.target.closest('[data-skip]'), o = e.target.closest('[data-open]');
+    try {
+      if (a) return await step(a.dataset.act).act[1](c);
+      if (sk) return skipStep(steps.filter((x) => x.st !== 'done' && x.st !== 'skip'), sk.dataset.skip, c, again);
+      if (o) { const s = step(o.dataset.open); if (s.st === 'skip') return showSkip(s, c, again); openTab(s.tab); }
+    } catch (err) { fail(err); }
+  };
+  box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('[data-open]')) e.target.click(); };
+}
+
+async function saveSkip(s, c, val, note, done) {
+  const skips = { ...(c.journey_skips || {}) };
+  if (val) skips[s.k] = val; else delete skips[s.k];
+  const { error } = await db.from('contacts').update({ journey_skips: skips }).eq('id', c.id);
+  if (error) throw error;
+  c.journey_skips = skips;
+  await db.from('activities').insert({ type: 'note', contact_id: c.id, author_id: state.profile.id, body: note });
+  toast(val ? `“${s.label}” skipped` : `“${s.label}” is back on the list`); done();
+}
+
+/** A skipped step: why, by whom, and undo. */
+function showSkip(s, c, done) {
+  const cur = c.journey_skips[s.k];
+  modal({ title: `Skipped: ${s.label}`, body: `<p><b>Reason:</b> ${esc(cur.reason)}</p>${cur.note ? `<p><b>Note:</b> ${esc(cur.note)}</p>` : ''}<p class="dk-muted">By ${esc(staffName(cur.by))} on ${fmtDate(cur.at)}.</p>`,
+    actions: [{ label: 'Close' }, ...(can('crm.edit') ? [{ label: 'Undo skip', cls: 'btn-primary', onClick: () => saveSkip(s, c, null, `Client journey: “${s.label}” is no longer skipped.`, done) }] : [])] });
+}
+
+/** Skip a step that doesn't apply to this client, with a reason from the list or typed. */
+function skipStep(open, k, c, done) {
+  const opts = (s) => `${s.reasons.map((r) => `<option>${esc(r)}</option>`).join('')}<option value="">Other (type it below)</option>`;
+  const at = open.find((s) => s.k === k) || open[0];
+  modal({ title: 'Skip a step',
+    body: `<p class="dk-muted" style="margin-top:0">Mark a step as not needed for this client. The reason is kept on the file and in the activity history, and you can undo it by clicking the step.</p>
+      <div class="field"><label>Step</label><select class="input" id="js">${open.map((s) => `<option value="${s.k}" ${s === at ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select></div>
+      <div class="field"><label>Reason</label><select class="input" id="jr">${opts(at)}</select></div>
+      <div class="field"><label>Note <span class="dk-muted">(optional; needed for “Other”)</span></label><textarea class="input" id="jn" rows="3" placeholder="e.g. Client only wanted to know the status of their PR application."></textarea></div>`,
+    onOpen: (m) => { m.querySelector('#js').onchange = (e) => { m.querySelector('#jr').innerHTML = opts(open.find((s) => s.k === e.target.value)); }; },
+    actions: [{ label: 'Cancel' }, { label: 'Skip this step', cls: 'btn-primary', onClick: async (m) => {
+      const s = open.find((x) => x.k === m.querySelector('#js').value);
+      const reason = m.querySelector('#jr').value, note = m.querySelector('#jn').value.trim();
+      if (!reason && !note) throw new Error('Type the reason in the note.');
+      const r = reason || note.slice(0, 120);
+      await saveSkip(s, c, { reason: r, note: reason ? note : '', by: state.profile.id, at: new Date().toISOString() },
+        `Client journey: skipped “${s.label}”. Reason: ${r}${reason && note ? `. ${note}` : ''}`, done);
+    } }] });
+}
+
+const CSS = `<style>
+.jr{padding:14px 16px 6px;border-bottom:1px solid #E6DCC8}
+.jr-h{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.jr-h>b{display:inline-flex;gap:6px;align-items:center;font-family:var(--serif);font-size:17px;color:var(--navy)}.jr-h>b svg{width:18px;height:18px;color:#B8861F}
+.jr-h .grow{flex:1}.jr-n{font-size:12px;font-weight:700;color:#667085;background:#F2F4F7;border-radius:999px;padding:3px 9px}
+.jr-next{font-size:13.5px;color:#344054}.jr-next.ok{display:inline-flex;gap:5px;align-items:center;color:#067647;font-weight:700}.jr-next.ok svg{width:16px;height:16px}
+.jr-steps{list-style:none;margin:0;padding:0 0 8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:4px;counter-reset:s}
+.jr-s{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;padding:6px 4px 8px;border-radius:12px;cursor:pointer;min-width:0}
+.jr-s:hover,.jr-s:focus-visible{background:#F6F0E2;outline:none}
+.jr-s::before{content:'';position:absolute;top:21px;left:-50%;right:50%;height:3px;background:#E4E7EC;z-index:0}.jr-s:first-child::before{display:none}
+.jr-s.done::before,.jr-s.skip::before{background:#12B76A}
+.jr-dot{position:relative;z-index:1;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;background:#fff;border:2px solid #D0D5DD;color:#667085}.jr-dot svg{width:16px;height:16px}
+.jr-s b{font-size:12.5px;line-height:1.2;color:#1C2333}.jr-s small{font-size:11px;line-height:1.25;color:#667085;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.jr-s.done .jr-dot{background:#12B76A;border-color:#12B76A;color:#fff}.jr-s.done small{color:#067647}
+.jr-s.skip .jr-dot{background:#F2F4F7;border-color:#98A2B3;border-style:dashed;color:#475467}.jr-s.skip b{color:#667085}.jr-s.skip small{font-style:italic}
+.jr-s.wait .jr-dot{background:#FFF4D6;border-color:#E2AE45;color:#8A5A00}.jr-s.wait small{color:#B54708}
+.jr-s.next .jr-dot{background:linear-gradient(135deg,#F7D47F,#E2AE45);border-color:#B8861F;color:#3A2A05;box-shadow:0 0 0 4px rgba(226,174,69,.25)}.jr-s.next b{color:#0B2A5C}
+.cx-tabs .cx-sep{flex:0 0 1px;min-width:1px;align-self:stretch;margin:10px 4px 14px;background:#E6DCC8;padding:0}
+</style>`;

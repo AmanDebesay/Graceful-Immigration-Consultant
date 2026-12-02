@@ -17,10 +17,12 @@ export async function render(el, [id], { setTitle }) {
   const owing = (invs?.data || []).filter((i) => ['open', 'partial'].includes(i.status)).reduce((s, i) => s + +i.balance, 0);
   const billed = (invs?.data || []).filter((i) => i.status !== 'void' && i.status !== 'draft').reduce((s, i) => s + +i.total, 0);
 
-  const TABS = [['activity', 'Activity', 'pulse'], ['file', 'File', 'folder'], ['deadlines', 'Deadlines<br>& IRCC', 'calendar'], ['forms', 'Forms', 'note'], ['emails', 'Emails', 'mail'],
-    ['deals', 'Deals', 'handshake'], ['cases', 'Cases', 'briefcase'], ...(can('documents.view') ? [['documents', 'Documents', 'file']] : []), ['agreements', 'Agreements', 'pen'],
-    ...(can('letters.view') ? [['letters', 'Letters', 'mail']] : []), ...(fin ? [['billing', 'Billing', 'coins']] : []), ['tasks', 'Tasks', 'checksq'],
-    ...(can('intake.view') || can('pathway.view') ? [['assessments', 'Assessments', 'bars']] : []), ['portal', 'Portal', 'monitor']];
+  // In the order of the client's journey: overview | before the retainer | the case | keeping in touch (null = a divider)
+  const TABS = [['activity', 'Activity', 'pulse'], null,
+    ...(can('intake.view') || can('pathway.view') ? [['assessments', 'Intake &<br>assessments', 'bars']] : []), ['agreements', 'Agreements', 'pen'], ...(fin ? [['billing', 'Billing', 'coins']] : []), null,
+    ['cases', 'Cases', 'briefcase'], ['file', 'File', 'folder'], ['forms', 'Forms', 'note'], ...(can('documents.view') ? [['documents', 'Documents', 'file']] : []),
+    ...(can('letters.view') ? [['letters', 'Letters', 'mail']] : []), ['deadlines', 'Deadlines<br>& IRCC', 'calendar'], null,
+    ['emails', 'Emails', 'mail'], ['tasks', 'Tasks', 'checksq'], ['portal', 'Portal', 'monitor'], ['deals', 'Deals', 'handshake']];
   const kv = (ic, k, v) => `<div class="cx-kv">${icon(ic)}<span>${k}</span><b>${v}</b></div>`;
   const tile = (ic, label, val, red) => `<div class="cx-tile">${icon(ic)}<div><small>${label}</small><b ${red ? 'style="color:var(--red)"' : ''}>${val}</b></div></div>`;
   el.innerHTML = `
@@ -57,7 +59,8 @@ export async function render(el, [id], { setTitle }) {
           ${fin ? tile('file', 'Total billed', money(billed)) + tile('wallet', 'Balance owing', money(owing), owing > 0) + tile('shield', 'Held in trust', money(trust)) : ''}</div>
       </div>
       <div class="cx-main">
-        <div class="cx-tabs" id="tabs">${TABS.map(([k, l, ic]) => `<button data-k="${k}">${icon(ic)}<span>${l}</span></button>`).join('')}</div>
+        <div id="journey"></div>
+        <div class="cx-tabs" id="tabs">${TABS.map((t) => (t ? `<button data-k="${t[0]}">${icon(t[2])}<span>${t[1]}</span></button>` : '<span class="cx-sep" aria-hidden="true"></span>')).join('')}</div>
         <div class="card-b" id="tabBody"></div>
       </div>
     </div></div>`;
@@ -151,6 +154,9 @@ export async function render(el, [id], { setTitle }) {
   window.addEventListener('crm-changed', rerender, { once: true });
   window.addEventListener('books-changed', rerender, { once: true });
   showTab();
+  // The client's journey above the tabs: click a step to open its tab.
+  import('../journey.js').then(({ journeyBar }) => journeyBar(el.querySelector('#journey'), c, {
+    openTab: (k) => { if (!tabs.querySelector(`[data-k="${k}"]`)) return; tab = k; sessionStorage.setItem('gi_contact_tab', tab); showTab(); tabs.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } })).catch((e) => console.warn('journey', e));
 
   async function showTab() {
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === tab));
