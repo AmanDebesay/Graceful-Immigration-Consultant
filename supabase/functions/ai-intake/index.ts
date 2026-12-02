@@ -155,6 +155,52 @@ Deno.serve(async (req) => {
     catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
   }
 
+  // Document check: what each client document is, whether it is usable (expired, pages missing, not translated, unclear),
+  // which checklist item it fits, and what is still missing from the checklist.
+  if (body.mode === "doccheck") {
+    const docs = (Array.isArray(body.files) ? body.files : []).slice(0, MAX_FILES) as { name?: string; mime?: string; data?: string; text?: string }[];
+    if (!docs.length) return json(req, { error: "Add the client's documents." }, 400);
+    if (docs.reduce((t, f) => t + String(f.data ?? "").length * 0.75 + String(f.text ?? "").length, 0) > MAX) return json(req, { error: "The files are too large together (20 MB at most). Send fewer at a time." }, 400);
+    const content: any[] = [];
+    for (const [n, f] of docs.entries()) {
+      const mime = String(f.mime || ""), label = `File ${n + 1}: ${String(f.name || "unnamed").slice(0, 120)}`;
+      content.push({ type: "text", text: label });
+      if (typeof f.text === "string") content.push({ type: "document", source: { type: "text", media_type: "text/plain", data: f.text.slice(0, 200000) }, title: label });
+      else if (mime === "application/pdf") content.push({ type: "document", source: { type: "base64", media_type: mime, data: f.data }, title: label });
+      else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) content.push({ type: "image", source: { type: "base64", media_type: mime, data: f.data } });
+      else return json(req, { error: `${f.name || "A file"}: save it as PDF or JPG and try again.` }, 400);
+    }
+    const checklist = (Array.isArray(body.checklist) ? body.checklist : []).map((x: unknown) => String(x).slice(0, 200)).slice(0, 120);
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" });
+    content.push({ type: "text", text: `Today: ${today}. Application: ${String(body.application ?? "not given").slice(0, 200)}.\n${checklist.length ? `Document checklist for this file:\n${checklist.map((c: string) => `- ${c}`).join("\n")}` : "No checklist given: judge each document on its own."}\n\nCheck each file.` });
+    const schema = { type: "object", additionalProperties: false, required: ["documents", "missing", "summary"], properties: {
+      summary: { type: "string", description: "Two or three plain sentences for the RCIC" },
+      missing: { type: "array", items: { type: "string" }, description: "Checklist items not covered by any file (empty if no checklist)" },
+      documents: { type: "array", items: { type: "object", additionalProperties: false, required: ["file", "looks_like", "person", "checklist_item", "status", "problems", "expires"], properties: {
+        file: { type: "integer", description: "File number" }, looks_like: { type: "string", description: "What the document is, e.g. 'Passport bio page (Eritrea)'" },
+        person: { type: "string", description: "Whose document it is, as written on it; empty if not shown" },
+        checklist_item: { type: "string", description: "The checklist item it fits, exactly as written in the checklist; empty if none" },
+        status: { type: "string", enum: ["ok", "problem", "unclear"] },
+        problems: { type: "array", items: { type: "string" }, description: "e.g. expired, expires within 6 months, pages missing, not in English or French and no certified translation, blurry or cut off, name differs from other documents, unsigned, wrong form version" },
+        expires: { type: "string", description: "Expiry date YYYY-MM-DD if shown, else empty" } } } } } };
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: 12000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        system: `You check client documents for an RCIC (Canadian immigration consultant) before an IRCC application is filed. For each file say what it is,
+whose it is, which checklist item it fits, and any problem IRCC would care about: expired or expiring within 6 months (passports, permits),
+pages missing (passports need all pages with stamps when asked; bank statements need every page), not in English or French without a certified translation
+and translator's affidavit, unreadable or cut-off scans, names or dates that differ between documents, missing signatures, or an outdated IRCC form version.
+Be factual and short. Never invent details that are not visible.`,
+        messages: [{ role: "user", content }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not check the documents. Try again."); }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
+    catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+  }
+
   // Call-history screenshots → a list of calls (nothing is saved here; the owner reviews them in the Call Log)
   if (body.mode === "calls") {
     const imgs = (Array.isArray(body.files) ? body.files : []).slice(0, MAX_FILES) as { name?: string; mime?: string; data?: string }[];

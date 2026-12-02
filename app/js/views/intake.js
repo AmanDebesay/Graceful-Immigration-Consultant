@@ -27,8 +27,12 @@ export async function render(el) {
       <div class="field" style="margin-top:12px"><label>…and/or paste an email or message</label><textarea class="input" id="t" rows="5" placeholder="Paste the client's email or WhatsApp message, including who it is from"></textarea></div>
       <div class="ai-row"><div class="field" style="flex:1;margin:0"><label>About client <small class="dk-muted">optional: leave empty and the assistant finds them</small></label>
         <select class="input" id="who"><option value="">Let the assistant find the client</option>${(clients || []).map((c) => `<option value="${c.id}">${esc(c.full_name)}</option>`).join('')}</select></div>
+        <div class="field" id="caseBox" hidden style="flex:1;margin:0"><label>Case <small class="dk-muted">its checklist is used</small></label><select class="input" id="case"><option value="">No case: check each document on its own</option></select></div>
         <button class="btn btn-gold" id="go">${icon('sparkle')} Read it</button></div>
+      <div class="seg" id="mode" style="margin-top:10px"><button data-m="act" class="on">Propose actions</button><button data-m="check">Check documents</button></div>
+      <small class="dk-muted" id="modeHint" style="display:block;margin-top:4px">Reads the files and proposes notes, tasks, deadlines and updates for you to approve.</small>
       <p class="dk-muted ai-priv">${icon('lock')} Only you can use this. The content is sent to the AI service (Anthropic) to read it and is not stored by the dashboard.</p></div></div>
+    <div class="card" id="irccBox" style="margin-top:14px"></div>
     <div id="out"></div>`;
   const $ = (q) => el.querySelector(q);
   const showFiles = () => {
@@ -60,8 +64,71 @@ export async function render(el) {
   };
   window.addEventListener('paste', onPaste);
 
+  let mode = 'act';
+  const fillCases = () => { const c = $('#who').value; $('#case').innerHTML = `<option value="">No case: check each document on its own</option>${(cases || []).filter((k) => !c || k.contact_id === c).map((k) => `<option value="${k.id}">${esc(k.case_number)} · ${esc(k.title || k.application_type || '')}</option>`).join('')}`; };
+  $('#who').addEventListener('change', fillCases);
+  $('#mode').onclick = (e) => {
+    const m = e.target.closest('[data-m]'); if (!m) return;
+    mode = m.dataset.m; $('#mode').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === m));
+    $('#caseBox').hidden = mode !== 'check'; if (mode === 'check') fillCases();
+    $('#modeHint').textContent = mode === 'check' ? 'Checks each client document: what it is, whose it is, which checklist item it fits, and problems (expired, pages missing, no translation, unreadable). Nothing is saved.' : 'Reads the files and proposes notes, tasks, deadlines and updates for you to approve.';
+  };
+  async function checkDocs(b) {
+    if (!files.length) throw new Error('Add the client documents to check.');
+    const prepared = [];
+    for (const x of files) prepared.push(await prepare(x.file));
+    const k = (cases || []).find((x) => x.id === $('#case').value);
+    let checklist = [];
+    if (k) {
+      const { data: lists } = await db.from('case_checklists').select('id').eq('case_id', k.id);
+      const ids = (lists || []).map((l) => l.id);
+      if (ids.length) { const { data: items } = await db.from('case_checklist_items').select('label, stage').in('checklist_id', ids).eq('stage', 'documents').order('sort'); checklist = (items || []).map((i) => i.label); }
+    }
+    b.innerHTML = '<span class="spin" style="width:16px;height:16px;border-width:2px;margin:0"></span> Checking…';
+    const r = await callFn('ai-intake', { mode: 'doccheck', files: prepared, checklist, application: k ? `${k.title || ''} ${k.application_type || ''}`.trim() : '' });
+    const tone = { ok: ['#067647', '✓ OK'], problem: ['#B42318', '✗ Problem'], unclear: ['#B54708', '? Check'] };
+    $('#out').innerHTML = `<div class="card" style="margin-top:14px"><div class="card-h"><h3>${icon('checksq')} Document check</h3></div><div class="card-b">
+      <p style="margin-top:0">${esc(r.summary || '')}</p>
+      <div class="table-wrap"><table class="t"><thead><tr><th>#</th><th>Document</th><th>Checklist item</th><th>Result</th></tr></thead><tbody>
+      ${(r.documents || []).map((d) => `<tr><td>${d.file}</td><td><b>${esc(d.looks_like)}</b><br><small class="dk-muted">${esc(files[d.file - 1]?.file.name || '')}${d.person ? ' · ' + esc(d.person) : ''}${d.expires ? ' · expires ' + esc(d.expires) : ''}</small></td>
+        <td>${esc(d.checklist_item || '—')}</td><td><b style="color:${(tone[d.status] || tone.unclear)[0]}">${(tone[d.status] || tone.unclear)[1]}</b>${(d.problems || []).length ? `<ul style="margin:4px 0 0 16px">${d.problems.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</td></tr>`).join('')}</tbody></table></div>
+      ${(r.missing || []).length ? `<h4 style="margin:14px 0 6px;color:#B42318">Still missing from the checklist</h4><ul style="margin-left:18px">${r.missing.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <p class="dk-muted" style="font-size:12px;margin-top:10px">Check the results yourself before relying on them. To save the files to the client's folder, switch to “Propose actions”.</p></div></div>`;
+  }
+  // New IRCC emails (the "IRCC" folder in your mailbox): load one into the box to read it with the assistant.
+  async function irccList() {
+    const box = $('#irccBox');
+    try {
+      const mx = (op, p = {}) => callFn('comms', { action: 'mx', op, mailbox: 'me', ...p });
+      const f = ((await mx('folders')).folders || []).find((x) => /^ircc$/i.test(x.name || ''));
+      if (!f) { box.innerHTML = `<div class="card-b dk-muted" style="font-size:13px">${icon('mail')} Tip: set up the <b>IRCC</b> email folder (Email → Folders &amp; rules) and new IRCC emails appear here, ready to read with the assistant.</div>`; return; }
+      const msgs = ((await mx('list', { folder: f.id })).messages || []).slice(0, 8);
+      box.innerHTML = `<div class="card-h"><h3>${icon('globe')} Latest IRCC emails</h3><small class="dk-muted">${f.unread ? `${f.unread} unread` : 'from your IRCC folder'}</small></div><div class="card-b">
+        ${msgs.length ? msgs.map((m) => `<div class="check"><div style="flex:1">${m.isRead ? '' : '<b style="color:#B42318">● </b>'}<b>${esc(m.subject)}</b><br><small class="dk-muted">${esc(m.fromName || m.from)} · ${esc(new Date(m.date).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</small></div>
+          <button class="btn btn-sm" data-ircc="${esc(m.id)}">${icon('sparkle')} Read with AI</button></div>`).join('') : '<div class="dk-muted">No IRCC emails yet.</div>'}</div>`;
+      box.querySelectorAll('[data-ircc]').forEach((b) => (b.onclick = () => loadIrcc(b.dataset.ircc)));
+    } catch (e) { box.innerHTML = ''; }
+  }
+  async function loadIrcc(id) {
+    try {
+      const m = (await callFn('comms', { action: 'mx', op: 'read', mailbox: 'me', id })).message;
+      const text = m.bodyType === 'html' ? new DOMParser().parseFromString(m.body || '', 'text/html').body.innerText : m.body || '';
+      $('#t').value = `From: ${m.fromName || ''} <${m.from}>\nDate: ${m.date}\nSubject: ${m.subject}\n\n${text.trim()}`.slice(0, 60000);
+      if (mode !== 'act') $('#mode [data-m="act"]').click();
+      $('#t').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      toast('IRCC email loaded. Choose the client if you know it, then press Read it.' + ((m.attachments || []).length ? ' Its attachments are in Outlook: save the letter PDF and drop it here too.' : ''));
+    } catch (e) { fail(e); }
+  }
+  irccList();
+  { const q = new URLSearchParams(location.hash.split('?')[1] || ''); if (q.get('ircc')) loadIrcc(q.get('ircc')); }
+
   $('#go').onclick = async (e) => {
     const b = e.currentTarget, text = $('#t').value.trim();
+    if (mode === 'check') {
+      b.disabled = true; $('#out').innerHTML = '';
+      try { await checkDocs(b); } catch (err) { fail(err); }
+      b.disabled = false; b.innerHTML = `${icon('sparkle')} Read it`; return;
+    }
     if (!files.length && !text) return fail(new Error('Add a file or paste an email first.'));
     b.disabled = true; b.innerHTML = '<span class="spin" style="width:16px;height:16px;border-width:2px;margin:0"></span> Preparing files…';
     $('#out').innerHTML = '';

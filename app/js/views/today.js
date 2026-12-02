@@ -1,0 +1,117 @@
+// Today: everything that needs you, most urgent first, each with a one-click action. Calls to return, deadlines this week,
+// your tasks, agreements waiting, earned fees to move from trust, client updates ready to send (owner) and new IRCC emails (owner).
+import { db, state, can, esc, icon, fmtDate, timeAgo, toast, fail, callFn, modal } from '../core.js';
+
+const CSS = `<style>
+.td-head{color:#fff;margin-bottom:16px}.td-head h2{font-family:var(--serif);font-size:28px;margin:4px 0}.td-head p{margin:0;color:#E9D8AE}
+.td-chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.td-chip{display:inline-flex;gap:6px;align-items:center;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.1);color:#fff;font-size:13px;font-weight:600;text-decoration:none;border:1px solid rgba(255,255,255,.18)}
+.td-chip b{font-size:15px}.td-chip.r{background:rgba(217,45,32,.25);border-color:rgba(255,120,110,.5)}.td-chip.ok{background:rgba(18,183,106,.2)}
+.td-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:16px}
+.td-card{background:#FFFEFB;border:1px solid #EBD39A;border-radius:18px;box-shadow:0 12px 28px rgba(0,0,0,.18);color:#1C2333;overflow:hidden;animation:tdIn .35s ease both}
+.td-card h3{display:flex;gap:8px;align-items:center;margin:0;padding:14px 16px 10px;font-family:var(--serif);font-size:17px;color:#0B2A5C}.td-card h3 svg{width:18px;height:18px;color:#B8861F}
+.td-card h3 .n{margin-left:auto;font:700 12px var(--sans);background:#F2F4F7;color:#475467;border-radius:999px;padding:2px 9px}.td-card h3 .n.r{background:#FEE4E2;color:#B42318}
+.td-row{display:flex;gap:10px;align-items:center;padding:9px 16px;border-top:1px solid #F2EBDD}.td-row:hover{background:#FFF8E8}
+.td-row .m{flex:1;min-width:0}.td-row .m b{display:block;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.td-row .m small{color:#667085;font-size:12px}
+.td-row .acts{display:flex;gap:6px;flex:none}.td-ok{padding:14px 16px;color:#067647;font-weight:600;display:flex;gap:6px;align-items:center}.td-ok svg{width:16px;height:16px}
+.td-due{font-size:11px;font-weight:800;border-radius:6px;padding:2px 6px;flex:none}.td-due.r{background:#FEE4E2;color:#B42318}.td-due.y{background:#FEF0C7;color:#B54708}.td-due.g{background:#ECFDF3;color:#067647}
+@keyframes tdIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (max-width:640px){.td-grid{grid-template-columns:1fr}}
+</style>`;
+
+const day = (n = 0) => new Date(Date.now() + n * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
+const days = (d) => Math.round((new Date(d + 'T12:00:00') - new Date(day() + 'T12:00:00')) / 864e5);
+const due = (d) => { const n = days(d); return `<span class="td-due ${n < 0 ? 'r' : n <= 2 ? 'y' : 'g'}">${n < 0 ? `${-n}d late` : n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `${n} days`}</span>`; };
+const q = (on, p) => (on ? p.then((r) => r.data || []).catch(() => []) : Promise.resolve([]));
+
+export async function render(el) {
+  const me = state.profile.id, owner = state.profile.role === 'owner', crm = can('crm.view'), fin = can('finance.view');
+  const hour = +new Date().toLocaleString('en-CA', { timeZone: 'America/Edmonton', hour: 'numeric', hour12: false });
+  el.innerHTML = `${CSS}<div class="td-head"><span class="ai-badge" style="color:#F2C462;font-weight:800;letter-spacing:.1em;font-size:12px;text-transform:uppercase">${icon('sun')} Today</span>
+    <h2>Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, ${esc((state.profile.full_name || '').split(' ')[0])}</h2>
+    <p>${new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton', weekday: 'long', month: 'long', day: 'numeric' })} · everything that needs you, most urgent first.</p><div class="td-chips" id="chips"></div></div>
+    <div class="td-grid" id="grid"><div class="loading"><div class="spin"></div>Gathering your day…</div></div>`;
+  const [calls, dls, tasks, agrs, trust, drafts, appts] = await Promise.all([
+    q(crm, db.from('calls').select('id, occurred_at, direction, status, from_number, to_number, caller_name, called_back_at, category, contact_id').gte('occurred_at', new Date(Date.now() - 21 * 864e5).toISOString()).order('occurred_at', { ascending: false }).limit(500)),
+    q(crm, db.from('deadlines').select('id, title, due_on, owner, contact_id, contacts(full_name)').eq('done', false).lte('due_on', day(7)).order('due_on').limit(30)),
+    q(true, db.from('tasks').select('id, title, due_date, priority, contact_id, link, contacts(full_name)').eq('done', false).eq('assigned_to', me).lte('due_date', day(1)).order('due_date').limit(30)),
+    q(can('agreements.manage') || crm, db.from('agreements').select('id, number, status, sent_at, client_signed_at, copy_sent_at, contacts(full_name)').in('status', ['sent', 'viewed', 'signed']).order('sent_at', { ascending: false }).limit(80)),
+    q(fin, db.from('tasks').select('id, title, details, due_date, contact_id').like('auto_key', 'trust:%').eq('done', false).order('created_at')),
+    q(owner, db.from('client_update_drafts').select('id, subject, body, contact_id, case_id, created_at, contacts(full_name, email)').eq('status', 'draft').order('created_at')),
+    q(crm, db.from('appointments').select('id, title, kind, starts_at, meeting_link, contact_id').gte('starts_at', new Date().toISOString()).lt('starts_at', new Date(day(1) + 'T23:59:00').toISOString()).order('starts_at')),
+  ]);
+  if (!el.isConnected) return;
+
+  // Missed calls still open: no later call with the same number (ours, or an answered one), not marked called back
+  const key = (n) => String(n || '').replace(/\D/g, '').slice(-10);
+  const later = new Map();
+  for (const c of calls) if (c.direction === 'outbound' || c.status === 'answered') { const k = key(c.direction === 'outbound' ? c.to_number : c.from_number), t = +new Date(c.occurred_at); if (k && (later.get(k) || 0) < t) later.set(k, t); }
+  const seen = new Set();
+  const back = calls.filter((c) => c.direction === 'inbound' && ['missed', 'voicemail'].includes(c.status) && !c.called_back_at && !['spam', 'wrong_number', 'personal'].includes(c.category)
+    && !((later.get(key(c.from_number)) || 0) > +new Date(c.occurred_at)) && !seen.has(key(c.from_number) || c.id) && seen.add(key(c.from_number) || c.id));
+  const waitSign = agrs.filter((a) => a.status !== 'signed'), noCopy = agrs.filter((a) => a.status === 'signed' && !a.copy_sent_at);
+
+  const card = (ico, title, n, body, red) => `<section class="td-card"><h3>${icon(ico)}${title}<span class="n${red && n ? ' r' : ''}">${n}</span></h3>${body}</section>`;
+  const ok = (t) => `<div class="td-ok">${icon('check')} ${t}</div>`;
+  const row = (main, sub, acts = '', lead = '') => `<div class="td-row">${lead}<div class="m"><b>${main}</b><small>${sub}</small></div><div class="acts">${acts}</div></div>`;
+  const cards = [];
+  if (crm) cards.push([back.length * 3, card('phone', 'Calls to return', back.length, back.slice(0, 8).map((c) => row(esc(c.caller_name || c.from_number || 'Unknown'), `${c.status === 'voicemail' ? 'Voicemail' : 'Missed'} · ${timeAgo(c.occurred_at)}`,
+    `${c.from_number ? `<a class="btn btn-sm btn-gold" href="tel:${esc(c.from_number)}">${icon('phone')} Call</a>` : ''}<button class="btn btn-sm" data-called="${c.id}">Done</button>`)).join('') + (back.length > 8 ? `<div class="td-row"><a href="#/calls">All ${back.length} in Call back →</a></div>` : '') || ok('No calls waiting'), true)]);
+  if (crm) cards.push([dls.filter((d) => days(d.due_on) <= 2).length * 4, card('clock', 'Deadlines this week', dls.length, dls.slice(0, 8).map((d) => row(esc(d.title), `${esc(d.contacts?.full_name || '')} · ${d.owner === 'client' ? 'client must act' : d.owner === 'ircc' ? 'waiting on IRCC' : 'we must act'} · ${fmtDate(d.due_on)}`,
+    `<a class="btn btn-sm" href="#/contacts/${d.contact_id}">Open</a><button class="btn btn-sm" data-dl="${d.id}">Done</button>`, due(d.due_on))).join('') || ok('No deadlines in the next 7 days'), true)]);
+  cards.push([tasks.filter((t) => t.due_date && days(t.due_date) < 0).length * 2 + tasks.length, card('checksq', 'Your tasks', tasks.length, tasks.slice(0, 10).map((t) => row(esc(t.title), `${esc(t.contacts?.full_name || '')}${t.due_date ? ' · due ' + fmtDate(t.due_date) : ''}`,
+    `${t.link || t.contact_id ? `<a class="btn btn-sm" href="${esc(t.link || `#/contacts/${t.contact_id}`)}">Open</a>` : ''}<button class="btn btn-sm" data-task="${t.id}">Done</button>`, t.due_date ? due(t.due_date) : '')).join('') || ok('Nothing due today'))]);
+  if (agrs.length || can('agreements.manage')) cards.push([noCopy.length * 2 + waitSign.length, card('pen', 'Agreements waiting', waitSign.length + noCopy.length,
+    noCopy.map((a) => row(`${esc(a.number)} · ${esc(a.contacts?.full_name || '')}`, 'Signed: give the client their copy', `<a class="btn btn-sm btn-gold" href="#/agreements/${a.id}">Send copy</a>`)).join('')
+    + waitSign.slice(0, 6).map((a) => row(`${esc(a.number)} · ${esc(a.contacts?.full_name || '')}`, `${a.status === 'viewed' ? 'Opened, not signed' : 'Not opened yet'} · sent ${timeAgo(a.sent_at)}`, `<a class="btn btn-sm" href="#/agreements/${a.id}">Remind</a>`)).join('') || ok('Nothing waiting for a signature'))]);
+  if (fin) cards.push([trust.length * 3, card('coins', 'Earned fees to move from trust', trust.length, trust.map((t) => row(esc(t.title.replace(/^Move earned fees from trust: /, '')), esc((t.details || '').split('\n')[0]), `<a class="btn btn-sm btn-gold" href="#/contacts/${t.contact_id}">Invoice</a>`, t.due_date ? due(t.due_date) : '')).join('') || ok('No earned fees waiting'), true)]);
+  if (owner) cards.push([drafts.length * 2, card('mail', 'Client updates to send', drafts.length, drafts.map((d) => row(esc(d.subject), `${esc(d.contacts?.full_name || '')} · ${esc(d.contacts?.email || 'no email')}`,
+    `<button class="btn btn-sm btn-gold" data-upd="${d.id}">Review &amp; send</button><button class="btn btn-sm" data-skip="${d.id}">Skip</button>`)).join('') || ok('No client updates waiting. They are drafted when a case moves to a new stage.'))]);
+  if (crm) cards.push([appts.length, card('calendar', 'Appointments today and tomorrow', appts.length, appts.map((a) => row(esc(a.title), new Date(a.starts_at).toLocaleString('en-CA', { timeZone: 'America/Edmonton', weekday: 'short', hour: 'numeric', minute: '2-digit' }),
+    a.meeting_link ? `<a class="btn btn-sm btn-gold" href="${esc(a.meeting_link)}" target="_blank" rel="noopener">${icon('video')} Join</a>` : a.contact_id ? `<a class="btn btn-sm" href="#/contacts/${a.contact_id}">Open</a>` : '')).join('') || ok('No appointments today or tomorrow'))]);
+  if (owner) cards.push([0, '<section class="td-card" id="irccCard"><h3>' + icon('globe') + 'New IRCC emails<span class="n">…</span></h3><div class="td-ok" style="color:#667085">Checking your IRCC folder…</div></section>']);
+  // Most urgent first
+  el.querySelector('#grid').innerHTML = cards.sort((a, b) => b[0] - a[0]).map((c) => c[1]).join('');
+  const chip = (n, label, href, red) => `<a class="td-chip${n ? red ? ' r' : '' : ' ok'}" href="${href}"><b>${n}</b> ${label}</a>`;
+  el.querySelector('#chips').innerHTML = [crm && chip(back.length, 'calls to return', '#/calls', true), crm && chip(dls.length, 'deadlines this week', '#/deadlines', true),
+    chip(tasks.length, 'tasks', '#/tasks'), fin && chip(trust.length, 'fees to move', '#/trust', true), owner && chip(drafts.length, 'client updates', '#/today')].filter(Boolean).join('');
+
+  if (owner) irccCard(el.querySelector('#irccCard'));
+  el.onclick = async (e) => {
+    const t = e.target.closest('[data-called],[data-dl],[data-task],[data-upd],[data-skip]'); if (!t) return;
+    try {
+      if (t.dataset.called) { const { error } = await db.from('calls').update({ called_back_at: new Date().toISOString(), handled_by: me }).eq('id', t.dataset.called); if (error) throw error; }
+      if (t.dataset.dl) { const { error } = await db.from('deadlines').update({ done: true, done_at: new Date().toISOString() }).eq('id', t.dataset.dl); if (error) throw error; }
+      if (t.dataset.task) { const { error } = await db.from('tasks').update({ done: true, done_at: new Date().toISOString() }).eq('id', t.dataset.task); if (error) throw error; window.dispatchEvent(new Event('refresh-counts')); }
+      if (t.dataset.skip) { const { error } = await db.from('client_update_drafts').update({ status: 'skipped', done_at: new Date().toISOString(), done_by: me }).eq('id', t.dataset.skip); if (error) throw error; }
+      if (t.dataset.upd) return sendUpdate(drafts.find((d) => d.id === t.dataset.upd), () => render(el));
+      t.closest('.td-row').style.opacity = '.35'; t.disabled = true; toast('Done');
+    } catch (err) { fail(err); }
+  };
+}
+
+function sendUpdate(d, done) {
+  if (!d?.contacts?.email) return fail(new Error('This client has no email address on file.'));
+  modal({ title: `Client update · ${d.contacts.full_name}`, wide: true,
+    body: `<p class="dk-muted" style="margin-top:0">Sent from the office mailbox to <b>${esc(d.contacts.email)}</b> and saved on the client's file. Edit anything first.</p>
+      <div class="field"><label>Subject</label><input class="input" id="us" value="${esc(d.subject)}"></div>
+      <div class="field"><label>Message</label><textarea class="input" id="ub" rows="12">${esc(d.body)}</textarea></div>`,
+    actions: [{ label: 'Cancel' }, { label: 'Send to client', cls: 'btn-gold', onClick: async (m) => {
+      const subject = m.querySelector('#us').value.trim(), body = m.querySelector('#ub').value.trim();
+      if (!subject || !body) throw new Error('Write a subject and a message.');
+      await callFn('comms', { action: 'send', contact_id: d.contact_id, from: 'shared', to: d.contacts.email, subject, body });
+      await db.from('client_update_drafts').update({ status: 'sent', subject, body, done_at: new Date().toISOString(), done_by: state.profile.id }).eq('id', d.id);
+      toast(`Update sent to ${d.contacts.email}`); done();
+    } }] });
+}
+
+async function irccCard(box) {
+  try {
+    const mx = (op, p = {}) => callFn('comms', { action: 'mx', op, mailbox: 'me', ...p });
+    const f = ((await mx('folders')).folders || []).find((x) => /^ircc$/i.test(x.name || ''));
+    if (!box.isConnected) return;
+    if (!f) { box.innerHTML = `<h3>${icon('globe')}New IRCC emails</h3><div class="td-ok" style="color:#667085;font-weight:500">Set up the IRCC email folder (Email → Folders &amp; rules) to see new IRCC emails here.</div>`; return; }
+    const unread = ((await mx('list', { folder: f.id })).messages || []).filter((m) => !m.isRead).slice(0, 6);
+    box.innerHTML = `<h3>${icon('globe')}New IRCC emails<span class="n${unread.length ? ' r' : ''}">${unread.length}</span></h3>${unread.map((m) => `<div class="td-row"><div class="m"><b>${esc(m.subject)}</b><small>${esc(m.fromName || m.from)} · ${timeAgo(m.date)}</small></div>
+      <div class="acts"><a class="btn btn-sm btn-gold" href="#/intake?ircc=${encodeURIComponent(m.id)}">${icon('sparkle')} Read with AI</a></div></div>`).join('') || '<div class="td-ok">' + icon('check') + ' No unread IRCC emails</div>'}`;
+  } catch (e) { if (box.isConnected) box.innerHTML = `<h3>${icon('globe')}New IRCC emails</h3><div class="td-ok" style="color:#667085;font-weight:500">${esc(e.message)}</div>`; }
+}

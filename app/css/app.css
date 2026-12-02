@@ -1466,3 +1466,29 @@ table.t{width:100%;border-collapse:collapse}
 .gf-more summary::-webkit-details-marker{display:none}.gf-more[open] summary{border-bottom:1px solid #F1E8D2}
 .gf-more-b{padding:12px 14px}
 @media (max-width:640px){.gf-main{grid-template-columns:1fr}}
+
+/* ── Polish: page entrance, lifts, focus, scrollbars ── */
+@keyframes pgIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes tdIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.content > div{animation:pgIn .28s ease both}
+.btn{transition:background .15s,box-shadow .15s,transform .12s,border-color .15s}.btn:active:not(:disabled){transform:translateY(1px)}
+.dk-card{transition:box-shadow .2s,transform .2s}.dk-card:hover{box-shadow:0 14px 34px rgba(0,0,0,.22)}
+:focus-visible{outline:2px solid #E2AE45;outline-offset:2px}
+*{scrollbar-width:thin;scrollbar-color:rgba(184,134,31,.55) transparent}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:rgba(184,134,31,.45);border-radius:10px;border:2px solid transparent;background-clip:padding-box}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* Dashboard: "Open Today" and "Arrange" */
+.dk-topbar{display:flex;gap:10px;align-items:stretch;margin-bottom:14px}
+.dk-today{flex:1;display:flex;gap:12px;align-items:center;padding:12px 16px;border-radius:14px;background:linear-gradient(120deg,#123B7A,#0B2A5C);border:1px solid rgba(242,196,98,.45);color:#fff !important;text-decoration:none;box-shadow:0 10px 24px rgba(0,0,0,.2)}
+.dk-today>svg:first-child{width:24px;height:24px;color:#F2C462;flex:none}.dk-today span{flex:1;display:flex;flex-direction:column}.dk-today small{color:#C9D3E6}.dk-today>svg:last-child{width:18px;height:18px}
+.dk-today:hover{border-color:#F2C462}
+.dk-custom{display:inline-flex;gap:6px;align-items:center;padding:0 16px;border-radius:14px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#fff;font:600 13px var(--sans);cursor:pointer}.dk-custom svg{width:16px;height:16px}
+.dk-custom:hover{background:rgba(255,255,255,.16)}
+.dk-deskgrid.no-desk{grid-template-columns:minmax(0,1fr)!important}
+
+/* ── Dark mode (beta): light panels become dark; pictures keep their colours ── */
+html[data-theme="dark"] :is(.card,.dk-card,.td-card,.hl-card,.su-card,.cx-prof,.cx-main,.cx-money,.modal,.dropdown,.ck,.topbar,.ol,.search-results,.cl-pop,.pa-ai){filter:invert(.9) hue-rotate(180deg)}
+html[data-theme="dark"] :is(.card,.dk-card,.td-card,.hl-card,.su-card,.cx-prof,.cx-main,.cx-money,.modal,.dropdown,.ck,.topbar,.ol,.search-results,.cl-pop,.pa-ai) :is(.card,.dk-card,.td-card,.hl-card,.su-card,.cx-prof,.cx-main,.cx-money,.dropdown,.search-results,.cl-pop){filter:none}
+html[data-theme="dark"] :is(.card,.dk-card,.td-card,.hl-card,.su-card,.cx-prof,.cx-main,.cx-money,.modal,.dropdown,.ck,.topbar,.ol,.search-results,.pa-ai) :is(img,video,iframe,canvas,.cflag,.avatar,.rc-av,.cx-av){filter:invert(1) hue-rotate(180deg)}
+html[data-theme="dark"] body{background:#050E1F}

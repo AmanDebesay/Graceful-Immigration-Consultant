@@ -1,4 +1,4 @@
-import { db, state, can, esc, icon, fmtDate, initials, today, timeAgo, staffName, clientAvatar, callFn } from '../core.js';
+import { db, state, can, esc, icon, fmtDate, initials, today, timeAgo, staffName, clientAvatar, callFn, modal, toast } from '../core.js';
 import { CASE_LABEL, APPT_LABEL, editAppointment, editKeyDate } from '../crm.js';
 
 const ACTIVE = ['open', 'in_progress', 'submitted', 'decision_pending'];
@@ -139,6 +139,8 @@ export async function render(el, _params, ctx) {
       </div>`;
   el.innerHTML = `<div class="dk-deskwrap"><div class="dk-deskgrid"><div class="dk-main">
     <div id="suBanner"></div>${deadlineBanner}
+    <div class="dk-topbar"><a class="dk-today" href="#/today">${icon('sun')}<span><b>Open Today</b><small>everything that needs you, most urgent first</small></span>${icon('arrowr')}</a>
+      <button class="dk-custom" id="dkCustom" title="Choose and arrange the cards on your dashboard">${icon('layers')} Arrange</button></div>
     ${!p.avatar_url ? `<div class="dk-nudge">${icon('camera')}<span><b>Add your photo.</b> It appears on your profile in the top right and helps your team and clients recognise you.</span><a class="btn btn-sm btn-gold" href="#/account">Add photo</a></div>` : ''}
     <div class="dk-hero">
       ${crm ? kpi('Total Clients', clients.length, 'users', 'navy', trend(pct(newThis, newLast), 'from last month', `${newThis} new this month`), '#/contacts') : ''}
@@ -205,6 +207,7 @@ export async function render(el, _params, ctx) {
     </div>` : `<div class="dk-row r3b dk-row-own">${apptsCard}${tasksCard}</div>`}</div>
     <aside class="dk-desk" id="desk"></aside></div></div>`;
 
+  arrange(el);
   import('../desk.js').then((d) => d.mountDesk(el.querySelector('#desk'))).catch((e) => console.warn('desk', e));
   import('../inspire.js').then((d) => d.mountInspire(el.querySelector('#dkInspire'))).catch((e) => console.warn('inspire', e));
   import('./updates.js').then((d) => d.ownerBanner(el.querySelector('#suBanner'))).catch((e) => console.warn('updates', e));
@@ -223,4 +226,41 @@ export async function render(el, _params, ctx) {
   const reload = () => { if (el.isConnected) render(el, _params, ctx); };
   window.addEventListener('crm-changed', reload, { once: true });
   window.dispatchEvent(new Event('refresh-counts'));
+}
+
+// ── Arrange: each person chooses which dashboard sections they see and in what order (kept in this browser) ──
+const SECTIONS = [['kpis', 'Key numbers and work queue', '.dk-hero'], ['perf', 'My goals strip', '#dkPerf'], ['inspire', 'Team inspiration', '#dkInspire'],
+  ['charts', 'Case charts and countries', '.dk-main > .dk-row.r3:not(.dk-people)'], ['people', 'Recent clients, appointments and tasks', '.dk-people'],
+  ['more', 'Approvals, expiring documents', '.dk-main > .dk-row.r3b'], ['desk', 'My Desk (clocks, weather, notes)', '#desk']];
+const layoutKey = () => `gi_dash_layout_${state.profile.id}`;
+const getLayout = () => { try { return JSON.parse(localStorage.getItem(layoutKey())) || {}; } catch { return {}; } };
+function arrange(el) {
+  const rows = el.querySelectorAll('.dk-main > .dk-row.r3'); if (!el.querySelector('.dk-people') && rows[1]) rows[1].classList.add('dk-people');
+  const L = getLayout(), main = el.querySelector('.dk-main'), order = [...(L.order || []), ...SECTIONS.map((x) => x[0])].filter((k, i, a) => a.indexOf(k) === i);
+  for (const k of order) {
+    const sec = SECTIONS.find((x) => x[0] === k); if (!sec) continue;
+    const node = el.querySelector(sec[2]); if (!node) continue;
+    node.hidden = (L.hidden || []).includes(k);
+    if (k !== 'desk') main.appendChild(node);
+  }
+  el.querySelector('.dk-deskgrid')?.classList.toggle('no-desk', (L.hidden || []).includes('desk'));
+  el.querySelector('#dkCustom').onclick = () => {
+    let o = [...order];
+    const hid = new Set(L.hidden || []);
+    const mm = modal({ title: 'Arrange your dashboard', body: '<p class="dk-muted" style="margin-top:0">Tick what you want to see and use the arrows to set the order. This is just for you, on this browser.</p><div id="arr"></div>',
+      actions: [{ label: 'Reset', onClick: () => { try { localStorage.removeItem(layoutKey()); } catch { /* storage off */ } location.reload(); } }, { label: 'Save', cls: 'btn-gold', onClick: () => {
+        try { localStorage.setItem(layoutKey(), JSON.stringify({ order: o, hidden: [...hid] })); } catch { /* storage off */ }
+        arrange(el); toast('Dashboard arranged');
+      } }] });
+    const box = mm.el.querySelector('#arr');
+    const draw = () => { box.innerHTML = o.map((k, i) => { const sec = SECTIONS.find((x) => x[0] === k); return sec ? `<div class="check" style="align-items:center"><input type="checkbox" data-k="${k}" ${hid.has(k) ? '' : 'checked'}><span style="flex:1;font-weight:600">${sec[1]}</span>
+      ${k === 'desk' ? '<small class="dk-muted">right column</small>' : `<button class="btn btn-sm btn-ghost" data-up="${i}" ${i ? '' : 'disabled'}>↑</button><button class="btn btn-sm btn-ghost" data-dn="${i}" ${i < o.length - 1 ? '' : 'disabled'}>↓</button>`}</div>` : ''; }).join(''); };
+    box.onclick = (e) => {
+      const u = e.target.closest('[data-up]'), d = e.target.closest('[data-dn]'), c = e.target.closest('[data-k]');
+      if (u) { const i = +u.dataset.up; [o[i - 1], o[i]] = [o[i], o[i - 1]]; draw(); }
+      if (d) { const i = +d.dataset.dn; [o[i + 1], o[i]] = [o[i], o[i + 1]]; draw(); }
+      if (c) { c.checked ? hid.delete(c.dataset.k) : hid.add(c.dataset.k); }
+    };
+    draw();
+  };
 }

@@ -1,0 +1,20 @@
+{
+  "name": "Graceful Practice Hub",
+  "short_name": "Practice Hub",
+  "description": "Graceful Immigration Consultant Inc. practice dashboard",
+  "start_url": "/app/#/today",
+  "scope": "/app/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B2A5C",
+  "theme_color": "#0B2A5C",
+  "icons": [
+    { "src": "img/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "img/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Today", "url": "/app/#/today" },
+    { "name": "Call Log", "url": "/app/#/calls" },
+    { "name": "Email", "url": "/app/#/email" }
+  ]
+}

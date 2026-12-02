@@ -2,11 +2,19 @@
 import { db, state, can, canDraftAgreements, isStaff, esc, icon, avatarHtml, fmtDate, ROLE_LABEL, loadStaff, fail, toast } from './core.js';
 import { showLogin, showSetPassword, showLinkError, showMfaChallenge } from './auth.js';
 import { loadFlags, matchFlags, REASON_LABEL } from './flags.js';
-performance.setResourceTimingBufferSize?.(2000); // keep the list of loaded scripts for healStaleModules
+performance.setResourceTimingBufferSize?.(2000);
+try { if (localStorage.getItem('gi_theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch { /* storage off */ }
+window.addEventListener('toggle-theme', () => {
+  const dark = document.documentElement.dataset.theme !== 'dark';
+  if (dark) document.documentElement.dataset.theme = 'dark'; else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem('gi_theme', dark ? 'dark' : 'light'); } catch { /* storage off */ }
+}); // keep the list of loaded scripts for healStaleModules
 
 const NAV = [
   { group: 'Overview' },
   { path: '/', label: 'Dashboard', icon: 'home', show: () => isStaff() },
+  { path: '/today', label: 'Today', icon: 'sun', show: () => isStaff() && !isMarketingOnly() },
+  { path: '/health', label: 'Practice Health', icon: 'bars', show: () => can('crm.view') || can('finance.view') },
   { path: '/guide', label: 'How it works', icon: 'book', show: () => isStaff() },
   { path: '/updates', label: 'System updates', icon: 'sparkle', show: () => isStaff() },
   { path: '/assistant', label: 'AI Assistant', icon: 'sparkle', show: () => isStaff() },
@@ -92,6 +100,8 @@ const ROUTES = [
   [/^\/meetings$/, 'meetings', 'Meetings'],
   [/^\/meetings\/([\w-]+)$/, 'meetings', 'Meeting'],
   [/^\/activity-log$/, 'activity-log', 'Staff Activity'],
+  [/^\/today$/, 'today', 'Today'],
+  [/^\/health$/, 'health', 'Practice Health'],
   [/^\/my-documents$/, 'my-documents', 'My Documents'],
   [/^\/pd$/, 'pd', 'My Development'],
   [/^\/my-invoices$/, 'my-invoices', 'My Invoices'],
@@ -231,7 +241,7 @@ function buildShell() {
       <header class="topbar">
         <button class="menu-btn btn btn-ghost btn-sm" id="menuBtn" aria-label="Menu">${icon('menu')}</button>
         <h1 id="pageTitle">Dashboard</h1>
-        <div class="search">${icon('search')}<input id="gSearch" placeholder="Search clients, cases, invoices, documents…" autocomplete="off"><div class="search-results" id="gResults" hidden></div></div>
+        <div class="search">${icon('search')}<input id="gSearch" placeholder="Search…  (Ctrl+K for commands)" autocomplete="off"><div class="search-results" id="gResults" hidden></div></div>
         <div style="position:relative"><button class="btn btn-gold" id="plusNew">${icon('plus')} New</button></div>
         <div style="position:relative"><button class="bell" id="bell" aria-label="Notifications">${icon('bell')}<span class="bell-n" id="bellN" hidden></span></button></div>
         <button class="user-chip" id="userChip">
@@ -250,12 +260,21 @@ function buildShell() {
     e.stopPropagation();
     const old = document.querySelector('.dropdown'); if (old) return old.remove();
     const d = document.createElement('div'); d.className = 'dropdown';
-    d.innerHTML = `<a href="#/account">${icon('user')} My profile &amp; photo</a><a href="#/guide">${icon('book')} How it works</a><a href="#/resources">${icon('book')} Resources</a><button id="lo">${icon('logout')} Sign out</button>`;
+    d.innerHTML = `<a href="#/account">${icon('user')} My profile &amp; photo</a><a href="#/guide">${icon('book')} How it works</a><a href="#/resources">${icon('book')} Resources</a>
+      <button id="thm">${icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')} ${document.documentElement.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
+      <button id="inst">${icon('monitor')} Install the app</button><button id="psh">${icon('bell')} Phone notifications…</button><button id="lo">${icon('logout')} Sign out</button>`;
     e.currentTarget.appendChild(d);
+    d.querySelector('#thm').onclick = () => window.dispatchEvent(new Event('toggle-theme'));
+    import('./pwa.js').then(async (w) => {
+      if (w.installed()) d.querySelector('#inst').remove(); else d.querySelector('#inst').onclick = () => w.install();
+      const on = await w.pushOn(); const b = d.querySelector('#psh'); if (b) { b.innerHTML = `${icon('bell')} ${on ? 'Turn off notifications here' : 'Turn on phone notifications'}`; b.onclick = () => w.togglePush(); }
+    }).catch(() => {});
     d.querySelector('#lo').onclick = async () => { try { const w = await import('./worktime.js'); w.track('signout', 'Signed out'); await w.flushActivity(); } catch { /* sign out anyway */ } await db.auth.signOut(); location.hash = ''; location.reload(); };
     setTimeout(() => document.addEventListener('click', () => d.remove(), { once: true }));
   };
   setupSearch();
+  import('./cmdk.js').then((m) => m.initCmdk(NAV.filter((n) => n.path && n.show() && !(isMarketingOnly() && !MARKETING_PAGES.has(n.path))))).catch(() => {});
+  import('./pwa.js').then((m) => m.initPwa()).catch(() => {});
   setupNewMenu();
   setupBell();
   setupChatAlerts();
@@ -364,7 +383,12 @@ function renderNav() {
     const soon = n.soon ? '<span class="count" style="background:rgba(255,255,255,.15);color:#fff">Soon</span>' : '';
     html += `<a class="sb-link${active ? ' active' : ''}" href="#${n.path}">${icon(n.icon)}<span>${n.label}</span>${c}${soon}</a>`;
   }
-  document.getElementById('sbNav').innerHTML = html;
+  const nav = document.getElementById('sbNav');
+  nav.innerHTML = html;
+  nav.onmouseover = (e) => {
+    const a = e.target.closest('a.sb-link'); if (!a || a.dataset.pre) return; a.dataset.pre = '1';
+    const path = a.getAttribute('href').slice(1), r = ROUTES.find(([re]) => re.test(path)); if (r) import(`./views/${r[1]}.js`).catch(() => {});
+  };
 }
 
 export async function refreshCounts() {

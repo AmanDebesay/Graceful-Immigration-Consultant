@@ -3,7 +3,7 @@
 // something (goal or script) to a team member.
 import { db, state, esc, icon, modal, toast, timeAgo, callFn } from './core.js';
 
-const ICON = { goal: 'award', script: 'pen', reply: 'chat', comment: 'chat', pd: 'trend', invoice: 'dollar', approval: 'video', update: 'sparkle', form: 'file' };
+const ICON = { goal: 'award', script: 'pen', reply: 'chat', comment: 'chat', pd: 'trend', invoice: 'dollar', approval: 'video', update: 'sparkle', form: 'file', call: 'phone', signed: 'pen' };
 export async function unreadNotes() {
   const { data } = await db.from('user_notifications').select('*').eq('user_id', state.profile.id).is('read_at', null).order('created_at', { ascending: false }).limit(30);
   return data || [];
