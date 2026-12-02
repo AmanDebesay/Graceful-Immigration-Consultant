@@ -85,6 +85,44 @@ Answers:
 ${lines.join("\n")}`;
   }
 
+  // Pathway assessment: help the staff member finish the consultation and draft the client's summary.
+  const pathwayId = typeof body.pathway_id === "string" ? body.pathway_id : "";
+  if (pathwayId) {
+    if (marketing || !(await hasPerm(admin, caller.role, "pathway.edit"))) return json(req, { error: "You don't have access to pathway assessments." }, 403);
+    const { data: p } = await admin.from("pathway_assessments").select("result, status, contacts(full_name)").eq("id", pathwayId).maybeSingle();
+    if (!p) return json(req, { error: "Assessment not found." }, 404);
+    names = String((p as any).contacts?.full_name ?? "").split(/\s+/);
+    const res = p.result ?? {}, r = (s: unknown) => redact(String(s ?? ""), names);
+    const facts = (res.facts ?? []).filter((f: any) => Array.isArray(f) && f[1]).map((f: any) => `- ${r(f[0])}: ${r(f[1])}`);
+    const routes = (res.ranked ?? []).filter((x: any) => x.tier !== "block").slice(0, 6).map((x: any) =>
+      `- ${x.name} (${x.tier === "rec" ? "highly recommended" : x.tier === "poss" ? "possible" : "weak"})${x.why?.length ? `\n  Why: ${x.why.map(r).join("; ")}` : ""}${x.risks?.length ? `\n  Risks: ${x.risks.map(r).join("; ")}` : ""}${x.need?.length ? `\n  Still needed: ${x.need.map(r).join("; ")}` : ""}${x.next?.length ? `\n  Next: ${x.next.map(r).join("; ")}` : ""}`);
+    const blocked = (res.ranked ?? []).filter((x: any) => x.tier === "block").map((x: any) => `- ${x.name}${x.block ? `: ${r(x.block)}` : ""}`);
+    const flags = (res.flags ?? []).map((f: any) => `- [${f.sev}] ${r(f.title ?? f.t)}${f.why ? `: ${r(f.why)}` : ""}`);
+    system += `
+
+You are helping a staff member with a Pathway Assessment (the client's consultation) and the written summary the client receives.
+Your two jobs:
+1. Ask questions. Point out what is missing or unclear in the answers that would change the recommendation, the risks or the deadlines,
+   and give the staff member short questions to ask the client (at most 6 at a time, most important first).
+2. Draft the client summary when asked (or when you have enough): a warm, plain-language letter to the client in simple English
+   (Grade 6-8 reading level, many clients speak English as a second language). Start with "Dear [First name]," and cover: what we discussed,
+   the recommended option and why, what to keep in mind, other options looked at, time-sensitive dates, next steps and documents to gather.
+   No guarantees of outcomes, no invented fees, dates or processing times; say when something will be confirmed by the RCIC.
+   Put the summary between a line "---SUMMARY---" and a line "---END---" so the page can copy it; put questions or comments outside it.
+The RCIC reviews and marks the assessment final before the client gets it; you support, you do not decide.
+Assessment status: ${p.status}.
+What the client told us:
+${facts.join("\n") || "(no answers yet)"}
+Options found (best first):
+${routes.join("\n") || "(none yet)"}
+Not available now:
+${blocked.join("\n") || "(none)"}
+Flags:
+${flags.join("\n") || "(none)"}
+Automatic draft summary (the starting point):
+${r(res.auto_summary) || "(none yet)"}`;
+  }
+
   // Staff questions: identifiers typed by mistake are removed before sending.
   const messages = redactMessages(raw, names);
   system += `

@@ -1,6 +1,7 @@
 // One pathway assessment: the Pathway map tool in a frame, saving its answers to the client file as you work.
 import { db, state, can, esc, icon, fmtDateTime, staffName, confirmBox, toast, fail, modal } from '../core.js';
 import { PA_BADGE, draftSummary, canDeletePathway, deletePathway } from './pathways.js';
+import * as aiLib from './assistant.js';
 
 export async function render(el, [id], { setTitle }) {
   const [{ data: a, error }, { data: org }] = await Promise.all([
@@ -153,9 +154,75 @@ export async function render(el, [id], { setTitle }) {
         printDoc(html, `${a.number} Pathway summary - ${[next.first_name, next.last_name].filter(Boolean).join(' ')}`, a.status === 'final' ? '' : 'DRAFT: mark the assessment final before giving this to the client.');
       } }] });
   }
+  // AI summary helper: always on the page; asks what is missing and drafts the client's summary (names and numbers removed first).
+  if (can('pathway.edit') && state.profile?.role !== 'marketing') aiHelper();
+  function aiHelper() {
+    const { md, streamFn } = aiLib;
+    const KEY = `gi_pa_ai_${id}`;
+    let msgs = []; try { msgs = JSON.parse(sessionStorage.getItem(KEY)) || []; } catch { /* storage unavailable */ }
+    const keep = () => { try { sessionStorage.setItem(KEY, JSON.stringify(msgs)); } catch { /* storage unavailable */ } };
+    const box = document.createElement('div');
+    box.innerHTML = `${AI_CSS}<button class="pa-fab" id="aiFab">${icon('sparkle')} AI summary helper</button>
+      <aside class="pa-ai" id="aiPane" hidden><div class="pa-ai-h"><b>${icon('sparkle')} AI summary helper</b><div class="grow"></div><button class="btn btn-sm btn-ghost" id="aiClear" title="Start over">New</button><button class="btn btn-sm btn-ghost" id="aiX" aria-label="Close">✕</button></div>
+        <div class="pa-ai-log" id="aiLog"></div>
+        <div class="pa-ai-q"><button class="btn btn-sm" data-q="What is missing or unclear? Give me the questions I should ask the client next.">What should I ask?</button>
+          <button class="btn btn-sm" data-q="Draft the client summary of this consultation.">Draft the summary</button>
+          <button class="btn btn-sm" data-q="Make the summary shorter and simpler, for a client who reads English as a second language.">Simpler</button></div>
+        <div class="pa-ai-in"><textarea class="input" id="aiIn" rows="3" placeholder="Type what the client told you, or ask a question. Enter to send, Shift+Enter for a new line."></textarea><button class="btn btn-gold" id="aiGo">${icon('send')}</button></div>
+        <small class="dk-muted">Names, emails and numbers are removed before anything goes to the AI. Read and edit the draft; the RCIC reviews it and marks the assessment final.</small></aside>`;
+    el.appendChild(box);
+    const $ = (q) => box.querySelector(q), log = $('#aiLog');
+    const fill = (t) => t.replace(/\[(First name|name)\]/gi, firstName() || 'client');
+    const part = (t) => { const m = t.match(/---SUMMARY---\s*([\s\S]*?)(?:---END---|$)/); return m ? m[1].trim() : ''; };
+    const bubble = (m, i) => m.role === 'user' ? `<div class="pa-ai-u">${esc(m.content)}</div>`
+      : `<div class="pa-ai-a">${md(fill(m.content.replace(/---SUMMARY---\s*([\s\S]*?)(---END---|$)/, '\n**Draft summary:**\n$1\n').trim()))}
+        ${part(m.content) ? `<div class="pa-ai-use"><button class="btn btn-sm btn-gold" data-use="${i}">${icon('award')} Use in client summary</button><button class="btn btn-sm" data-cp="${i}">${icon('file')} Copy</button></div>` : ''}</div>`;
+    const draw = () => {
+      log.innerHTML = msgs.length ? msgs.map(bubble).join('') : `<div class="pa-ai-hi">Hi! I can read this assessment's answers and results.<br><br>• Ask me <b>what to ask the client</b> next.<br>• Type <b>what the client told you</b> in the meeting and I'll add it.<br>• Ask me to <b>draft the client summary</b>, then send it to the Client summary with one click.</div>`;
+      log.scrollTop = log.scrollHeight;
+    };
+    let busy = false;
+    async function send(q) {
+      if (busy || !q.trim()) return;
+      busy = true; $('#aiGo').disabled = true;
+      msgs.push({ role: 'user', content: q.trim() }, { role: 'assistant', content: '' }); $('#aiIn').value = ''; draw();
+      const last = log.lastElementChild; last.innerHTML = '<i class="dk-muted">Thinking…</i>';
+      try {
+        refreshSum(); await (saving || flush());
+        const t = await streamFn('ai-assist', { pathway_id: id, messages: msgs.slice(0, -1) }, (s) => { last.innerHTML = md(fill(s)); log.scrollTop = log.scrollHeight; });
+        msgs[msgs.length - 1].content = t;
+      } catch (e) { msgs.splice(-2); fail(e); $('#aiIn').value = q; }
+      busy = false; $('#aiGo').disabled = false; keep(); draw();
+    }
+    const open = (on) => { $('#aiPane').hidden = !on; $('#aiFab').hidden = on; if (on) { draw(); $('#aiIn').focus(); } };
+    $('#aiFab').onclick = () => open(true);
+    $('#aiX').onclick = () => open(false);
+    $('#aiClear').onclick = () => { msgs = []; keep(); draw(); };
+    $('#aiGo').onclick = () => send($('#aiIn').value);
+    $('#aiIn').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send($('#aiIn').value); } };
+    box.addEventListener('click', async (e) => {
+      const q = e.target.closest('[data-q]'), u = e.target.closest('[data-use]'), c = e.target.closest('[data-cp]');
+      if (q) send(q.dataset.q);
+      if (u) clientSummary(fill(part(msgs[+u.dataset.use].content))).catch(fail);
+      if (c) { try { await navigator.clipboard.writeText(fill(part(msgs[+c.dataset.cp].content))); toast('Summary copied'); } catch { fail(new Error('Copy did not work. Select the text and copy it.')); } }
+    });
+  }
   el.querySelector('#del')?.addEventListener('click', async () => {
     if (!(await deletePathway({ id, number: a.number, status: a.status, client: a.contacts?.full_name }))) return;
     clearTimeout(timer); timer = null;
     location.hash = '#/pathways';
   });
 }
+
+const AI_CSS = `<style>
+.pa-fab{position:fixed;right:24px;bottom:24px;z-index:60;display:inline-flex;gap:8px;align-items:center;padding:12px 18px;border:0;border-radius:999px;background:linear-gradient(120deg,#F7D47F,#E2AE45);color:#3A2A05;font:inherit;font-weight:800;box-shadow:0 12px 28px rgba(0,0,0,.3);cursor:pointer}
+.pa-fab svg{width:18px;height:18px}.pa-fab:hover{transform:translateY(-1px)}
+.pa-ai{position:fixed;right:16px;bottom:16px;top:86px;z-index:60;width:min(440px,calc(100vw - 32px));display:flex;flex-direction:column;gap:8px;padding:12px;background:#FFFEFB;color:#1C2333;border:1px solid #EBD39A;border-radius:16px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.pa-ai[hidden]{display:none}.pa-ai-h{display:flex;gap:6px;align-items:center}.pa-ai-h b{display:inline-flex;gap:6px;align-items:center;font-family:var(--serif);color:#0B2A5C;font-size:16px}.pa-ai-h svg{width:17px;height:17px;color:#B8861F}.pa-ai-h .grow{flex:1}
+.pa-ai-log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:2px}
+.pa-ai-u{align-self:flex-end;max-width:85%;background:#0B2A5C;color:#fff;border-radius:12px 12px 2px 12px;padding:8px 11px;white-space:pre-wrap;font-size:13.5px}
+.pa-ai-a{background:#fff;border:1px solid #EFE6D3;border-radius:12px 12px 12px 2px;padding:8px 12px;font-size:13.5px;line-height:1.5}.pa-ai-a p{margin:5px 0}.pa-ai-a ul,.pa-ai-a ol{margin:4px 0 4px 18px}.pa-ai-a h4{margin:8px 0 2px;color:#0B2A5C}
+.pa-ai-hi{background:#FFF8E6;border:1px dashed #E2AE45;border-radius:12px;padding:12px;font-size:13.5px;line-height:1.5}
+.pa-ai-use{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.pa-ai-q{display:flex;gap:6px;flex-wrap:wrap}
+.pa-ai-in{display:flex;gap:6px;align-items:flex-end}.pa-ai-in textarea{flex:1;resize:vertical;min-height:58px}.pa-ai-in .btn svg{width:16px;height:16px}
+</style>`;
