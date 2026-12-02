@@ -1,6 +1,6 @@
 // All client documents in one place (stored in OneDrive). Access is set by the owner on Team & Access.
 // Two views: Folders (client folder → sub-folder → files, the same layout as OneDrive) and a flat List.
-import { db, esc, icon, fmtDate, fmtDateTime, staffName, modal, confirmBox, toast, fail, callFn } from '../core.js';
+import { db, can, esc, icon, fmtDate, fmtDateTime, staffName, modal, confirmBox, toast, fail, callFn } from '../core.js';
 import { DOC_CAT, canUploadDocs, canDeleteDocs, openDoc, uploadDialog, editDoc } from '../files.js';
 
 const size = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -10,7 +10,7 @@ const FOLDERS = Object.keys(FOLDER_NO);
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
 
 export async function render(el) {
-  let view = store.get('gi_docs_view') === 'list' ? 'list' : 'folders', cat = 'all', q = '', client = null, sub = null;
+  let view = store.get('gi_docs_view') === 'list' ? 'list' : 'folders', cat = 'all', q = '', client = null, sub = null, mkt = false;
   el.innerHTML = `<div class="toolbar"><div class="seg" id="vw"><button data-v="folders">${icon('folder')} Folders</button><button data-v="list">List</button></div>
       <div class="search">${icon('search')}<input id="q" placeholder="Search by file, document type or client"></div>
       <div class="seg" id="dc"><button data-k="all">All</button>${FOLDERS.map((k) => `<button data-k="${k}">${DOC_CAT[k]}</button>`).join('')}</div>
@@ -40,12 +40,18 @@ export async function render(el) {
     crumbs.innerHTML = '';
     if (view === 'list') {
       body.innerHTML = table(docs.filter((d) => (cat === 'all' || d.category === cat) && matches(d, s)), true);
+    } else if (mkt) {
+      // Marketing files: by person and month (the video scripts' files)
+      body.innerHTML = '<div id="mkx"></div>';
+      import('../doc-explorer.js').then((X) => X.marketingExplorer(body.querySelector('#mkx'), { onRoot: () => { mkt = false; draw(); } })).catch(fail);
+      return;
     } else if (!client) {
       // Client folders
       const byClient = new Map();
       for (const d of docs) { if (!d.contacts) continue; const g = byClient.get(d.contacts.id) || { c: d.contacts, n: 0, last: d.created_at, hit: false }; g.n++; g.hit ||= matches(d, s); byClient.set(d.contacts.id, g); }
       const list = [...byClient.values()].filter((g) => g.hit || folderName(g.c).toLowerCase().includes(s)).sort((a, b) => folderName(a.c).localeCompare(folderName(b.c)));
-      body.innerHTML = list.length ? `<div class="fold-grid">${list.map((g) => `<button class="fold" data-client="${g.c.id}">${icon('folder')}<span><b>${esc(folderName(g.c))}</b><small>${g.n} file${g.n === 1 ? '' : 's'} · last added ${fmtDate(g.last)}</small></span></button>`).join('')}</div>`
+      const mk = can('marketing.view') && !s ? `<button class="fold" data-mkt="1" style="border-color:#E2AE45">${icon('video')}<span><b>Marketing files</b><small>Video scripts' files, by person and month</small></span></button>` : '';
+      body.innerHTML = list.length || mk ? `<div class="fold-grid">${mk}${list.map((g) => `<button class="fold" data-client="${g.c.id}">${icon('folder')}<span><b>${esc(folderName(g.c))}</b><small>${g.n} file${g.n === 1 ? '' : 's'} · last added ${fmtDate(g.last)}</small></span></button>`).join('')}</div>`
         : table([], false);
     } else if (!q) {
       // Inside a client's folder: the File Explorer view (sub-folders on the left, files as icons, details on the right)
@@ -62,6 +68,7 @@ export async function render(el) {
           return `<button class="fold ${n ? '' : 'empty-f'}" data-sub="${k}">${icon('folder')}<span><b>${FOLDER_NO[k]} ${esc(DOC_CAT[k])}</b><small>${n ? `${n} file${n === 1 ? '' : 's'}` : 'Empty'}</small></span></button>`; }).join('')}</div>`;
       } else body.innerHTML = table(own.filter((d) => d.category === sub && matches(d, s)), false);
     }
+    el.querySelector('[data-mkt]')?.addEventListener('click', () => { mkt = true; draw(); });
     el.querySelectorAll('[data-client]').forEach((b) => (b.onclick = () => { client = docs.find((d) => d.contact_id === b.dataset.client).contacts; sub = null; draw(); }));
     el.querySelectorAll('[data-sub]').forEach((b) => (b.onclick = () => { sub = b.dataset.sub; draw(); }));
     el.querySelectorAll('[data-crumb]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); if (a.dataset.crumb === 'root') client = null; sub = null; draw(); }));

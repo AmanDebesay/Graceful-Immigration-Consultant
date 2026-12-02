@@ -26,7 +26,7 @@ export async function render(el) {
   const edit = can('crm.edit'), owner = state.profile.role === 'owner';
   let who = '', q = '';
   const [{ data: cases, error }, { data: times }] = await Promise.all([
-    db.from('cases').select('id, case_number, title, application_type, status, priority, assigned_to, submitted_on, decision_on, updated_at, contact_id, contacts(full_name, avatar_url)')
+    db.from('cases').select('id, case_number, title, application_type, status, priority, assigned_to, submitted_on, decision_on, updated_at, contact_id, contacts(full_name)')
       .or(`status.in.(open,in_progress,submitted,decision_pending),updated_at.gte.${new Date(Date.now() - 60 * 864e5).toISOString()}`).order('updated_at', { ascending: false }).limit(1000),
     db.from('processing_times').select('*')]);
   if (error) { el.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
