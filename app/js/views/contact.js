@@ -27,7 +27,7 @@ export async function render(el, [id], { setTitle }) {
   const tile = (ic, label, val, red) => `<div class="cx-tile">${icon(ic)}<div><small>${label}</small><b ${red ? 'style="color:var(--red)"' : ''}>${val}</b></div></div>`;
   el.innerHTML = `
     <div class="cx">
-    <div class="cx-bar"><a class="cx-back" href="#/contacts">${icon('arrowL')} Contacts</a><div class="grow"></div>
+    <div class="cx-bar"><a class="cx-back" href="#/contacts">${icon('arrowL')} Contacts</a><span id="viewing"></span><div class="grow"></div>
       ${c.phone ? `<a class="cx-btn" href="tel:${esc(c.phone)}">${icon('phone')} Call</a>` : ''}
       ${c.email && edit ? `<button class="cx-btn" id="emailBtn">${icon('mail')} Email</button>` : ''}
       <a class="cx-btn" href="#/chat?contact=${c.id}">${icon('chat')} Team chat</a>
@@ -65,6 +65,13 @@ export async function render(el, [id], { setTitle }) {
       </div>
     </div></div>`;
 
+  // Who else has this file open right now
+  import('../presence.js').then(({ viewersOf, onPresence }) => {
+    const host = el.querySelector('#viewing'); if (!host) return;
+    const show = () => { if (!host.isConnected) return off(); const ids = viewersOf(location.hash.split('?')[0]);
+      host.innerHTML = ids.length ? `<span class="viewing">${icon('eye')} Also here now: <b>${ids.map((i) => esc(staffName(i))).join(', ')}</b></span>` : ''; };
+    const off = onPresence(show); show();
+  }).catch(() => {});
   // Header actions
   // Flagged person? Show it at the top of their page.
   import('../flags.js').then(async ({ loadFlags, matchFlags, flagBanner }) => {

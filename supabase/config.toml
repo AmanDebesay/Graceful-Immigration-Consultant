@@ -480,3 +480,6 @@ verify_jwt = false
 
 [functions.backup]
 verify_jwt = false
+
+[functions.sms-reminders]
+verify_jwt = false

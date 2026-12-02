@@ -1,4 +1,4 @@
-import { db, can, canDraftAgreements, esc, icon, fmtDate, fmtDateTime, staffName, priorityBadge, today } from '../core.js';
+import { db, state, can, canDraftAgreements, esc, icon, fmtDate, fmtDateTime, staffName, priorityBadge, today, callFn, modal, fail } from '../core.js';
 import { money, invoiceBadge, newInvoice } from '../fin.js';
 import { caseBadge, editCase, CASE_STATUS } from '../crm.js';
 
@@ -19,7 +19,10 @@ export async function render(el, [id], { setTitle }) {
   const at = steps.indexOf(c.status);
   const label = Object.fromEntries(CASE_STATUS);
 
-  el.innerHTML = `<div class="toolbar"><a class="btn btn-sm" href="#/cases">← Cases</a><div class="grow"></div>
+  const { data: pt } = c.application_type ? await db.from('processing_times').select('months, note').eq('application_type', c.application_type).maybeSingle() : { data: null };
+  const expected = pt && c.submitted_on && !c.decision_on ? (() => { const d = new Date(c.submitted_on + 'T12:00:00'); d.setDate(d.getDate() + Math.round(pt.months * 30.4)); return d; })() : null;
+  el.innerHTML = `<div class="toolbar"><a class="btn btn-sm" href="#/cases">← Cases</a><span id="viewing"></span><div class="grow"></div>
+      ${state.profile.role === 'owner' ? `<button class="btn" id="risk" title="The AI reviews this file for common refusal reasons and what is missing">${icon('shield')} AI risk check</button>` : ''}
       ${can('documents.upload') ? `<button class="btn" id="f5476" title="Fill IRCC's Use of a Representative form from this file">${icon('file')} IMM 5476</button>` : ''}
       ${can('letters.edit') ? `<button class="btn" id="letter">${icon('note')} Submission letter</button>` : ''}
       ${canDraftAgreements() ? `<button class="btn" id="agr">${icon('file')} Retainer agreement</button>` : ''}
@@ -33,7 +36,7 @@ export async function render(el, [id], { setTitle }) {
     </div></div>
     <div class="grid g-main">
       <div class="card"><div class="card-h"><h3>Key details</h3></div><div class="card-b"><dl class="kv">
-        <dt>Opened</dt><dd>${fmtDate(c.opened_on)}</dd><dt>Submitted</dt><dd>${fmtDate(c.submitted_on)}</dd>
+        <dt>Opened</dt><dd>${fmtDate(c.opened_on)}</dd><dt>Submitted</dt><dd>${fmtDate(c.submitted_on)}</dd>${expected ? `<dt>Expected decision</dt><dd title="${esc(pt.note || '')}: ${pt.months} months typical">${expected.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' })}${expected < new Date() ? ' <span class="badge b-AMBER">past typical time</span>' : ''}</dd>` : ''}
         <dt>Deadline</dt><dd style="color:${c.deadline && c.deadline < today() ? 'var(--red)' : 'inherit'}">${fmtDate(c.deadline)}</dd><dt>Decision</dt><dd>${fmtDate(c.decision_on)}</dd>
         <dt>IRCC file no.</dt><dd>${esc(c.ircc_file_number || '—')}</dd><dt>UCI</dt><dd>${esc(c.uci || '—')}</dd><dt>Assigned to</dt><dd>${esc(staffName(c.assigned_to))}</dd></dl>
         ${c.description ? `<p style="margin-top:14px;white-space:pre-wrap">${esc(c.description)}</p>` : ''}</div></div>
@@ -50,6 +53,34 @@ export async function render(el, [id], { setTitle }) {
         ${(log || []).length ? `<div class="card"><div class="card-h"><h3>History</h3></div><div class="card-b" style="font-size:13px">${log.map((l) => `<div class="check"><span style="flex:1">${l.action === 'created' ? 'Case opened' : `Status: ${esc(label[l.details.from] || l.details.from)} → <b>${esc(label[l.details.to] || l.details.to)}</b>`}</span><small>${fmtDateTime(l.created_at)}</small></div>`).join('')}</div></div>` : ''}
       </div></div>`;
   el.querySelector('#ed')?.addEventListener('click', () => editCase(c));
+  // Who else has this file open right now
+  import('../presence.js').then(({ viewersOf, onPresence }) => {
+    const host = el.querySelector('#viewing'); if (!host) return;
+    const show = () => { if (!host.isConnected) return off(); const ids = viewersOf(location.hash.split('?')[0]);
+      host.innerHTML = ids.length ? `<span class="viewing">${icon('eye')} Also here now: <b>${ids.map((i) => esc(staffName(i))).join(', ')}</b></span>` : ''; };
+    const off = onPresence(show); show();
+  }).catch(() => {});
+  el.querySelector('#risk')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.innerHTML = 'Reviewing…';
+    try {
+      const [{ data: items }, { data: docs }, { data: dls }, { data: acts }, { data: ct }] = await Promise.all([
+        db.from('case_checklist_items').select('label, stage, status, required').in('checklist_id', (lists || []).map((l) => l.id).concat('00000000-0000-0000-0000-000000000000')),
+        db.from('client_documents').select('name, doc_type, category, created_at').eq('contact_id', c.contact_id).limit(200),
+        db.from('deadlines').select('title, due_on, done, owner').eq('contact_id', c.contact_id).limit(50),
+        db.from('activities').select('type, subject, body, occurred_at').eq('contact_id', c.contact_id).order('occurred_at', { ascending: false }).limit(25),
+        db.from('contacts').select('citizenship, location, status_in_canada, date_of_birth, language, services').eq('id', c.contact_id).single()]);
+      const file = { case: { type: c.application_type, title: c.title, status: c.status, opened: c.opened_on, submitted: c.submitted_on, visa_office: c.visa_office, applicant_country: c.applicant_country, notes: c.description, next_action: c.next_action },
+        client: ct, checklist: items, documents: docs, deadlines: dls, recent_notes: (acts || []).map((a) => ({ type: a.type, when: a.occurred_at, subject: a.subject, text: String(a.body || '').slice(0, 800) })) };
+      const r = await callFn('ai-intake', { mode: 'risk', file });
+      const col = { low: '#067647', medium: '#B54708', high: '#B42318' }[r.level] || '#475467';
+      modal({ title: `AI risk check · ${c.case_number}`, wide: true, body: `<p><b style="color:${col};text-transform:uppercase">${esc(r.level)} risk</b> · ${esc(r.summary)}</p>
+        ${(r.risks || []).map((x) => `<div class="check" style="align-items:flex-start"><div><b>${esc(x.issue)}</b><br><small class="dk-muted">${esc(x.why)}</small><br><small><b>Fix:</b> ${esc(x.fix)}</small></div></div>`).join('')}
+        ${(r.missing || []).length ? `<h4 style="margin:12px 0 4px">Missing</h4><ul style="margin-left:18px">${r.missing.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        ${(r.next || []).length ? `<h4 style="margin:12px 0 4px">Next steps</h4><ol style="margin-left:18px">${r.next.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+        <p class="dk-muted" style="font-size:12px">A second pair of eyes, not a decision: check each point against the current IRCC instructions.</p>`, actions: [{ label: 'Close' }] });
+    } catch (err) { fail(err); }
+    b.disabled = false; b.innerHTML = `${icon('shield')} AI risk check`;
+  });
   if (el.querySelector('#docs')) import('../files.js').then(({ documentsPanel }) => documentsPanel(el.querySelector('#docs'), { contactId: c.contact_id, caseId: id }));
   el.querySelector('#startCl')?.addEventListener('click', () => startChecklist({ id, case_number: c.case_number, title: c.title, application_type: c.application_type, contacts: c.contacts }));
   el.querySelector('#f5476')?.addEventListener('click', async () => (await import('./ircc-fill.js')).startImm5476(c.contact_id, id));

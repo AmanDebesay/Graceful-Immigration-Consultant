@@ -155,6 +155,47 @@ Deno.serve(async (req) => {
     catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
   }
 
+  // Small owner-only helpers: translate a client message, a case risk check, and questions about the practice's numbers.
+  if (["translate", "risk", "ask"].includes(body.mode)) {
+    const S = (d: string) => ({ type: "string", description: d });
+    const spec: Record<string, { system: string; schema: any; text: string; tokens: number }> = {
+      translate: {
+        system: `You translate messages from a Canadian immigration consultancy to its clients. Keep the meaning, warmth and every date, amount, link and
+reference number exactly. Use simple, natural, respectful language that a native speaker would use. Do not add anything.`,
+        schema: { type: "object", additionalProperties: false, required: ["subject", "body"], properties: { subject: S("Translated subject"), body: S("Translated message") } },
+        text: `Translate into ${String(body.language ?? "").slice(0, 40)}.\n\nSubject: ${String(body.subject ?? "").slice(0, 300)}\n\nMessage:\n${String(body.body ?? "").slice(0, 12000)}`, tokens: 6000 },
+      risk: {
+        system: `You review a Canadian immigration file for an RCIC before it is filed with IRCC, like an experienced senior consultant. Look for common refusal
+reasons for this application type (eligibility, insufficient evidence, relationship genuineness, funds, ties, admissibility, misrepresentation risk,
+incomplete forms, missing translations, expired documents, deadlines). Be specific and practical; never invent facts that are not in the file.
+Say "verify on canada.ca" for anything that depends on current rules.`,
+        schema: { type: "object", additionalProperties: false, required: ["level", "summary", "risks", "missing", "next"], properties: {
+          level: { type: "string", enum: ["low", "medium", "high"] }, summary: S("Two sentences"),
+          risks: { type: "array", items: { type: "object", additionalProperties: false, required: ["issue", "why", "fix"], properties: { issue: S("The risk"), why: S("Why IRCC may refuse or question it"), fix: S("What to do") } } },
+          missing: { type: "array", items: { type: "string" }, description: "Documents or information still missing" },
+          next: { type: "array", items: { type: "string" }, description: "The next 3-5 steps, in order" } } },
+        text: `Case file (JSON):\n${JSON.stringify(body.file ?? {}).slice(0, 60000)}\n\nReview it.`, tokens: 8000 },
+      ask: {
+        system: `You answer the owner's questions about their immigration practice using ONLY the practice figures given (JSON, already summarised, no client
+names). Be concise: a direct answer first, then the numbers behind it, then one practical suggestion if useful. If the figures can't answer the
+question, say what is missing. Amounts are CAD. Use simple Markdown (bold, bullets).`,
+        schema: { type: "object", additionalProperties: false, required: ["answer"], properties: { answer: S("Markdown answer") } },
+        text: `Today: ${new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" })}\nPractice figures (JSON):\n${JSON.stringify(body.data ?? {}).slice(0, 60000)}\n\nQuestion: ${String(body.question ?? "").slice(0, 1000)}`, tokens: 4000 },
+    };
+    const sp = spec[body.mode];
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: sp.tokens, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema: sp.schema } }, system: sp.system,
+        messages: [{ role: "user", content: sp.text }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not answer. Try again."); }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
+    catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+  }
+
   // Document check: what each client document is, whether it is usable (expired, pages missing, not translated, unclear),
   // which checklist item it fits, and what is still missing from the checklist.
   if (body.mode === "doccheck") {

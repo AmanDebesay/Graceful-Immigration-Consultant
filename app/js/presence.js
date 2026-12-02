@@ -31,7 +31,10 @@ export const onSignal = (f) => { sigs.add(f); return () => sigs.delete(f); };
 export const signal = (type, payload) => ch?.send({ type: 'broadcast', event: 'sig', payload: { type, user: state.profile.id, ...payload } });
 
 export function setMyStatus(k) { try { k === 'auto' ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, k); } catch { /* ignore */ } track(); }
-const track = () => { ch?.track({ id: state.profile.id, status: mine() }); notify(); };
+const track = () => { ch?.track({ id: state.profile.id, status: mine(), page: location.hash.split('?')[0] }); notify(); };
+let pages = {};
+/** Other staff who have this page open right now (e.g. the same client file). */
+export const viewersOf = (page) => Object.entries(pages).filter(([id, ps]) => id !== state.profile?.id && ps.includes(page)).map(([id]) => id);
 
 export function startPresence() {
   if (ch || !state.profile?.id) return;
@@ -43,9 +46,11 @@ export function startPresence() {
       const order = ['dnd', 'busy', 'available', 'brb', 'away'];
       next[id] = metas.map((m) => m.status).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] || 'available';
     }
+    pages = Object.fromEntries(Object.entries(st).map(([id, metas]) => [id, metas.map((m) => m.page).filter(Boolean)]));
     online = next; notify();
   }).on('broadcast', { event: 'sig' }, ({ payload }) => sigs.forEach((f) => { try { f(payload); } catch { /* ignore */ } }))
     .subscribe((s) => { if (s === 'SUBSCRIBED') track(); });
+  window.addEventListener('hashchange', () => track());
   const act = () => { lastInput = Date.now(); if (idle) { idle = false; track(); } };
   ['mousemove', 'keydown', 'pointerdown', 'scroll', 'focus'].forEach((e) => window.addEventListener(e, act, { passive: true }));
   timer = setInterval(() => { if (!idle && Date.now() - lastInput > IDLE_MS) { idle = true; track(); } }, 30_000);

@@ -1492,3 +1492,6 @@ html[data-theme="dark"] :is(.card,.dk-card,.td-card,.hl-card,.su-card,.cx-prof,.
 html[data-theme="dark"] :is(.card,.dk-card,.td-card,.hl-card,.su-card,.cx-prof,.cx-main,.cx-money,.modal,.dropdown,.ck,.topbar,.ol,.search-results,.cl-pop,.pa-ai) :is(.card,.dk-card,.td-card,.hl-card,.su-card,.cx-prof,.cx-main,.cx-money,.dropdown,.search-results,.cl-pop){filter:none}
 html[data-theme="dark"] :is(.card,.dk-card,.td-card,.hl-card,.su-card,.cx-prof,.cx-main,.cx-money,.modal,.dropdown,.ck,.topbar,.ol,.search-results,.pa-ai) :is(img,video,iframe,canvas,.cflag,.avatar,.rc-av,.cx-av){filter:invert(1) hue-rotate(180deg)}
 html[data-theme="dark"] body{background:#050E1F}
+
+/* Who else has this file open */
+.viewing{display:inline-flex;gap:6px;align-items:center;margin-left:10px;padding:4px 10px;border-radius:999px;background:rgba(18,183,106,.16);border:1px solid rgba(18,183,106,.45);color:#fff;font-size:12.5px}.viewing svg{width:14px;height:14px;color:#6CE9A6}

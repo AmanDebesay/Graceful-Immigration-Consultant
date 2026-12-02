@@ -94,7 +94,17 @@ function sendUpdate(d, done) {
   modal({ title: `Client update · ${d.contacts.full_name}`, wide: true,
     body: `<p class="dk-muted" style="margin-top:0">Sent from the office mailbox to <b>${esc(d.contacts.email)}</b> and saved on the client's file. Edit anything first.</p>
       <div class="field"><label>Subject</label><input class="input" id="us" value="${esc(d.subject)}"></div>
-      <div class="field"><label>Message</label><textarea class="input" id="ub" rows="12">${esc(d.body)}</textarea></div>`,
+      <div class="field"><label>Message</label><textarea class="input" id="ub" rows="12">${esc(d.body)}</textarea></div>
+      <div class="row" style="gap:8px"><select class="input" id="ul" style="max-width:200px"><option>Tigrinya</option><option>Amharic</option><option>Arabic</option><option>French</option><option>Spanish</option><option>Somali</option><option>Oromo</option></select>
+        <button type="button" class="btn btn-sm" id="utr">${icon('globe')} Add a translation below</button><small class="dk-muted">Check it with a native speaker when you can.</small></div>`,
+    onOpen: (m) => { m.querySelector('#utr').onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = 'Translating…';
+      try {
+        const lang = m.querySelector('#ul').value, r = await callFn('ai-intake', { mode: 'translate', language: lang, subject: m.querySelector('#us').value, body: m.querySelector('#ub').value });
+        m.querySelector('#ub').value += `\n\n———— ${lang} ————\n\n${r.body}`;
+      } catch (err) { fail(err); }
+      b.disabled = false; b.innerHTML = `${icon('globe')} Add a translation below`;
+    }; },
     actions: [{ label: 'Cancel' }, { label: 'Send to client', cls: 'btn-gold', onClick: async (m) => {
       const subject = m.querySelector('#us').value.trim(), body = m.querySelector('#ub').value.trim();
       if (!subject || !body) throw new Error('Write a subject and a message.');

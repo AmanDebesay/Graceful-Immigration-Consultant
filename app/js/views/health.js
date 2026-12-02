@@ -134,7 +134,24 @@ export async function render(el) {
         ${due.slice(0, 6).map((k) => `<div class="cs-i"><div class="m"><b>${esc(k.case_number)} · ${esc(k.contacts?.full_name || '')}</b><small>${esc(k.status)} · last change ${fmtDate(k.updated_at)}</small></div><a class="btn btn-sm" href="#/cases/${k.id}">Review</a></div>`).join('')}
         <p class="dk-muted" style="font-size:12px;margin:8px 0 0">Files past the retention period you follow can be reviewed for secure deletion. Check the period against the current CICC rules and your insurer before deleting anything.</p></section>`);
     }
+    if (owner) out.unshift(`<section class="hl-card hl-wide"><h3>${icon('sparkle')}Ask about your practice</h3><div class="row" style="gap:8px"><input class="input" id="askq" placeholder="e.g. Which service brought in the most money this year? How many consultations turned into retainers?" style="flex:1"><button class="btn btn-gold" id="askb">Ask</button></div>
+      <div id="aska" style="margin-top:10px"></div><p class="dk-muted" style="font-size:12px;margin:6px 0 0">Only totals are sent to the AI (no client names). Answers use the figures on this page for the last 12 months.</p></section>`);
     g.innerHTML = out.join('') || '<div class="card"><div class="empty">Nothing to show yet.</div></div>';
+    const ask = async () => {
+      const qn = g.querySelector('#askq').value.trim(); if (!qn) return;
+      const box = g.querySelector('#aska'); box.innerHTML = '<div class="loading" style="min-height:40px"><div class="spin"></div></div>';
+      const ym = (d) => String(d || '').slice(0, 7), count = (arr, f) => arr.reduce((a, x) => { const k = f(x); if (k) a[k] = (a[k] || 0) + 1; return a; }, {});
+      const sum = (arr, f, v) => arr.reduce((a, x) => { const k = f(x); if (k) a[k] = Math.round(((a[k] || 0) + v(x)) * 100) / 100; return a; }, {});
+      const data = { money_received_by_month: sum(pays, (p) => ym(p.payment_date), (p) => +p.amount), paid_by_service: sum(invs, (i) => i.cases?.application_type || i.cases?.title || 'Other', (i) => +i.total - +i.balance),
+        invoiced_by_month: sum(invs, (i) => ym(i.issue_date), (i) => +i.total), outstanding_balance: invs.reduce((s, i) => s + +i.balance, 0),
+        new_contacts_by_month: count(contacts, (c) => ym(c.created_at)), contacts_by_stage: count(contacts, (c) => c.stage), cases_by_status: count(cases, (k) => k.status), cases_by_type: count(cases, (k) => k.application_type || 'Not set'),
+        cases_opened_by_month: count(cases, (k) => ym(k.created_at)), consultations_by_month: count(appts, (a) => ym(a.starts_at)), inbound_calls_by_month: count(calls, (c) => ym(c.occurred_at)),
+        agreements_signed_by_month_and_type: count(agrs.filter((a) => a.client_signed_at), (a) => `${ym(a.client_signed_at)} ${a.type}`), trust_held_total: (ledger || []).reduce((s, r) => s + +r.balance, 0) };
+      try { const r = await callFn('ai-intake', { mode: 'ask', question: qn, data }); const { md } = await import('./assistant.js'); box.innerHTML = `<div class="su-body">${md(r.answer)}</div>`; }
+      catch (err) { box.innerHTML = ''; fail(err); }
+    };
+    g.querySelector('#askb')?.addEventListener('click', ask);
+    g.querySelector('#askq')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') ask(); });
     g.querySelector('#ky')?.addEventListener('change', (e) => { keepYears = +e.target.value; try { localStorage.setItem('gi_keep_years', keepYears); } catch { /* storage off */ } draw(); });
     g.querySelector('#bk')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Backing up…';
