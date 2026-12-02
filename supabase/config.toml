@@ -474,3 +474,9 @@ verify_jwt = false
 
 [functions.etransfer-inbox]
 verify_jwt = false
+
+[functions.push]
+verify_jwt = false
+
+[functions.backup]
+verify_jwt = false
