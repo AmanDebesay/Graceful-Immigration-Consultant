@@ -853,6 +853,12 @@ export async function render(el) {
   // Ready-made folders for the practice: sender or subject words (any of them) file the email into the folder.
   const PRESETS = [
     { folder: 'Signed Agreements', on: true, what: 'Notices that a client signed an agreement, and client replies to signed copies.', from: [], subject: ['Signed agreement:', 'Your signed'] },
+    { folder: 'Graceful Info', on: true, what: 'Emails from the office mailbox (info@gracefulimmigration.ca). Signed-agreement notices still go to Signed Agreements.', from: ['info@gracefulimmigration.ca'], subject: [] },
+    { folder: 'Stripe', on: true, what: 'Stripe payment confirmations and notices (stripe.com).', from: ['stripe.com'], subject: [] },
+    { folder: 'Diyna Weldit', on: true, what: 'Emails from Diyna.Weldit@gracefulimmigration.ca.', from: ['diyna.weldit@gracefulimmigration.ca'], subject: [] },
+    { folder: 'Winta Abraha', on: true, what: 'Emails from Winta.Abraha@gracefulimmigration.ca.', from: ['winta.abraha@gracefulimmigration.ca'], subject: [] },
+    { folder: 'News', on: true, what: 'Government of Canada news emails (news@notification.canada.ca).', from: ['news@notification.canada.ca'], subject: [] },
+    { folder: 'Twilio', on: true, what: 'Twilio emails: phone and text service notices and bills (twilio.com).', from: ['twilio.com'], subject: [] },
     { folder: 'E-Transfers', on: true, what: 'Interac e-Transfer emails (deposits and notices from interac.ca). The dashboard still finds them for Client Receipts.', from: ['interac.ca'], subject: [] },
     { folder: 'IRCC', on: true, what: 'Everything from IRCC (cic.gc.ca, ircc): portal messages, acknowledgements, requests, decisions.', from: ['cic.gc.ca', 'ircc'], subject: [] },
     { folder: 'IRB', on: false, what: 'Immigration and Refugee Board (irb-cisr.gc.ca): hearings, notices and decisions.', from: ['irb-cisr.gc.ca'], subject: [] },
