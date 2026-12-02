@@ -275,6 +275,12 @@ function buildShell() {
   setupSearch();
   import('./cmdk.js').then((m) => m.initCmdk(NAV.filter((n) => n.path && n.show() && !(isMarketingOnly() && !MARKETING_PAGES.has(n.path))))).catch(() => {});
   import('./pwa.js').then((m) => m.initPwa()).catch(() => {});
+  // A new device or browser for this account → the person gets a "new sign-in" alert (on every other device too)
+  try {
+    let dev = localStorage.getItem('gi_device'); if (!dev) { dev = crypto.randomUUID(); localStorage.setItem('gi_device', dev); }
+    const ua = navigator.userAgent, label = `${/iphone|ipad/i.test(ua) ? 'iPhone/iPad' : /android/i.test(ua) ? 'Android phone' : /mac/i.test(ua) ? 'Mac' : /windows/i.test(ua) ? 'Windows computer' : 'a device'} · ${ua.match(/(Edg|Chrome|Firefox|Safari)\//)?.[1]?.replace('Edg', 'Edge') || 'browser'}`;
+    db.rpc('register_device', { p_device: dev, p_label: label }).then(() => {}, () => {});
+  } catch { /* storage off */ }
   setupNewMenu();
   setupBell();
   setupChatAlerts();
@@ -513,6 +519,15 @@ async function healStaleModules(e) {
 }
 
 window.addEventListener('hashchange', () => { if (!/access_token|error_description/.test(location.hash)) route(); });
+// Page errors are recorded for the owner (Practice Health), at most 5 per visit, so problems get fixed before anyone has to report them.
+{ let sent = 0;
+  const report = (message, detail) => {
+    if (!state.profile?.id || sent >= 5 || /ResizeObserver|Script error|Load failed|NetworkError|Failed to fetch/i.test(message)) return; sent++;
+    db.from('app_errors').insert({ user_id: state.profile.id, page: location.hash.split('?')[0].slice(0, 200), message: String(message).slice(0, 500), detail: String(detail || '').slice(0, 2000), browser: navigator.userAgent.slice(0, 200) }).then(() => {}, () => {});
+  };
+  window.addEventListener('error', (e) => report(e.message, `${e.filename || ''}:${e.lineno || ''} ${e.error?.stack || ''}`));
+  window.addEventListener('unhandledrejection', (e) => report(e.reason?.message || String(e.reason), e.reason?.stack));
+}
 window.addEventListener('auth-changed', () => { shellBuilt = false; boot(); });
 db.auth.onAuthStateChange((event) => {
   if (event === 'SIGNED_OUT') { shellBuilt = false; showLogin(); }

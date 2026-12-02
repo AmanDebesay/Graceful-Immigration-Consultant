@@ -160,6 +160,7 @@ export async function editCase(c = {}, { contactId } = {}) {
       if (error) throw error;
       if (!c.id) await db.from('contacts').update({ stage: 'retained' }).eq('id', v('#cl'));
       toast(c.id ? 'Case saved' : 'Case opened'); changed();
+      if (row.status === 'approved' && c.status !== 'approved') import('./fx.js').then((f) => f.confetti({ message: 'Approved! Congratulations 🎉' })).catch(() => {});
       if (!c.id) location.hash = `#/cases/${data.id}`;
     } }],
   });

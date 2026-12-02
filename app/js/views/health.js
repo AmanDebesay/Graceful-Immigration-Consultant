@@ -48,6 +48,9 @@ export async function render(el) {
     fin ? rpc('trust_ledger').catch(() => []) : [],
     q(owner, db.from('backup_runs').select('*').order('ran_at', { ascending: false }).limit(1)),
   ]);
+  const [errs, oldCases] = await Promise.all([q(owner, db.from('app_errors').select('at, page, message, user_id').gte('at', new Date(Date.now() - 7 * 864e5).toISOString()).order('at', { ascending: false }).limit(50)),
+    q(owner, db.from('cases').select('id, case_number, title, status, updated_at, contacts(full_name)').in('status', ['approved', 'refused', 'withdrawn', 'closed']).order('updated_at').limit(2000))]);
+  let keepYears = +(localStorage.getItem('gi_keep_years') || 7);
   if (!el.isConnected) return;
   draw();
 
@@ -121,7 +124,18 @@ export async function render(el) {
         <p style="margin:0 0 10px">${b ? `${b.ok ? '✓ Last backup' : '✗ Last backup failed'} ${timeAgo(b.ran_at)}${b.ok ? ` · ${b.tables} tables, ${b.rows.toLocaleString()} records · <small class="dk-muted">${esc(b.folder)}</small>` : `<br><small style="color:#B42318">${esc(b.error || '')}</small>`}` : 'No backup yet. It runs every Sunday at 3 a.m.'}</p>
         <button class="btn btn-sm btn-gold" id="bk">${icon('folder')} Back up now</button><p class="dk-muted" style="font-size:12px;margin:8px 0 0">One file per table in OneDrive → Practice Hub Backups → date. Client documents are already in OneDrive.</p></section>`);
     }
+    if (owner) {
+      const grouped = Object.values(errs.reduce((a, e) => { const k = e.message; (a[k] = a[k] || { ...e, n: 0 }).n++; return a; }, {}));
+      out.push(`<section class="hl-card"><h3>${icon('alert')}Page errors this week</h3>${grouped.length ? grouped.slice(0, 8).map((e) => `<div class="cs-i"><span class="d" style="background:#D92D20">${e.n}</span><div class="m"><b>${esc(e.message.slice(0, 120))}</b><small>${esc(e.page || '')} · ${timeAgo(e.at)}</small></div></div>`).join('')
+        + '<p class="dk-muted" style="font-size:12px;margin:8px 0 0">Send me a screenshot of this card and I can fix them.</p>' : `<p style="color:#067647;margin:0">${icon('check')} No errors recorded this week.</p>`}</section>`);
+      const cut = new Date(); cut.setFullYear(cut.getFullYear() - keepYears);
+      const due = oldCases.filter((k) => new Date(k.updated_at) < cut);
+      out.push(`<section class="hl-card"><h3>${icon('folder')}Record keeping</h3><p style="margin:0 0 8px">Closed files kept longer than <select id="ky" class="input" style="display:inline-block;width:auto;padding:2px 6px">${[6, 7, 10].map((y) => `<option ${y === keepYears ? 'selected' : ''}>${y}</option>`).join('')}</select> years: <b>${due.length}</b></p>
+        ${due.slice(0, 6).map((k) => `<div class="cs-i"><div class="m"><b>${esc(k.case_number)} · ${esc(k.contacts?.full_name || '')}</b><small>${esc(k.status)} · last change ${fmtDate(k.updated_at)}</small></div><a class="btn btn-sm" href="#/cases/${k.id}">Review</a></div>`).join('')}
+        <p class="dk-muted" style="font-size:12px;margin:8px 0 0">Files past the retention period you follow can be reviewed for secure deletion. Check the period against the current CICC rules and your insurer before deleting anything.</p></section>`);
+    }
     g.innerHTML = out.join('') || '<div class="card"><div class="empty">Nothing to show yet.</div></div>';
+    g.querySelector('#ky')?.addEventListener('change', (e) => { keepYears = +e.target.value; try { localStorage.setItem('gi_keep_years', keepYears); } catch { /* storage off */ } draw(); });
     g.querySelector('#bk')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Backing up…';
       try { const r = await callFn('backup', {}); toast(`Backup saved: ${r.tables} tables, ${r.rows.toLocaleString()} records`); backups[0] = { ok: true, ran_at: new Date().toISOString(), ...r }; draw(); }

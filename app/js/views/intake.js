@@ -120,6 +120,18 @@ export async function render(el) {
     } catch (e) { fail(e); }
   }
   irccList();
+  // Files shared from the phone (Share → Practice Hub)
+  if (location.hash.includes('shared=1') && 'caches' in window) (async () => {
+    const cache = await caches.open('gi-share'), got = [];
+    for (const req of await cache.keys()) {
+      const r = await cache.match(req);
+      if (req.url.endsWith('/share/text')) { const t = await r.text(); $('#t').value = t.slice(0, 60000); }
+      else got.push(new File([await r.blob()], decodeURIComponent(r.headers.get('X-Name') || 'Shared file'), { type: r.headers.get('Content-Type') || '' }));
+      await cache.delete(req);
+    }
+    if (got.length) add(got);
+    if (got.length || $('#t').value) toast('Shared items added. Press Read it.');
+  })().catch(() => {});
   { const q = new URLSearchParams(location.hash.split('?')[1] || ''); if (q.get('ircc')) loadIrcc(q.get('ircc')); }
 
   $('#go').onclick = async (e) => {

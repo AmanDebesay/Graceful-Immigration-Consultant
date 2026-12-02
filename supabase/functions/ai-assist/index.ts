@@ -55,7 +55,7 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json(req, { error: "Invalid request" }, 400); }
   // Letter reviews send a whole submission letter in one message, so they get a larger limit.
   const isLetter = body.task === "letter";
-  const raw = cleanMessages(body.messages, 40, isLetter ? 60000 : 12000);
+  const raw = cleanMessages(body.messages, 40, isLetter || typeof body.pathway_id === "string" ? 60000 : 12000);
   if (!raw) return json(req, { error: "Send a question." }, 400);
   let names: string[] = [];
 

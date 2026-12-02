@@ -15,12 +15,29 @@ const CSS = `<style>
 </style>`;
 
 let pages = [], open = false;
+const GO = { t: ['/today', 'Today'], d: ['/', 'Dashboard'], k: ['/contacts', 'Contacts'], c: ['/cases', 'Cases'], b: ['/board', 'Case board'], e: ['/email', 'Email'], l: ['/calls', 'Call Log'],
+  a: ['/calendar', 'Calendar'], s: ['/tasks', 'Tasks'], h: ['/health', 'Practice Health'], i: ['/intake', 'AI Intake'], m: ['/trust', 'Trust (client funds)'], p: ['/pathways', 'Pathway assessments'] };
 export function initCmdk(navItems) {
   pages = navItems;
+  let g = 0;
+  document.addEventListener('keydown', (e) => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+    if (typing || e.ctrlKey || e.metaKey || e.altKey || open || document.querySelector('.overlay')) return;
+    if (e.key === '?') { e.preventDefault(); return help(); }
+    if (e.key === 'g') { g = Date.now(); return; }
+    if (g && Date.now() - g < 1200 && GO[e.key]) { e.preventDefault(); g = 0; location.hash = '#' + GO[e.key][0]; }
+  });
   document.addEventListener('keydown', (e) => {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
     if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); if (!open) show(); }
   });
+}
+
+function help() {
+  import('./core.js').then(({ modal }) => modal({ title: 'Keyboard shortcuts',
+    body: `<table class="t"><tbody><tr><td><kbd>Ctrl</kbd> + <kbd>K</kbd> or <kbd>/</kbd></td><td>Command bar: search anything or run an action</td></tr>
+      ${Object.entries(GO).map(([k, [, l]]) => `<tr><td><kbd>G</kbd> then <kbd>${k.toUpperCase()}</kbd></td><td>${l}</td></tr>`).join('')}<tr><td><kbd>?</kbd></td><td>This list</td></tr></tbody></table>`,
+    actions: [{ label: 'Close' }] }));
 }
 
 const ACTIONS = () => [

@@ -212,7 +212,8 @@ export async function render(el, [id], { setTitle }) {
         <div class="pa-ai-log" id="aiLog"></div>
         <div class="pa-ai-q"><button class="btn btn-sm" data-q="What is missing or unclear? Give me the questions I should ask the client next.">What should I ask?</button>
           <button class="btn btn-sm" data-q="Draft the client summary of this consultation.">Draft the summary</button>
-          <button class="btn btn-sm" data-q="Make the summary shorter and simpler, for a client who reads English as a second language.">Simpler</button></div>
+          <button class="btn btn-sm" data-q="Make the summary shorter and simpler, for a client who reads English as a second language.">Simpler</button>
+          <label class="btn btn-sm" title="A Teams or Zoom transcript (.vtt, .docx, .txt) or your typed notes">${icon('file')} Add transcript<input type="file" id="aiTr" accept=".vtt,.txt,.docx,.srt,.md" hidden></label></div>
         <div class="pa-ai-in"><textarea class="input" id="aiIn" rows="3" placeholder="Type what the client told you, or ask a question. Enter to send, Shift+Enter for a new line."></textarea><button class="btn btn-gold" id="aiGo">${icon('send')}</button></div>
         <small class="dk-muted">Names, emails and numbers are removed before anything goes to the AI. Read and edit the draft; the RCIC reviews it and marks the assessment final.</small></aside>`;
     el.appendChild(box);
@@ -244,6 +245,15 @@ export async function render(el, [id], { setTitle }) {
     $('#aiX').onclick = () => open(false);
     $('#aiClear').onclick = () => { msgs = []; keep(); draw(); };
     $('#aiGo').onclick = () => send($('#aiIn').value);
+    $('#aiTr').onchange = async (e) => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      try {
+        const { prepare } = await import('./intake.js'), p = await prepare(f);
+        if (!p.text) throw new Error('Use a text transcript (.vtt, .txt or .docx).');
+        const clean = p.text.replace(/^WEBVTT.*$/m, '').replace(/^\d+\s*$/gm, '').replace(/^\d\d:\d\d[:.\d]* --> .*$/gm, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 50000);
+        send(`Here is the consultation transcript / my notes. Use it to fill gaps, tell me what is still missing, and then draft the client summary.\n\n${clean}`);
+      } catch (err) { fail(err); }
+    };
     $('#aiIn').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send($('#aiIn').value); } };
     box.addEventListener('click', async (e) => {
       const q = e.target.closest('[data-q]'), u = e.target.closest('[data-use]'), c = e.target.closest('[data-cp]');

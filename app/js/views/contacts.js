@@ -90,12 +90,30 @@ export async function render(el) {
   function openAdd() {
     modal({
       title: 'New client',
-      body: `<div class="field"><label>Full name *</label><input class="input" id="n"></div>
+      body: `<div class="field"><label>Full name *</label><input class="input" id="n"></div><div id="cc"></div>
         <div class="row-2"><div class="field"><label>Email</label><input class="input" id="e" type="email"></div>
         <div class="field"><label>Phone</label><input class="input" id="p" type="tel"></div></div>
         <div class="row-2"><div class="field"><label>Stage</label><select class="input" id="s">${STAGES.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div>
         <div class="field"><label>Assigned to</label><select class="input" id="a">${staffOptions(state.profile.id)}</select></div></div>
         <div class="field"><label>Source</label><select class="input" id="src"><option value="phone">Phone call</option><option value="walk-in">Walk-in</option><option value="referral">Referral</option><option value="whatsapp">WhatsApp</option><option value="social">Social media</option><option value="website">Website</option><option value="other">Other</option></select></div>`,
+      onOpen: (m) => {
+        // Conflict check (CICC Code): is this person, their email or phone already in the dashboard, as a client, payer, co-signer or flagged person?
+        let t;
+        const check = () => { clearTimeout(t); t = setTimeout(async () => {
+          const name = m.querySelector('#n').value.trim(), email = m.querySelector('#e').value.trim(), phone = m.querySelector('#p').value.replace(/\D/g, '').slice(-10);
+          const parts = name.split(/\s+/).filter((x) => x.length > 2), ors = [...parts.map((x) => `full_name.ilike.%${x.replace(/[%_,()]/g, '')}%`), ...(email ? [`email.ilike.${email.replace(/[%_,()]/g, '')}`] : []), ...(phone.length >= 7 ? [`phone.ilike.%${phone.slice(-7)}%`] : [])];
+          if (!ors.length) { m.querySelector('#cc').innerHTML = ''; m.dataset.cc = ''; return; }
+          const [{ data: cs }, { data: signers }, fl] = await Promise.all([db.from('contacts').select('id, full_name, email, phone, stage').or(ors.join(',')).limit(8),
+            name.length > 3 ? db.from('agreement_signers').select('name, agreements(number, contact_id)').ilike('name', `%${parts[parts.length - 1] || name}%`).limit(5) : { data: [] },
+            import('../flags.js').then(async (f) => f.matchFlags(await f.loadFlags(), { name, phone, email })).catch(() => [])]);
+          const hits = [...(cs || []).map((c) => `<a href="#/contacts/${c.id}" target="_blank">${esc(c.full_name)}</a> <small>(client · ${esc(c.email || c.phone || c.stage)})</small>`),
+            ...(signers || []).map((x) => `${esc(x.name)} <small>(co-signer on ${esc(x.agreements?.number || 'an agreement')})</small>`), ...(fl || []).map((f) => `<b style="color:#B42318">⚑ ${esc(f.name)}</b> <small>(flagged)</small>`)];
+          m.dataset.cc = hits.length ? hits.map((h) => h.replace(/<[^>]+>/g, '')).join('; ') : 'none';
+          m.querySelector('#cc').innerHTML = hits.length ? `<div class="alert info" style="margin:-4px 0 10px"><b>Conflict check:</b> already in the dashboard: ${hits.join(' · ')}. Make sure acting for this person is not a conflict of interest.</div>`
+            : `<div class="dk-muted" style="font-size:12px;margin:-6px 0 10px">✓ Conflict check: no one with this name, email or phone in the dashboard.</div>`;
+        }, 350); };
+        ['#n', '#e', '#p'].forEach((s) => m.querySelector(s).addEventListener('input', check));
+      },
       actions: [{ label: 'Cancel' }, { label: 'Add client', cls: 'btn-primary', onClick: async (m) => {
         const full_name = m.querySelector('#n').value.trim();
         if (!full_name) throw new Error('Enter a name.');
@@ -105,6 +123,7 @@ export async function render(el) {
           assigned_to: m.querySelector('#a').value || null, source: m.querySelector('#src').value, created_by: state.profile.id,
         }).select('id').single();
         if (error) throw new Error(error.code === '23505' ? 'A contact with this email already exists.' : error.message);
+        await db.from('activities').insert({ type: 'note', contact_id: data.id, author_id: state.profile.id, body: `Conflict check when the file was opened: ${m.dataset.cc && m.dataset.cc !== 'none' ? 'possible matches reviewed: ' + m.dataset.cc : 'no matches in the dashboard'}.` });
         toast('Contact added');
         location.hash = `#/contacts/${data.id}`;
       } }],
