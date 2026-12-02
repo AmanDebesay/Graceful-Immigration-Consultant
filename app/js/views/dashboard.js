@@ -212,7 +212,7 @@ export async function render(el, _params, ctx) {
   import('../inspire.js').then((d) => d.mountInspire(el.querySelector('#dkInspire'))).catch((e) => console.warn('inspire', e));
   import('./updates.js').then((d) => d.ownerBanner(el.querySelector('#suBanner'))).catch((e) => console.warn('updates', e));
   import('./goals.js').then((g) => g.perfStrip(el.querySelector('#dkPerf'))).catch(() => {});
-  el.querySelector('#bookC')?.addEventListener('click', () => editAppointment({ kind: 'consultation', title: 'Initial consultation' }));
+  el.querySelector('#bookC')?.addEventListener('click', async () => (await import('../staff-booking.js')).bookConsultation());
   el.querySelector('#addAppt')?.addEventListener('click', () => editAppointment());
   el.querySelector('#addDoc')?.addEventListener('click', () => editKeyDate());
   el.querySelectorAll('[data-ap]').forEach((b) => (b.onclick = (e) => { if (e.target.closest('a')) return; editAppointment(appts.data.find((a) => a.id === b.dataset.ap)); }));

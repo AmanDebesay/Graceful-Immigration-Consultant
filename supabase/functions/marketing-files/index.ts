@@ -58,8 +58,58 @@ Deno.serve(async (req) => {
     return k;
   };
 
+  // Marketing library (folders the team makes): Graceful Marketing/Library/<path>
+  const cleanPath = (v: unknown) => String(v ?? "").split("/").map((x) => cleanName(x)).filter(Boolean).slice(0, 5).join("/");
+  const libFolder = async (path: string) => {
+    const { user } = await driveConfig(admin);
+    let id = await ensureFolder(user, await ensureFolder(user, null, ROOT), "Library");
+    for (const part of path.split("/")) id = await ensureFolder(user, id, part);
+    return { user, id };
+  };
+
   try {
     switch (body.action) {
+      case "lib_folder": {
+        const path = cleanPath(body.path);
+        if (!path) return json(req, { error: "Name the folder." }, 400);
+        const parts = path.split("/");
+        for (let i = 1; i <= parts.length; i++) await admin.from("marketing_folders").upsert({ path: parts.slice(0, i).join("/"), created_by: caller.id }, { onConflict: "path", ignoreDuplicates: true });
+        await libFolder(path);
+        return json(req, { path });
+      }
+      case "lib_upload_session": {
+        const path = cleanPath(body.path), name = cleanName(String(body.file_name ?? "")), size = Number(body.size ?? 0);
+        const { data: f } = await admin.from("marketing_folders").select("path").eq("path", path).maybeSingle();
+        if (!f) return json(req, { error: "Folder not found." }, 404);
+        if (!name || !OK_TYPE.test(name)) return json(req, { error: "Upload images, videos, audio or documents only." }, 400);
+        if (!(size > 0) || size > MAX) return json(req, { error: "Files must be between 1 byte and 2 GB." }, 400);
+        const lf = await libFolder(path), sess = await uploadSession(lf.user, lf.id, name);
+        return json(req, { upload_url: sess.uploadUrl });
+      }
+      case "lib_register": {
+        const path = cleanPath(body.path), lf = await libFolder(path), item = await getItem(lf.user, String(body.item_id ?? ""));
+        if (!item || item.parentReference?.id !== lf.id) return json(req, { error: "The uploaded file wasn't found in the folder." }, 400);
+        const { data, error } = await admin.from("marketing_library").insert({ folder_path: path, name: item.name, mime: item.file?.mimeType ?? null, size: item.size,
+          drive_item_id: item.id, web_url: item.webUrl, uploaded_by: caller.id }).select().single();
+        if (error) throw error;
+        return json(req, data);
+      }
+      case "lib_open": {
+        const { data: m } = await admin.from("marketing_library").select("drive_item_id").eq("id", String(body.id ?? "")).maybeSingle();
+        if (!m) return json(req, { error: "File not found." }, 404);
+        const { user } = await driveConfig(admin), item = await getItem(user, m.drive_item_id);
+        if (!item) return json(req, { error: "This file is no longer in OneDrive." }, 404);
+        return json(req, { url: item["@microsoft.graph.downloadUrl"], web_url: item.webUrl, name: item.name, mime: item.file?.mimeType });
+      }
+      case "lib_delete": {
+        const { data: m } = await admin.from("marketing_library").select("id, drive_item_id, uploaded_by").eq("id", String(body.id ?? "")).maybeSingle();
+        if (!m) return json(req, { error: "File not found." }, 404);
+        if (!writer && m.uploaded_by !== caller.id) return json(req, { error: "You can delete only the files you uploaded." }, 403);
+        const { user } = await driveConfig(admin);
+        await deleteItem(user, m.drive_item_id);
+        await admin.from("marketing_library").delete().eq("id", m.id);
+        return json(req, { ok: true });
+      }
       case "folder": {
         const s = await script(), f = await folder(s), it = await getItem(f.user, f.id);
         return json(req, { id: f.id, web_url: it?.webUrl ?? f.url });

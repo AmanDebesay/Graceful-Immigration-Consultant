@@ -18,7 +18,7 @@ const STEPS = [
       if (a) return { done: true, text: `${a.created_by ? `Booked by ${staffName(a.created_by)}` : 'Booked online by the client'} · ${fmtDate(a.starts_at)}` };
       if (s) return { done: true, text: `Intake ${s.source === 'staff' ? 'by staff' : 'on the website'} · ${fmtDate(s.created_at)}` };
     },
-    act: can('crm.edit') && ['Book consultation', async (c) => (await import('./crm.js')).editAppointment({}, { contactId: c.id })],
+    act: can('crm.edit') && ['Book consultation', async (c) => (await import('./staff-booking.js')).bookConsultation({ contact: c })],
     reasons: ['Returning client', 'Referred directly to the RCIC', 'Phone or walk-in consultation', 'Not needed for this service'] },
   { k: 'consult', label: 'Consultation agreement', tab: 'agreements',
     state: (d) => {

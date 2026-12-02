@@ -42,7 +42,7 @@ function help() {
 
 const ACTIONS = () => [
   [can('crm.edit'), 'New client', 'plus', () => (location.hash = '#/contacts?new=1'), 'add client contact'],
-  [can('crm.edit'), 'Book a consultation', 'calendar', async () => (await import('./crm.js')).editAppointment({ kind: 'consultation', title: 'Initial consultation' }), 'appointment meeting'],
+  [can('crm.edit'), 'Book a consultation', 'calendar', async (c) => (await import('./staff-booking.js')).bookConsultation({ contact: c || null }), 'appointment meeting consult', true],
   [can('finance.manage'), 'New invoice', 'dollar', async (c) => (await import('./fin.js')).newInvoice(c?.id), 'bill', true],
   [can('finance.manage'), 'Receive payment', 'coins', async (c) => (await import('./fin.js')).receivePayment(c?.id), 'paid money', true],
   [canDraftAgreements(), 'Generate agreement', 'pen', async (c) => (await import('./views/agreements.js')).newAgreement({ contactId: c?.id }), 'retainer consultation', true],

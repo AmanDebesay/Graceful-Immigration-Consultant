@@ -7,7 +7,7 @@
 //            cancels an unpaid booking from the private link in their email (the payment deadline does not move)
 //          | confirm { session } - after payment: records the paid invoice (only once)
 //          | expire - run every 5 minutes: reminders, and releases unpaid holds past their deadline.
-import { adminClient, corsHeaders, escapeHtml, json, rateLimit, sendEmail, sha256 } from "../_shared/common.ts";
+import { adminClient, callerProfile, corsHeaders, escapeHtml, hasPerm, json, rateLimit, sendEmail, sha256 } from "../_shared/common.ts";
 import { bookings, graph, graphDeleteEvent, HUB, notifyTeams } from "../_shared/m365.ts";
 
 const TZ = "America/Edmonton";
@@ -468,7 +468,14 @@ Deno.serve(async (req) => {
       return json(req, { tz: TZ, minutes: service.minutes, slots: slots.map((s) => new Date(s.t).toISOString()) });
     }
 
-    if (body.action === "book") {
+    if (body.action === "book" || body.action === "staff_book") {
+      // Staff book from the dashboard: same times, Teams meeting and emails as the website; they may skip the payment with a reason.
+      let staff: any = null;
+      if (body.action === "staff_book") {
+        staff = await callerProfile(req, admin);
+        if (!staff || staff.role === "client" || !(await hasPerm(admin, staff.role, "crm.edit"))) return json(req, { error: "Only staff can book for a client." }, 403);
+        body.consent = true;
+      }
       if (typeof body.website === "string" && body.website) return json(req, { ok: true });
       if (!service) return json(req, { error: "Please choose a consultation." }, 400);
       const name = String(body.name ?? "").trim().slice(0, 120), email = String(body.email ?? "").trim().toLowerCase().slice(0, 200);
@@ -479,13 +486,35 @@ Deno.serve(async (req) => {
       if (body.consent !== true) return json(req, { error: "Please tick the box to confirm." }, 400);
       const start = Date.parse(String(body.start ?? ""));
       if (!start) return json(req, { error: "Please choose a time." }, 400);
-      const rl = await rateLimit(req, admin, "booking", 6, 60);
-      if (!rl.allowed) return json(req, { error: "Too many booking attempts. Please call (403) 915-4230." }, 429);
+      if (!staff) {
+        const rl = await rateLimit(req, admin, "booking", 6, 60);
+        if (!rl.allowed) return json(req, { error: "Too many booking attempts. Please call (403) 915-4230." }, 429);
+      }
 
       const day = localDate(start);
       const slot = (await open(addDays(day, -1), addDays(day, 1))).find((s) => s.t === start);
       if (!slot) return json(req, { error: "Sorry, that time was just taken. Please choose another time.", taken: true }, 409);
       const d: Booking = { serviceId: service.id, start, name, email, phone, notes, tz, inCanada: body.inCanada !== false };
+      const linkContact = async (apptId: string | null, how: string) => {
+        if (!staff || !apptId) return;
+        const cid = typeof body.contact_id === "string" ? body.contact_id : null;
+        const { data: a } = await admin.from("appointments").select("notes").eq("id", apptId).maybeSingle();
+        await admin.from("appointments").update({ contact_id: cid ?? undefined, created_by: staff.id, assigned_to: staff.id,
+          notes: String(a?.notes ?? "").replace("Booked on the website.", `Booked by ${staff.full_name ?? "staff"} in the dashboard. ${how}`) }).eq("id", apptId);
+        if (cid) await admin.from("activities").insert({ type: "note", contact_id: cid, author_id: staff.id, body: `Consultation booked for ${fmtAB(start)} (Alberta time). ${how}` });
+      };
+
+      // Staff skipping the payment (pro bono, paid another way…): book it now, keep the reason.
+      if (staff && body.skip_payment) {
+        const why = String(body.skip_reason ?? "").trim().slice(0, 200), note = String(body.skip_note ?? "").trim().slice(0, 500);
+        if (!why) return json(req, { error: "Choose why the payment is skipped." }, 400);
+        const r = await makeBooking(service, d, slot.staff);
+        const how = `Payment skipped by staff: ${why}${note ? ` (${note})` : ""}.`;
+        await admin.from("pending_bookings").insert({ details: { ...d, staff_id: staff.id, skip_reason: why, skip_note: note }, status: "free", booked_at: new Date().toISOString(),
+          paid_at: new Date().toISOString(), event_id: r.eventId, cal_mode: cat.cal, appointment_id: r.appointmentId });
+        await linkContact(r.appointmentId, how);
+        return json(req, { ok: true, free: true, start: r.start, end: r.end, service: r.service, joinUrl: r.joinUrl });
+      }
 
       // Book first, pay within 2 hours: the time is put in the calendar now and the client is emailed a Stripe pay link.
       if (STRIPE_KEY && Number(service.price) > 0) {
@@ -500,6 +529,7 @@ Deno.serve(async (req) => {
           await admin.from("pending_bookings").insert({ details: d, status: "free", booked_at: new Date().toISOString(), paid_at: new Date().toISOString(),
             event_id: r.eventId, cal_mode: cat.cal, appointment_id: r.appointmentId, promo_code: d.promo, discount: d.discount });
           if (promo) await admin.rpc("promo_redeem", { p_code: promo.code });
+          await linkContact(r.appointmentId, `Free with promo ${promo?.code ?? ""}.`);
           return json(req, { ok: true, free: true, start: r.start, end: r.end, service: r.service, joinUrl: r.joinUrl });
         }
 
@@ -520,9 +550,11 @@ Deno.serve(async (req) => {
         await admin.from("pending_bookings").update({ session_id: sess.id, pay_url: sess.url, booked_at: new Date().toISOString(), event_id: r.eventId, appointment_id: r.appointmentId }).eq("id", pend.id);
 
         await payEmail(service, d, p, sess.url, deadline, token);
+        await linkContact(r.appointmentId, "Pay link emailed to the client (2 hours to pay).");
         return json(req, { ok: true, held: true, pay: sess.url, manage: manageUrl(token), deadline: new Date(deadline).toISOString(), total: p.total / 100, start: r.start, end: r.end, service: r.service, joinUrl: r.joinUrl });
       }
       const r = await makeBooking(service, d, slot.staff);
+      await linkContact(r.appointmentId, "");
       return json(req, { ok: true, start: r.start, end: r.end, service: r.service, joinUrl: r.joinUrl });
     }
 

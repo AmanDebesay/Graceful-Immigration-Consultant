@@ -153,48 +153,99 @@ export async function requests(el, contact) {
   }
 }
 
-/** Marketing files (video scripts' files) as folders: by person then month, or by month then person; files open in the video viewer. */
-export async function marketingExplorer(el, { onRoot }) {
-  const { data, error } = await db.from('video_script_media').select('id, name, mime, size, drive_item_id, web_url, uploaded_by, created_at, section, script_id, video_scripts(title)').order('created_at', { ascending: false }).limit(3000);
+/** Marketing files: the team's own folders (New folder, Upload) and the video scripts' files arranged by person then month
+ * (or month then person). No client information. onRoot: back to "All clients" (left out on the marketing person's page). */
+export async function marketingExplorer(el, { onRoot = null } = {}) {
+  const canEdit = can('marketing.edit') || can('marketing.approve');
+  const [{ data: m1, error }, { data: f1 }, { data: l1 }] = await Promise.all([
+    db.from('video_script_media').select('id, name, mime, size, drive_item_id, web_url, uploaded_by, created_at, section, script_id, video_scripts(title)').order('created_at', { ascending: false }).limit(3000),
+    db.from('marketing_folders').select('path, created_by, created_at').order('path'),
+    db.from('marketing_library').select('id, folder_path, name, mime, size, uploaded_by, created_at').order('created_at', { ascending: false }).limit(5000)]);
   if (error) { el.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
-  const media = data || [], SEC = { brief: 'From the office', work: 'Raw footage & drafts', final: 'Final video' };
+  const media = m1 || [], SEC = { brief: 'From the office', work: 'Raw footage & drafts', final: 'Final video' };
+  let folders = f1 || [], lib = l1 || [];
+  const VS = 'Video script files';
   const month = (m) => new Date(m.created_at).toLocaleDateString('en-CA', { month: 'long', year: 'numeric', timeZone: 'America/Edmonton' });
   const monthKey = (m) => new Date(m.created_at).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' }).slice(0, 7);
   const who = (m) => (m.uploaded_by ? staffName(m.uploaded_by) : 'Unknown');
   let by = (() => { try { return localStorage.getItem('gi_mkt_by') || 'person'; } catch { return 'person'; } })(), path = [], sel = null;
   const keyA = (m) => (by === 'person' ? who(m) : month(m)), keyB = (m) => (by === 'person' ? month(m) : who(m));
-  const sortKeys = (list, isMonth) => { const keys = [...new Set(list.map(isMonth ? (m) => month(m) : (m) => who(m)))];
+  const sortKeys = (list, isMonth) => { const keys = [...new Set(list.map(isMonth ? month : who))];
     return isMonth ? keys.sort((a, b) => monthKey(list.find((m) => month(m) === b)).localeCompare(monthKey(list.find((m) => month(m) === a)))) : keys.sort((a, b) => a.localeCompare(b)); };
+  const isVs = () => path[0] === VS, libPath = () => path.join('/');
+  const kids = (p) => folders.filter((f) => f.path.startsWith(p ? p + '/' : '') && f.path.split('/').length === (p ? p.split('/').length + 1 : 1));
+  const countIn = (p) => lib.filter((x) => x.folder_path === p || x.folder_path.startsWith(p + '/')).length;
   const draw = () => {
-    const lvl1 = sortKeys(media, by !== 'person');
-    const inA = path[0] ? media.filter((m) => keyA(m) === path[0]) : [];
-    const lvl2 = path[0] ? sortKeys(inA, by === 'person') : [];
-    const files = path[1] ? inA.filter((m) => keyB(m) === path[1]) : [];
-    const s = media.find((m) => m.id === sel);
+    const s = isVs() ? media.find((m) => m.id === sel) : lib.find((x) => x.id === sel);
     const tile = (k, n, attr) => `<button class="fx-item" ${attr}>${folderIcon(!n, true)}<span class="nm">${esc(k)}</span><small>${n} file${n === 1 ? '' : 's'}</small></button>`;
+    let area = '';
+    if (!path.length) area = tile(VS, media.length, `data-a="${esc(VS)}"`) + kids('').map((f) => tile(f.path, countIn(f.path), `data-lp="${esc(f.path)}"`)).join('');
+    else if (isVs()) {
+      const inA = path[1] ? media.filter((m) => keyA(m) === path[1]) : [];
+      area = !path[1] ? sortKeys(media, by !== 'person').map((k) => tile(k, media.filter((m) => keyA(m) === k).length, `data-a2="${esc(k)}"`)).join('') || '<div class="fx-empty">No video script files yet.</div>'
+        : !path[2] ? sortKeys(inA, by === 'person').map((k) => tile(k, inA.filter((m) => keyB(m) === k).length, `data-b="${esc(k)}"`)).join('')
+        : inA.filter((m) => keyB(m) === path[2]).map((m) => `<button class="fx-item ${m.id === sel ? 'sel' : ''}" data-m="${m.id}" title="${esc(m.name)}">${fileIcon(m)}<span class="nm">${esc(m.name)}</span><small>${esc(SEC[m.section] || '')}</small></button>`).join('');
+    } else {
+      const here = libPath(), sub = kids(here), files = lib.filter((x) => x.folder_path === here);
+      area = sub.map((f) => tile(f.path.split('/').pop(), countIn(f.path), `data-lp="${esc(f.path)}"`)).join('')
+        + files.map((x) => `<button class="fx-item ${x.id === sel ? 'sel' : ''}" data-l="${x.id}" title="${esc(x.name)}">${fileIcon(x)}<span class="nm">${esc(x.name)}</span><small>${size(x.size)}</small></button>`).join('')
+        || `<div class="fx-empty">This folder is empty.${canEdit ? '<br>Drag files here, press Upload, or make a folder inside it.' : ''}</div>`;
+    }
+    const lvl1 = [VS, ...kids('').map((f) => f.path)];
     el.innerHTML = `${CSS}<div class="fx"><nav class="fx-tree"><button data-p="" class="${path.length ? '' : 'on'}">${folderIcon(false)}<span>Marketing files</span></button>
-        ${lvl1.map((k) => `<button class="sub ${path[0] === k ? 'on' : ''}" data-p="${esc(k)}">${folderIcon(false)}<span>${esc(k)}</span><small>${media.filter((m) => keyA(m) === k).length}</small></button>`).join('')}</nav>
-      <section class="fx-main"><div class="fx-bar"><div class="fx-path">${icon('folder')}<a href="#" data-go="all">All clients</a><span>›</span><a href="#" data-p="">Marketing files</a>${path.map((p, i) => `<span>›</span>${i === path.length - 1 ? `<b>${esc(p)}</b>` : `<a href="#" data-p="${esc(p)}">${esc(p)}</a>`}`).join('')}</div>
-        <div class="seg"><button data-by="person" class="${by === 'person' ? 'on' : ''}">By person</button><button data-by="month" class="${by === 'month' ? 'on' : ''}">By month</button></div></div>
-        <div class="fx-area">${!path[0] ? lvl1.map((k) => tile(k, media.filter((m) => keyA(m) === k).length, `data-a="${esc(k)}"`)).join('') || '<div class="fx-empty">No marketing files yet.</div>'
-          : !path[1] ? lvl2.map((k) => tile(k, inA.filter((m) => keyB(m) === k).length, `data-b="${esc(k)}"`)).join('')
-          : files.map((m) => `<button class="fx-item ${m.id === sel ? 'sel' : ''}" data-m="${m.id}" title="${esc(m.name)}">${fileIcon(m)}<span class="nm">${esc(m.name)}</span><small>${esc(SEC[m.section] || '')}</small></button>`).join('')}</div></section>
-      <aside class="fx-det">${s ? `<div class="pv">${fileIcon(s, true)}</div><h4>${esc(s.name)}</h4><dl><dt>Script</dt><dd>${esc(s.video_scripts?.title || '')}</dd><dt>Section</dt><dd>${esc(SEC[s.section] || s.section)}</dd><dt>Size</dt><dd>${size(s.size)}</dd><dt>Added</dt><dd>${fmtDateTime(s.created_at)}</dd><dt>By</dt><dd>${esc(who(s))}</dd></dl>
-          <div class="acts"><button class="btn btn-sm btn-gold" data-act="open">Open</button><a class="btn btn-sm" href="#/scripts/${s.script_id}">Open the script</a></div>`
-        : `<div class="pv">${folderIcon(false, true)}</div><h4>${esc(path[path.length - 1] || 'Marketing files')}</h4><p class="dk-muted" style="margin:0">${media.length} files from the video scripts, arranged ${by === 'person' ? 'by who added them, then by month' : 'by month, then by who added them'}. Double-click a file to play or open it.</p>`}</aside></div>`;
+        ${lvl1.map((k) => `<button class="sub ${path[0] === k || (k !== VS && libPath().startsWith(k)) ? 'on' : ''}" ${k === VS ? `data-a="${esc(k)}"` : `data-lp="${esc(k)}"`}>${folderIcon(false)}<span>${esc(k)}</span><small>${k === VS ? media.length : countIn(k)}</small></button>`).join('')}</nav>
+      <section class="fx-main"><div class="fx-bar"><div class="fx-path">${icon('folder')}${onRoot ? '<a href="#" data-go="all">All clients</a><span>›</span>' : ''}<a href="#" data-p="">Marketing files</a>${path.map((p, i) => `<span>›</span>${i === path.length - 1 ? `<b>${esc(p)}</b>` : `<a href="#" data-crumb="${i}">${esc(p)}</a>`}`).join('')}</div>
+        ${isVs() ? `<div class="seg"><button data-by="person" class="${by === 'person' ? 'on' : ''}">By person</button><button data-by="month" class="${by === 'month' ? 'on' : ''}">By month</button></div>` : ''}
+        ${canEdit && !isVs() ? `<button class="btn btn-sm" id="mkNew">${icon('plus')} New folder</button>${path.length ? `<label class="btn btn-sm btn-gold">${icon('upload')} Upload<input type="file" id="mkUp" multiple hidden></label>` : ''}` : ''}</div>
+        <div class="fx-area">${area}</div><div id="mkProg" style="font-size:12.5px;padding:0 14px 10px;color:#667085"></div></section>
+      <aside class="fx-det">${s ? `<div class="pv">${fileIcon(s, true)}</div><h4>${esc(s.name)}</h4><dl>${isVs() ? `<dt>Script</dt><dd>${esc(s.video_scripts?.title || '')}</dd><dt>Section</dt><dd>${esc(SEC[s.section] || s.section)}</dd>` : `<dt>Folder</dt><dd>${esc(s.folder_path)}</dd>`}<dt>Size</dt><dd>${size(s.size)}</dd><dt>Added</dt><dd>${fmtDateTime(s.created_at)}</dd><dt>By</dt><dd>${esc(who(s))}</dd></dl>
+          <div class="acts"><button class="btn btn-sm btn-gold" data-act="open">Open</button>${isVs() ? `<a class="btn btn-sm" href="#/scripts/${s.script_id}">Open the script</a>` : (can('marketing.approve') || s.uploaded_by === state.profile.id) ? `<button class="btn btn-sm btn-ghost" data-act="del" title="Delete">${icon('trash')}</button>` : ''}</div>`
+        : `<div class="pv">${folderIcon(false, true)}</div><h4>${esc(path[path.length - 1] || 'Marketing files')}</h4><p class="dk-muted" style="margin:0">${isVs() ? `Files from the video scripts, ${by === 'person' ? 'by who added them, then by month' : 'by month, then by who added them'}.` : 'Your marketing folders: logos, templates, photos, campaigns. Make folders as you need them.'} Double-click a file to open it.</p>`}</aside></div>`;
   };
   draw();
   const openM = async (m) => { if (m) (await import('./views/scripts.js')).openFiles([m], 0); };
-  el.onclick = (e) => {
-    const t = e.target.closest('[data-p],[data-a],[data-b],[data-m],[data-by],[data-act],[data-go]'); if (!t) return;
-    if (t.tagName === 'A' && !t.href.includes('#/scripts')) e.preventDefault();
-    if (t.dataset.go) return onRoot();
-    if (t.dataset.by) { by = t.dataset.by; path = []; sel = null; try { localStorage.setItem('gi_mkt_by', by); } catch { /* storage off */ } return draw(); }
-    if (t.dataset.p !== undefined) { const i = path.indexOf(t.dataset.p); path = t.dataset.p === '' ? [] : i >= 0 ? path.slice(0, i + 1) : [t.dataset.p]; sel = null; return draw(); }
-    if (t.dataset.a) { path = [t.dataset.a]; return draw(); }
-    if (t.dataset.b) { path = [path[0], t.dataset.b]; return draw(); }
-    if (t.dataset.m) { sel = t.dataset.m; return draw(); }
-    if (t.dataset.act === 'open') openM(media.find((m) => m.id === sel));
+  const openL = async (x) => { try { const r = await callFn('marketing-files', { action: 'lib_open', id: x.id }); window.open(r.web_url || r.url, '_blank', 'noopener'); } catch (e) { fail(e); } };
+  const reloadLib = async () => { const [{ data: f }, { data: l }] = await Promise.all([db.from('marketing_folders').select('path, created_by, created_at').order('path'), db.from('marketing_library').select('id, folder_path, name, mime, size, uploaded_by, created_at').order('created_at', { ascending: false }).limit(5000)]); folders = f || []; lib = l || []; draw(); };
+  const upload = async (list) => {
+    const here = libPath(), prog = el.querySelector('#mkProg'), { putChunks } = await import('./files.js');
+    for (const [i, f] of [...list].entries()) {
+      try {
+        prog.textContent = `Uploading ${i + 1} of ${list.length}: ${f.name}…`;
+        const { upload_url } = await callFn('marketing-files', { action: 'lib_upload_session', path: here, file_name: f.name, size: f.size });
+        const item = await putChunks(upload_url, f, (p) => { prog.textContent = `Uploading ${i + 1} of ${list.length}: ${f.name} · ${Math.round(p * 100)}%`; });
+        await callFn('marketing-files', { action: 'lib_register', path: here, item_id: item.id });
+      } catch (e) { fail(e); }
+    }
+    prog.textContent = ''; toast('Uploaded'); reloadLib();
   };
-  el.ondblclick = (e) => { const f = e.target.closest('[data-m]'); if (f) openM(media.find((m) => m.id === f.dataset.m)); };
+  el.onclick = (e) => {
+    const t = e.target.closest('[data-p],[data-a],[data-a2],[data-b],[data-m],[data-lp],[data-l],[data-by],[data-act],[data-go],[data-crumb],#mkNew'); if (!t) return;
+    if (t.tagName === 'A' && !t.getAttribute('href').startsWith('#/')) e.preventDefault();
+    if (t.dataset.go) return onRoot?.();
+    if (t.id === 'mkNew') {
+      return modal({ title: 'New folder', body: `<div class="field"><label>Folder name</label><input class="input" id="nf" placeholder="e.g. Logos, Instagram templates, December campaign"></div>${path.length && !isVs() ? `<small class="dk-muted">Inside ${esc(libPath())}</small>` : ''}`,
+        actions: [{ label: 'Cancel' }, { label: 'Create', cls: 'btn-gold', onClick: async (m) => {
+          const n = m.querySelector('#nf').value.trim(); if (!n) throw new Error('Name the folder.');
+          const r = await callFn('marketing-files', { action: 'lib_folder', path: (path.length && !isVs() ? libPath() + '/' : '') + n.replace(/\//g, '-') });
+          path = r.path.split('/'); sel = null; toast('Folder created'); await reloadLib();
+        } }] });
+    }
+    if (t.dataset.by) { by = t.dataset.by; path = [VS]; sel = null; try { localStorage.setItem('gi_mkt_by', by); } catch { /* storage off */ } return draw(); }
+    if (t.dataset.p !== undefined) { path = []; sel = null; return draw(); }
+    if (t.dataset.crumb !== undefined) { path = path.slice(0, +t.dataset.crumb + 1); sel = null; return draw(); }
+    if (t.dataset.a) { path = [VS]; sel = null; return draw(); }
+    if (t.dataset.a2) { path = [VS, t.dataset.a2]; return draw(); }
+    if (t.dataset.b) { path = [VS, path[1], t.dataset.b]; return draw(); }
+    if (t.dataset.lp) { path = t.dataset.lp.split('/'); sel = null; return draw(); }
+    if (t.dataset.m || t.dataset.l) { sel = t.dataset.m || t.dataset.l; return draw(); }
+    if (t.dataset.act === 'open') return isVs() ? openM(media.find((m) => m.id === sel)) : openL(lib.find((x) => x.id === sel));
+    if (t.dataset.act === 'del') return (async () => {
+      const x = lib.find((y) => y.id === sel); if (!x || !(await confirmBox('Delete file', `Move “${x.name}” to the OneDrive recycle bin?`, 'Delete', true))) return;
+      try { await callFn('marketing-files', { action: 'lib_delete', id: x.id }); sel = null; toast('Deleted'); reloadLib(); } catch (err) { fail(err); }
+    })();
+  };
+  el.onchange = (e) => { if (e.target.id === 'mkUp') { upload(e.target.files); e.target.value = ''; } };
+  el.ondblclick = (e) => { const f = e.target.closest('[data-m]'), l = e.target.closest('[data-l]'); if (f) openM(media.find((m) => m.id === f.dataset.m)); if (l) openL(lib.find((x) => x.id === l.dataset.l)); };
+  el.ondragover = (e) => { if (canEdit && path.length && !isVs()) e.preventDefault(); };
+  el.ondrop = (e) => { if (!canEdit || !path.length || isVs()) return; e.preventDefault(); upload(e.dataTransfer.files); };
 }
