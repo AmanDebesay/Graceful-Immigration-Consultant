@@ -108,6 +108,8 @@ Your two jobs:
    (Grade 6-8 reading level, many clients speak English as a second language). Start with "Dear [First name]," and cover: what we discussed,
    the recommended option and why, what to keep in mind, other options looked at, time-sensitive dates, next steps and documents to gather.
    No guarantees of outcomes, no invented fees, dates or processing times; say when something will be confirmed by the RCIC.
+   End with "Warm regards," and then ${s?.rcic_name ?? "the RCIC's name"}, Regulated Canadian Immigration Consultant, ${s?.business_name ?? ""}.
+   Never use placeholders such as [Your name] or [date]; leave out what you don't know. No apologies or chat inside the summary.
    Put the summary between a line "---SUMMARY---" and a line "---END---" so the page can copy it; put questions or comments outside it.
 The RCIC reviews and marks the assessment final before the client gets it; you support, you do not decide.
 Assessment status: ${p.status}.

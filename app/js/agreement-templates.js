@@ -743,9 +743,10 @@ export function pathwaySummary(d) {
     <li>Options marked “not available at this time” may become available if your circumstances change. Please keep us informed.</li>
     <li>Work on an application starts only under a signed Retainer (Service) Agreement.</li></ul>
   ${(d.refs || []).length ? `<p class="note"><b>Laws and policies considered:</b> ${d.refs.map((r) => e(r.title) + (r.cite ? ` (${e(r.cite)})` : '')).join('; ')}.</p>` : ''}
-  <div class="sigpage">${H2('Acknowledgement')}
+  ${d.show_sign ? `<div class="sigpage">${H2('Acknowledgement')}
     <p>I, ${e(full || 'the Client')}, confirm that I received and read this summary of my immigration options.</p>
     <div class="sigs"><div class="sig"><div class="gi-sig"></div><b>${e(full || 'Client')}</b><br>Client<br>Date: ________________</div>
-      <div class="sig"><div class="gi-sig"></div><b>${e(d.rcic_name)}</b><br>Regulated Canadian Immigration Consultant · College ID ${e(d.rcic_id)}<br>Date: ________________</div></div></div>
+      <div class="sig"><div class="gi-sig"></div><b>${e(d.rcic_name)}</b><br>Regulated Canadian Immigration Consultant · College ID ${e(d.rcic_id)}<br>Date: ________________</div></div></div>`
+    : `<p style="margin-top:18px">If you have any questions about this summary, please reply to our email${d.business_phone ? ` or call us at ${e(d.business_phone)}` : ''}.</p><p>${e(d.rcic_name)}<br>Regulated Canadian Immigration Consultant · College ID ${e(d.rcic_id)}</p>`}
   ${closing(d)}</div>`;
 }

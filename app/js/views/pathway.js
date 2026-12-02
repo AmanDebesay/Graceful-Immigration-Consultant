@@ -1,5 +1,5 @@
 // One pathway assessment: the Pathway map tool in a frame, saving its answers to the client file as you work.
-import { db, state, can, esc, icon, fmtDateTime, staffName, confirmBox, toast, fail, modal } from '../core.js';
+import { db, state, can, esc, icon, fmtDateTime, staffName, confirmBox, toast, fail, modal, callFn } from '../core.js';
 import { PA_BADGE, draftSummary, canDeletePathway, deletePathway } from './pathways.js';
 import * as aiLib from './assistant.js';
 
@@ -122,7 +122,7 @@ export async function render(el, [id], { setTitle }) {
     const first = cs.first_name ?? name.slice(0, -1).join(' ') ?? '', last = cs.last_name ?? (name.length > 1 ? name[name.length - 1] : '');
     const lock = !editable;
     modal({ title: `Client summary · ${a.number}`, wide: true,
-      body: `<p class="dk-muted" style="margin-bottom:12px">Printed on the company letterhead, like the agreements, with an acknowledgement for the client to sign. Give it to the client with the signed agreement.${lock ? ' This assessment is final, so changes here are used for this printout only.' : ''}</p>
+      body: `<p class="dk-muted" style="margin-bottom:12px">On the company letterhead, like the agreements. Email it to the client as a PDF, or print it. Signature lines are optional.${lock ? ' This assessment is final, so changes here are used for this printout only.' : ''}</p>
         <div class="row-2"><div class="field"><label>First name</label><input class="input" id="sf" value="${esc(first || name[0] || '')}"></div><div class="field"><label>Last name</label><input class="input" id="sl" value="${esc(last)}"></div></div>
         <div class="row-2"><div class="field"><label>Date of birth</label><input class="input" type="date" id="sd" value="${esc(a.contacts?.date_of_birth || '')}" disabled title="From the client's file"></div>
           <div class="field"><label>Email</label><input class="input" id="se" value="${esc(a.contacts?.email || '')}" disabled title="From the client's file"></div></div>
@@ -130,17 +130,23 @@ export async function render(el, [id], { setTitle }) {
         <small class="dk-muted" style="display:block;margin:-4px 0 12px">Date of birth and email come from the <a href="#/contacts/${a.contact_id}">client's file</a>. Edit them there if they are missing or wrong.</small>
         <div class="field"><div class="row" style="justify-content:space-between"><label>Message to the client <span class="dk-muted">(drafted from the results; edit freely)</span></label><button type="button" class="btn btn-sm" id="redraft">Redraft from results</button></div><textarea class="input" id="sn" rows="12" placeholder="e.g. Based on our consultation, I recommend we start with the spousal sponsorship. Please gather the documents listed under next steps and book a follow-up.">${esc(note)}</textarea></div>
         <label class="row" style="gap:8px;margin-bottom:6px"><input type="checkbox" id="sfa" ${cs.show_facts === false ? '' : 'checked'}> Include “What you told us” (the client's answers)</label>
-        <label class="row" style="gap:8px"><input type="checkbox" id="sbl" ${cs.show_blocked === false ? '' : 'checked'}> Include options that are not available at this time</label>`,
-      onOpen: (m) => { m.querySelector('#redraft').onclick = () => { m.querySelector('#sn').value = draftSummary(tool.getResult(), m.querySelector('#sf').value.trim() || firstName(), tool.getFacts()); }; },
-      actions: [{ label: 'Cancel' }, { label: 'Preview & print', cls: 'btn-gold', onClick: async (m) => {
+        <label class="row" style="gap:8px;margin-bottom:6px"><input type="checkbox" id="sbl" ${cs.show_blocked === false ? '' : 'checked'}> Include options that are not available at this time</label>
+        <label class="row" style="gap:8px"><input type="checkbox" id="ssg" ${cs.show_sign ? 'checked' : ''}> Include signature lines (client and RCIC)</label>
+        <div id="sentNote"></div>`,
+      onOpen: (m) => { sentNote(m).catch(() => {}); m.querySelector('#redraft').onclick = () => { m.querySelector('#sn').value = draftSummary(tool.getResult(), m.querySelector('#sf').value.trim() || firstName(), tool.getFacts()); }; },
+      actions: [{ label: 'Cancel' },
+        ...(can('pathway.finalize') ? [{ label: 'Email to client', cls: 'btn-primary', onClick: (m) => emailSummary(m) }] : []),
+        { label: 'Preview & print', cls: 'btn-gold', onClick: async (m) => {
+        const { next, html } = await build(m);
+        const { printDoc } = await import('./agreement.js');
+        printDoc(html, `${a.number} Pathway summary - ${[next.first_name, next.last_name].filter(Boolean).join(' ')}`, a.status === 'final' ? '' : 'DRAFT: mark the assessment final before giving this to the client.');
+      } }] });
+  }
+  // Saves what is in the Client summary window and makes the letter.
+  async function build(m, extra = {}) {
         const v = (q) => m.querySelector(q).value.trim();
-        const next = { first_name: v('#sf'), last_name: v('#sl'), note: v('#sn'), show_facts: m.querySelector('#sfa').checked, show_blocked: m.querySelector('#sbl').checked };
-        if (editable) {
-          await (saving || flush());
-          const { error: e } = await db.from('pathway_assessments').update({ result: { ...(await db.from('pathway_assessments').select('result').eq('id', id).single()).data.result, client_summary: next } }).eq('id', id);
-          if (e) throw e;
-        }
-        cs = next;
+        const next = { ...cs, first_name: v('#sf'), last_name: v('#sl'), note: v('#sn'), show_facts: m.querySelector('#sfa').checked, show_blocked: m.querySelector('#sbl').checked, show_sign: m.querySelector('#ssg').checked, ...extra };
+        await saveCs(next);
         const r = tool.getResult(), order = { rec: 0, poss: 1, weak: 2, block: 3 };
         const shown = r.ranked.filter((x) => next.show_blocked || x.tier !== 'block').sort((x, y) => order[x.tier] - order[y.tier]);
         const refs = [...new Map(shown.filter((x) => x.tier !== 'block').flatMap((x) => x.refs).map((x) => [x.title, x])).values()].slice(0, 14);
@@ -149,10 +155,49 @@ export async function render(el, [id], { setTitle }) {
         const base = defaults('consultation', { settings: org || {} });
         const html = pathwaySummary({ ...base, number: a.number, assessment_date: (a.finalized_at || new Date().toISOString()).slice(0, 10), agreement_number: a.agreements?.number || '',
           file_number: fileNo, first_name: next.first_name, last_name: next.last_name, dob: a.contacts?.date_of_birth || '', email: a.contacts?.email || '',
-          facts: tool.getFacts(), routes: shown, dates, note: next.note, refs, show_facts: next.show_facts, show_blocked: next.show_blocked });
-        const { printDoc } = await import('./agreement.js');
-        printDoc(html, `${a.number} Pathway summary - ${[next.first_name, next.last_name].filter(Boolean).join(' ')}`, a.status === 'final' ? '' : 'DRAFT: mark the assessment final before giving this to the client.');
-      } }] });
+          facts: tool.getFacts(), routes: shown, dates, note: next.note, refs, show_facts: next.show_facts, show_blocked: next.show_blocked, show_sign: next.show_sign });
+        return { next, html, base };
+  }
+  async function saveCs(next) {
+    if (a.status !== 'final' && can('pathway.edit')) {
+      await (saving || flush());
+      const { data: cur } = await db.from('pathway_assessments').select('result').eq('id', id).single();
+      const { error: e } = await db.from('pathway_assessments').update({ result: { ...(cur?.result || {}), client_summary: next } }).eq('id', id);
+      if (e) throw e;
+    }
+    cs = next;
+  }
+  // When it was last emailed (from the client's email log; a final assessment itself can't change)
+  async function sentNote(m) {
+    const { data } = await db.from('activities').select('created_at, body').eq('contact_id', a.contact_id).eq('subject', `Your immigration pathway summary · ${a.number}`).order('created_at', { ascending: false }).limit(1);
+    const x = data?.[0], to = x && (x.body.match(/^To: (.*)$/m) || [])[1];
+    if (x && m.isConnected) m.querySelector('#sentNote').innerHTML = `<div class="alert info" style="margin-top:12px">Emailed to ${esc(to || 'the client')} on ${esc(fmtDateTime(x.created_at))}.</div>`;
+  }
+  // Email the summary to the client as a PDF (the RCIC only). A draft assessment is marked final first.
+  async function emailSummary(m) {
+    const to = (a.contacts?.email || '').trim();
+    if (!to) throw new Error("There is no email address on the client's file. Add it on the client's file first.");
+    if (!m.querySelector('#sn').value.trim()) throw new Error('Write the message to the client first.');
+    const first = m.querySelector('#sf').value.trim() || firstName();
+    if (!(await confirmBox('Email the summary', `Email the pathway summary to ${first} at ${to} as a PDF?${a.status === 'final' ? '' : ' The assessment is marked final first.'}`, 'Send'))) return false;
+    const btn = [...m.querySelectorAll('.btn')].find((b) => b.textContent === 'Email to client'); if (btn) btn.textContent = 'Sending…';
+    try {
+      await (saving || flush());
+      const { next, html, base } = await build(m);
+      if (a.status !== 'final') {
+        const { error: e } = await db.from('pathway_assessments').update({ status: 'final' }).eq('id', id);
+        if (e) throw e;
+        a.status = 'final';
+      }
+      const { receiptPdf } = await import('../receipt-template.js');
+      const pdf = await receiptPdf(html, { pad: 44, breaks: true, scale: 1.6, quality: 0.85 });
+      const name = `${a.number} Pathway summary - ${[next.first_name, next.last_name].filter(Boolean).join(' ')}.pdf`;
+      const text = `Dear ${first},\n\nThank you for your consultation with ${String(base.business_name || '').replace(/\.$/, '')}. Your immigration pathway summary is attached as a PDF. It explains the options we reviewed, our recommendation and your next steps.\n\n${next.note}\n\nIf you have any questions, please reply to this email${base.business_phone ? ` or call us at ${base.business_phone}` : ''}.`;
+      await callFn('comms', { action: 'send', contact_id: a.contact_id, from: 'shared', to, subject: `Your immigration pathway summary · ${a.number}`, body: text,
+        attachments: [{ name, contentType: 'application/pdf', contentBytes: pdf.base64 }] });
+      toast(`Summary emailed to ${to}`);
+      render(el, [id], { setTitle });
+    } finally { if (btn) btn.textContent = 'Email to client'; }
   }
   // AI summary helper: always on the page; asks what is missing and drafts the client's summary (names and numbers removed first).
   if (can('pathway.edit') && state.profile?.role !== 'marketing') aiHelper();

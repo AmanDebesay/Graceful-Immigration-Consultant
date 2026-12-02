@@ -127,7 +127,7 @@ const loadLib = (src, get) => (libs[src] = libs[src] || new Promise((res, rej) =
 
 /** Renders the receipt to a Letter-size PDF. Returns { base64, blob }.
  *  The receipt is drawn inside its own 816px-wide frame, so the screen size, zoom and scrolling of the app can't shift or cut it. */
-export async function receiptPdf(html) {
+export async function receiptPdf(html, { pad = 0, breaks = false, scale = 2, quality = 0.92 } = {}) {
   const [h2c, { jsPDF }] = await Promise.all([
     loadLib('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', () => window.html2canvas),
     loadLib('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', () => window.jspdf),
@@ -139,23 +139,33 @@ export async function receiptPdf(html) {
   document.body.appendChild(f);
   try {
     const d = f.contentDocument;
-    d.open(); d.write(`<!doctype html><html><head><meta charset="utf-8"><base href="${location.href}"></head><body style="margin:0;background:#fff">${html}</body></html>`); d.close();
+    d.open(); d.write(`<!doctype html><html><head><meta charset="utf-8"><base href="${location.href}"></head><body style="margin:0;background:#fff">${pad ? `<div style="padding:0 ${pad}px">${html}</div>` : html}</body></html>`); d.close();
     await Promise.all([...d.images].map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; }))));
     await d.fonts?.ready;
     const el = d.querySelector('.gr') || d.body;
     const tall = Math.max(H, el.scrollHeight);
     f.style.height = tall + 'px';
-    const canvas = await h2c(el, { scale: 2, useCORS: true, backgroundColor: '#ffffff', width: W, height: tall, windowWidth: W, windowHeight: tall, scrollX: 0, scrollY: 0, x: 0, y: 0 });
+    const canvas = await h2c(el, { scale, useCORS: true, backgroundColor: '#ffffff', width: W, height: tall, windowWidth: W, windowHeight: tall, scrollX: 0, scrollY: 0, x: 0, y: 0 });
     const pdf = new jsPDF({ unit: 'pt', format: 'letter', orientation: 'portrait', compress: true });
     const pw = 612, ph = 792, k = canvas.width / W;          // canvas px per CSS px
-    const pages = Math.max(1, Math.ceil((tall - 8) / H));      // a few px over one page stays on one page
-    for (let n = 0; n < pages; n++) {
+    // With margins, each page holds H - 2*pad of content; with breaks, a page ends on a blank row so no line is cut in half.
+    const room = H - 2 * pad, cuts = [0];
+    const ctx = canvas.getContext('2d');
+    const blank = (y) => { const px = ctx.getImageData(0, Math.round(y * k), canvas.width, 1).data; for (let i = 4; i < px.length; i += 4) if (Math.abs(px[i] - px[0]) + Math.abs(px[i + 1] - px[1]) + Math.abs(px[i + 2] - px[2]) > 24) return false; return true; };
+    while (tall - cuts[cuts.length - 1] > room + 8) {          // a few px over one page stays on one page
+      let end = cuts[cuts.length - 1] + room;
+      if (breaks) for (let y = end; y > end - 220; y -= 2) if (blank(y)) { end = y; break; }
+      cuts.push(end);
+    }
+    cuts.push(tall);
+    for (let n = 0; n < cuts.length - 1; n++) {
       const slice = document.createElement('canvas');
       slice.width = canvas.width; slice.height = Math.round(H * k);
       const c = slice.getContext('2d'); c.fillStyle = '#fff'; c.fillRect(0, 0, slice.width, slice.height);
-      c.drawImage(canvas, 0, -Math.round(n * H * k));
+      const h = Math.round((cuts[n + 1] - cuts[n]) * k);
+      c.drawImage(canvas, 0, Math.round(cuts[n] * k), canvas.width, h, 0, Math.round(pad * k), canvas.width, h);
       if (n) pdf.addPage('letter', 'portrait');
-      pdf.addImage(slice.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pw, ph);
+      pdf.addImage(slice.toDataURL('image/jpeg', quality), 'JPEG', 0, 0, pw, ph);
     }
     const blob = pdf.output('blob');
     const base64 = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(',')[1]); fr.readAsDataURL(blob); });
