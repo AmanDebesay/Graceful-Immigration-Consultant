@@ -60,6 +60,36 @@ export async function render(el, [id], { setTitle }) {
       host.innerHTML = ids.length ? `<span class="viewing">${icon('eye')} Also here now: <b>${ids.map((i) => esc(staffName(i))).join(', ')}</b></span>` : ''; };
     const off = onPresence(show); show();
   }).catch(() => {});
+  // Time on this case: a running timer (kept in this browser until stopped) and the entries, for hourly billing
+  if (can('crm.edit')) {
+    el.insertAdjacentHTML('beforeend', '<div class="card" id="timeBox" style="margin-top:18px"></div>');
+    const KEY = `gi_timer_${id}`, box = el.querySelector('#timeBox');
+    const getT = () => { try { return +localStorage.getItem(KEY) || 0; } catch { return 0; } };
+    let tick = null;
+    const drawTime = async () => {
+      const { data: te } = await db.from('time_entries').select('id, started_at, minutes, note, billed, user_id').eq('case_id', id).order('started_at', { ascending: false }).limit(100);
+      if (!box.isConnected) return;
+      const un = (te || []).filter((t) => !t.billed).reduce((s, t) => s + t.minutes, 0), started = getT();
+      const hm = (m) => `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
+      box.innerHTML = `<div class="card-h"><h3>${icon('clock')} Time on this case</h3><div class="row" style="gap:8px">
+          <span class="dk-muted">${hm(un)} not billed yet</span>${started ? `<b id="tmr" style="font-variant-numeric:tabular-nums;color:#B42318"></b><button class="btn btn-sm btn-gold" id="tStop">■ Stop</button>` : `<button class="btn btn-sm btn-gold" id="tGo">▶ Start timer</button>`}<button class="btn btn-sm" id="tAdd">Add time</button>
+          ${un && can('finance.manage') ? `<button class="btn btn-sm" id="tBill">Mark billed</button>` : ''}</div></div>
+        <div class="card-b">${(te || []).length ? `<table class="t"><tbody>${te.slice(0, 12).map((t) => `<tr><td>${fmtDate(t.started_at)}</td><td>${esc(t.note || '')}</td><td>${esc(staffName(t.user_id))}</td><td style="text-align:right">${hm(t.minutes)}</td><td>${t.billed ? '<span class="badge">Billed</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="dk-muted" style="margin:0">No time recorded. Start the timer while you work on this file.</p>'}</div>`;
+      clearInterval(tick);
+      if (started) { const show = () => { const s = Math.floor((Date.now() - started) / 1000), t = box.querySelector('#tmr'); if (t) t.textContent = `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; else clearInterval(tick); }; show(); tick = setInterval(show, 1000); }
+      box.querySelector('#tGo')?.addEventListener('click', () => { try { localStorage.setItem(KEY, Date.now()); } catch { /* storage off */ } drawTime(); });
+      const entry = (mins, at) => modal({ title: 'Time on this case', body: `<div class="row-2"><div class="field"><label>Minutes</label><input class="input" type="number" id="tm" min="1" value="${mins}"></div><div class="field"><label>Date</label><input class="input" type="date" id="td" value="${at.slice(0, 10)}"></div></div><div class="field"><label>What you did</label><input class="input" id="tn" placeholder="e.g. Reviewed sponsor's documents, drafted letter"></div>`,
+        actions: [{ label: 'Cancel' }, { label: 'Save', cls: 'btn-gold', onClick: async (m) => {
+          const minutes = Math.round(+m.querySelector('#tm').value); if (!(minutes > 0)) throw new Error('Enter the minutes.');
+          const { error: er } = await db.from('time_entries').insert({ case_id: id, user_id: state.profile.id, started_at: new Date(m.querySelector('#td').value + 'T12:00:00').toISOString(), minutes, note: m.querySelector('#tn').value.trim() || null });
+          if (er) throw er; try { localStorage.removeItem(KEY); } catch { /* storage off */ } toast('Time saved'); drawTime();
+        } }] });
+      box.querySelector('#tStop')?.addEventListener('click', () => entry(Math.max(1, Math.round((Date.now() - getT()) / 60000)), new Date(getT()).toISOString()));
+      box.querySelector('#tAdd')?.addEventListener('click', () => entry(30, new Date().toISOString()));
+      box.querySelector('#tBill')?.addEventListener('click', async () => { const { error: er } = await db.from('time_entries').update({ billed: true }).eq('case_id', id).eq('billed', false); if (er) return fail(er); toast(`${hm(un)} marked as billed. Add it to the invoice as hours.`); drawTime(); });
+    };
+    drawTime();
+  }
   el.querySelector('#risk')?.addEventListener('click', async (e) => {
     const b = e.currentTarget; b.disabled = true; b.innerHTML = 'Reviewing…';
     try {

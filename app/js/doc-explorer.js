@@ -1,0 +1,154 @@
+// Client documents like File Explorer: folders on the left, big folder and file icons, a path bar, details on the right
+// (single click selects, double click opens). Plus "Requested": the documents asked for in the case checklists, as cards
+// with their status (waiting for the client, to review, accepted) and a reminder email.
+import { db, state, can, esc, icon, fmtDate, fmtDateTime, staffName, toast, fail, confirmBox, callFn, modal } from './core.js';
+import { DOC_CAT, canUploadDocs, canDeleteDocs, openDoc, uploadDialog, editDoc } from './files.js';
+
+const NO = { agreements: '01', documents: '02', forms: '03', correspondence: '04', decisions: '05', representative: '06' };
+const FOLDERS = Object.keys(NO);
+const size = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((n || 0) / 1024))} KB`);
+const KIND = (d) => {
+  const n = (d.name || '').toLowerCase(), m = d.mime || '';
+  if (/\.pdf$/.test(n) || m.includes('pdf')) return ['PDF', '#D92D20'];
+  if (/\.(docx?|rtf|odt)$/.test(n) || m.includes('word')) return ['DOC', '#175CD3'];
+  if (/\.(xlsx?|csv|ods)$/.test(n) || m.includes('sheet')) return ['XLS', '#067647'];
+  if (/\.(jpe?g|png|gif|webp|heic|bmp|tiff?)$/.test(n) || m.startsWith('image/')) return ['IMG', '#7A5AF8'];
+  if (/\.html?$/.test(n) || m.includes('html')) return ['SIGNED', '#B8861F'];
+  if (/\.(mp4|mov|avi)$/.test(n) || m.startsWith('video/')) return ['VID', '#DD2590'];
+  return [(n.split('.').pop() || 'FILE').slice(0, 4).toUpperCase(), '#475467'];
+};
+const fileIcon = (d, big) => { const [t, c] = KIND(d); return `<span class="fx-file${big ? ' big' : ''}" style="--c:${c}"><i></i><b>${esc(t)}</b></span>`; };
+const folderIcon = (empty, big) => `<span class="fx-folder${empty ? ' fx-e' : ''}${big ? ' big' : ''}"><i></i></span>`;
+
+const CSS = `<style>
+.fx{display:grid;grid-template-columns:210px minmax(0,1fr) 250px;border:1px solid #E4DCCB;border-radius:14px;overflow:hidden;background:#fff;min-height:420px;color:#1C2333}
+.fx-tree{background:#F8F5EF;border-right:1px solid #EDE5D3;padding:10px 6px;font-size:13px}.fx-tree button{display:flex;gap:8px;align-items:center;width:100%;border:0;background:none;padding:6px 8px;border-radius:8px;cursor:pointer;font:inherit;color:inherit;text-align:left}
+.fx-tree button:hover{background:#EFE7D6}.fx-tree button.on{background:#E3ECFB;color:#0B2A5C;font-weight:600}.fx-tree button small{margin-left:auto;color:#98A2B3}.fx-tree .sub{padding-left:16px}
+.fx-tree .fx-folder{transform:scale(.55);margin:-6px -8px}
+.fx-main{display:flex;flex-direction:column;min-width:0}
+.fx-bar{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #EDE5D3;flex-wrap:wrap}
+.fx-path{flex:1;display:flex;gap:4px;align-items:center;background:#F8F5EF;border:1px solid #EDE5D3;border-radius:8px;padding:5px 10px;font-size:13px;min-width:180px;overflow:hidden;white-space:nowrap}
+.fx-path a{color:#0B2A5C}.fx-path span{color:#98A2B3}.fx-bar input{max-width:170px;padding:6px 10px}
+.fx-area{flex:1;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px;align-content:start;user-select:none}
+.fx-item{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 6px;border-radius:10px;border:1px solid transparent;cursor:default;text-align:center;font-size:12.5px;line-height:1.25;background:none;font-family:inherit;color:inherit}
+.fx-item:hover{background:#F2F6FD;border-color:#DCE7FA}.fx-item.sel{background:#E3ECFB;border-color:#9DBAF0}
+.fx-item .nm{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word;max-width:100%}.fx-item small{color:#98A2B3;font-size:11px}
+.fx-folder{position:relative;width:54px;height:42px;display:inline-block;flex:none}.fx-folder i{position:absolute;inset:6px 0 0;border-radius:4px 6px 6px 6px;background:linear-gradient(180deg,#FCD27B,#F5B83D);box-shadow:inset 0 -2px 0 rgba(0,0,0,.08)}
+.fx-folder::before{content:'';position:absolute;left:0;top:0;width:22px;height:10px;border-radius:4px 4px 0 0;background:#E9A92E}.fx-folder.fx-e i{background:linear-gradient(180deg,#F3E3BC,#E9D29C)}.fx-folder.fx-e::before{background:#DDC48A}.fx-path svg{width:16px;height:16px;flex:none;color:#B8861F}
+.fx-folder.big{transform:scale(1.25);margin:6px 0}
+.fx-file{position:relative;width:40px;height:50px;display:inline-block;flex:none}.fx-file i{position:absolute;inset:0;background:#fff;border:1.5px solid #D0D5DD;border-radius:4px 12px 4px 4px;box-shadow:0 2px 4px rgba(16,24,40,.08)}
+.fx-file b{position:absolute;left:-6px;bottom:7px;background:var(--c);color:#fff;font:800 9px var(--sans);padding:2px 4px;border-radius:3px;letter-spacing:.03em}.fx-file.big{transform:scale(1.5);margin:14px 0}
+.fx-det{border-left:1px solid #EDE5D3;padding:16px;font-size:13px;background:#FCFBF8;display:flex;flex-direction:column;gap:10px}.fx-det .pv{display:grid;place-items:center;padding:10px 0}
+.fx-det h4{margin:0;word-break:break-word;color:#0B2A5C}.fx-det dl{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;margin:0}.fx-det dt{color:#98A2B3}.fx-det dd{margin:0}.fx-det .acts{display:flex;gap:6px;flex-wrap:wrap}
+.fx-empty{grid-column:1/-1;text-align:center;color:#98A2B3;padding:40px 0}
+.fx-list{width:100%;border-collapse:collapse;font-size:13px;grid-column:1/-1}.fx-list td,.fx-list th{padding:6px 8px;border-bottom:1px solid #F2EBDD;text-align:left}.fx-list tr:hover td{background:#F2F6FD}.fx-list tr.sel td{background:#E3ECFB}
+.fx-list .fx-file{transform:scale(.55);margin:-12px -8px -12px -6px}.fx-list .fx-folder{transform:scale(.5);margin:-10px -12px}
+@media (max-width:980px){.fx{grid-template-columns:minmax(0,1fr)}.fx-tree,.fx-det{display:none}}
+.rq-tabs{display:flex;gap:18px;border-bottom:1px solid #EDE5D3;margin-bottom:14px;font-size:14px}.rq-tabs button{border:0;background:none;padding:8px 0;cursor:pointer;color:#667085;font:inherit;border-bottom:2px solid transparent}.rq-tabs button.on{color:#0B2A5C;font-weight:700;border-color:#0B2A5C}.rq-tabs b{font-size:12px;background:#F2F4F7;border-radius:999px;padding:1px 7px;margin-left:4px}
+.rq{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.rq-c{position:relative;background:#fff;border:1px solid #EDE5D3;border-radius:16px;padding:14px;box-shadow:0 4px 14px rgba(16,24,40,.06);cursor:pointer;display:flex;flex-direction:column;gap:8px;text-align:left;font:inherit;color:inherit}
+.rq-c:hover{box-shadow:0 10px 24px rgba(16,24,40,.12)}.rq-c b{font-size:14px}.rq-c .dot{position:absolute;top:10px;right:10px;width:9px;height:9px;border-radius:50%;background:#D92D20}
+.rq-ic{width:34px;height:34px;border-radius:10px;border:1.5px dashed #9DBAF0;display:grid;place-items:center;color:#2F6FDE}.rq-ic svg{width:16px;height:16px}
+.rq-pills{display:flex;gap:6px;flex-wrap:wrap}.rq-p{font-size:11.5px;border:1px solid #EDE5D3;border-radius:8px;padding:2px 8px;display:inline-flex;gap:5px;align-items:center}.rq-p i{width:7px;height:7px;border-radius:50%;background:var(--c)}
+.rq-bar{height:5px;border-radius:4px;background:#EEF0F5;overflow:hidden}.rq-bar i{display:block;height:100%;background:var(--c);border-radius:4px}
+</style>`;
+
+/** Explorer for one client's documents. ctx: { contact: {id, full_name, drive_folder_name}, docs, caseId?, onRoot? (link "All clients"), reload } */
+export function explorer(el, ctx) {
+  let folder = null, sel = null, view = (() => { try { return localStorage.getItem('gi_fx_view') || 'icons'; } catch { return 'icons'; } })(), q = '';
+  const docs = () => ctx.docs;
+  const name = ctx.contact?.drive_folder_name || ctx.contact?.full_name || 'Client';
+  const draw = () => {
+    const inF = folder ? docs().filter((d) => d.category === folder) : [];
+    const shown = (folder ? inF : []).filter((d) => !q || `${d.name} ${d.doc_type || ''}`.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+    const s = docs().find((d) => d.id === sel);
+    el.innerHTML = `${CSS}<div class="fx">
+      <nav class="fx-tree"><button data-go="root" class="${folder ? '' : 'on'}">${folderIcon(false)}<span>${esc(name)}</span></button>
+        ${FOLDERS.map((k) => { const n = docs().filter((d) => d.category === k).length; return `<button class="sub ${folder === k ? 'on' : ''}" data-go="${k}">${folderIcon(!n)}<span>${NO[k]} ${esc(DOC_CAT[k])}</span><small>${n || ''}</small></button>`; }).join('')}</nav>
+      <section class="fx-main"><div class="fx-bar">
+        <div class="fx-path">${icon('folder')}${ctx.onRoot ? '<a href="#" data-go="all">All clients</a><span>›</span>' : ''}<a href="#" data-go="root">${esc(name)}</a>${folder ? `<span>›</span><b>${NO[folder]} ${esc(DOC_CAT[folder])}</b>` : ''}</div>
+        <input class="input" id="fxq" placeholder="Search" value="${esc(q)}" ${folder ? '' : 'hidden'}>
+        <div class="seg"><button data-v="icons" class="${view === 'icons' ? 'on' : ''}" title="Large icons">▦</button><button data-v="details" class="${view === 'details' ? 'on' : ''}" title="Details">☰</button></div>
+        ${canUploadDocs() ? `<button class="btn btn-sm btn-gold" id="fxup">${icon('plus')} Upload</button>` : ''}</div>
+        <div class="fx-area" id="fxa">${!folder ? (view === 'icons' ? FOLDERS.map((k) => { const n = docs().filter((d) => d.category === k).length;
+            return `<button class="fx-item" data-open-f="${k}">${folderIcon(!n, true)}<span class="nm">${NO[k]} ${esc(DOC_CAT[k])}</span><small>${n ? `${n} item${n > 1 ? 's' : ''}` : 'Empty'}</small></button>`; }).join('')
+          : `<table class="fx-list"><thead><tr><th>Name</th><th>Items</th><th>Last added</th></tr></thead><tbody>${FOLDERS.map((k) => { const f = docs().filter((d) => d.category === k); return `<tr data-open-f="${k}"><td>${folderIcon(!f.length)} ${NO[k]} ${esc(DOC_CAT[k])}</td><td>${f.length}</td><td>${f[0] ? fmtDate(f.map((d) => d.created_at).sort().pop()) : ''}</td></tr>`; }).join('')}</tbody></table>`)
+          : !shown.length ? `<div class="fx-empty">${q ? 'No matches' : 'This folder is empty.'}${canUploadDocs() && !q ? '<br>Drag files here or press Upload.' : ''}</div>`
+          : view === 'icons' ? shown.map((d) => `<button class="fx-item ${d.id === sel ? 'sel' : ''}" data-f="${d.id}" title="${esc(d.name)}">${fileIcon(d)}<span class="nm">${esc(d.name)}</span><small>${size(d.size)}</small></button>`).join('')
+          : `<table class="fx-list"><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Added</th></tr></thead><tbody>${shown.map((d) => `<tr class="${d.id === sel ? 'sel' : ''}" data-f="${d.id}"><td>${fileIcon(d)} ${esc(d.name)}</td><td>${esc(d.doc_type || KIND(d)[0])}</td><td>${size(d.size)}</td><td>${fmtDateTime(d.created_at)}</td></tr>`).join('')}</tbody></table>`}</div></section>
+      <aside class="fx-det">${s ? `<div class="pv">${fileIcon(s, true)}</div><h4>${esc(s.name)}</h4><dl><dt>Type</dt><dd>${esc(s.doc_type || DOC_CAT[s.category])}</dd><dt>Size</dt><dd>${size(s.size)}</dd><dt>Added</dt><dd>${fmtDateTime(s.created_at)}</dd>
+          ${s.uploaded_by ? `<dt>By</dt><dd>${esc(staffName(s.uploaded_by))}</dd>` : '<dt>By</dt><dd>Client (portal)</dd>'}${s.cases?.case_number ? `<dt>Case</dt><dd>${esc(s.cases.case_number)}</dd>` : ''}</dl>
+          <div class="acts"><button class="btn btn-sm btn-gold" data-act="open">Open</button>${canUploadDocs() ? '<button class="btn btn-sm" data-act="edit">Rename / replace</button>' : ''}${canDeleteDocs() ? `<button class="btn btn-sm btn-ghost" data-act="del" title="Delete">${icon('trash')}</button>` : ''}</div>`
+        : `<div class="pv">${folderIcon(false, true)}</div><h4>${folder ? `${NO[folder]} ${esc(DOC_CAT[folder])}` : esc(name)}</h4><p class="dk-muted" style="margin:0">${folder ? `${inF.length} item${inF.length === 1 ? '' : 's'}` : `${docs().length} files in ${FOLDERS.filter((k) => docs().some((d) => d.category === k)).length} folders`}. Click a file to see its details; double-click to open it.</p><small class="dk-muted">Stored in OneDrive. Opening a file is recorded in the audit log.</small>`}</aside></div>`;
+  };
+  draw();
+  el.onclick = (e) => {
+    const go = e.target.closest('[data-go]'), of = e.target.closest('[data-open-f]'), f = e.target.closest('[data-f]'), v = e.target.closest('[data-v]'), act = e.target.closest('[data-act]');
+    if (go) { e.preventDefault(); if (go.dataset.go === 'all') return ctx.onRoot(); folder = go.dataset.go === 'root' ? null : go.dataset.go; sel = null; q = ''; return draw(); }
+    if (of) { folder = of.dataset.openF; sel = null; return draw(); }
+    if (f) { sel = f.dataset.f; return draw(); }
+    if (v) { view = v.dataset.v; try { localStorage.setItem('gi_fx_view', view); } catch { /* storage off */ } return draw(); }
+    if (e.target.closest('#fxup')) return uploadDialog({ contactId: ctx.contact.id, caseId: ctx.caseId, folderName: ctx.contact.drive_folder_name, category: folder || undefined }, ctx.reload);
+    if (act) {
+      const d = docs().find((x) => x.id === sel); if (!d) return;
+      if (act.dataset.act === 'open') return openDoc(d.id);
+      if (act.dataset.act === 'edit') return editDoc(d, (row) => { Object.assign(d, row); draw(); });
+      if (act.dataset.act === 'del') return (async () => {
+        if (!(await confirmBox('Delete document', `Move “${d.name}” to the OneDrive recycle bin and remove it from this list?`, 'Delete', true))) return;
+        try { await callFn('files', { action: 'delete', id: d.id }); ctx.docs = ctx.docs.filter((x) => x.id !== d.id); sel = null; toast('Document deleted'); draw(); } catch (err) { fail(err); }
+      })();
+    }
+  };
+  el.ondblclick = (e) => { const f = e.target.closest('[data-f]'); if (f) openDoc(f.dataset.f); };
+  el.oninput = (e) => { if (e.target.id === 'fxq') { q = e.target.value.trim().toLowerCase(); const pos = e.target.selectionStart; draw(); const i = el.querySelector('#fxq'); i.focus(); i.setSelectionRange(pos, pos); } };
+  el.ondragover = (e) => { if (folder && canUploadDocs()) e.preventDefault(); };
+  el.ondrop = (e) => { if (!folder || !canUploadDocs()) return; e.preventDefault(); uploadDialog({ contactId: ctx.contact.id, caseId: ctx.caseId, folderName: ctx.contact.drive_folder_name, category: folder, files: [...e.dataTransfer.files] }, ctx.reload); };
+}
+
+/** Requested documents (from the case checklists) as status cards, with "Remind client". */
+export async function requests(el, contact) {
+  const { data: lists } = await db.from('case_checklists').select('id, name, created_at, cases!inner(contact_id, case_number)').eq('cases.contact_id', contact.id);
+  const ids = (lists || []).map((l) => l.id);
+  const [{ data: items }, { data: files }] = await Promise.all([
+    ids.length ? db.from('case_checklist_items').select('id, checklist_id, label, section, status, required, note, done_at, stage').in('checklist_id', ids).eq('stage', 'documents').order('sort') : { data: [] },
+    db.from('client_documents').select('id, name, size, created_at, uploaded_by, checklist_item_id').eq('contact_id', contact.id).not('checklist_item_id', 'is', null)]);
+  const fOf = (it) => (files || []).filter((f) => f.checklist_item_id === it.id);
+  const st = (it) => (it.status === 'done' ? 'ok' : it.status === 'na' ? 'na' : fOf(it).length ? 'review' : 'wait');
+  const LBL = { wait: ['Waiting for client', '#E2AE45'], review: ['To review', '#D92D20'], ok: ['Accepted', '#12B76A'], na: ['Not needed', '#98A2B3'] };
+  let tab = 'all';
+  const age = (it) => { const l = (lists || []).find((x) => x.id === it.checklist_id); return l ? Math.round((Date.now() - new Date(l.created_at)) / 864e5) : 0; };
+  const draw = () => {
+    const all = items || [], n = (k) => all.filter((it) => st(it) === k).length, shown = all.filter((it) => tab === 'all' || st(it) === tab);
+    el.innerHTML = `${CSS}<div class="row" style="justify-content:space-between;align-items:flex-end;gap:10px;flex-wrap:wrap">
+        <div class="rq-tabs">${[['all', 'All docs', all.length], ['wait', 'Waiting for client', n('wait')], ['review', 'To review', n('review')], ['ok', 'Accepted', n('ok')]].map(([k, l, c]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}<b>${c}</b></button>`).join('')}</div>
+        ${n('wait') && contact.email && can('crm.edit') ? `<button class="btn btn-sm btn-gold" id="rem">${icon('mail')} Remind client (${n('wait')})</button>` : ''}</div>
+      ${!all.length ? `<div class="empty" style="padding:22px">${icon('checksq')}<div>No documents requested yet. Start a checklist on the client's case and the documents to collect appear here as cards. The client uploads them in the portal.</div></div>`
+      : `<div class="rq">${shown.map((it) => { const s = st(it), [l, c] = LBL[s], fs = fOf(it), pct = s === 'ok' ? 100 : s === 'review' ? 66 : s === 'na' ? 100 : 15;
+        return `<button class="rq-c" data-it="${it.id}">${s === 'review' ? '<span class="dot" title="New upload to review"></span>' : ''}<span class="rq-ic">${icon(s === 'ok' ? 'check' : 'plus')}</span><b>${esc(it.label)}</b>
+          <div class="rq-pills"><span class="rq-p" style="--c:${c}"><i></i>${l}</span>${s === 'wait' ? `<span class="rq-p">${icon('clock')} ${age(it)} day${age(it) === 1 ? '' : 's'}</span>` : ''}${fs.length ? `<span class="rq-p">${fs.length} file${fs.length > 1 ? 's' : ''}</span>` : ''}${it.required ? '' : '<span class="rq-p">Optional</span>'}</div>
+          <div class="rq-bar" style="--c:${c}"><i style="width:${pct}%"></i></div></button>`; }).join('')}</div>`}`;
+  };
+  draw();
+  el.onclick = async (e) => {
+    const t = e.target.closest('[data-t]'), c = e.target.closest('[data-it]');
+    if (t) { tab = t.dataset.t; return draw(); }
+    if (e.target.closest('#rem')) {
+      const wait = (items || []).filter((it) => st(it) === 'wait');
+      const { composeEmail } = await import('./crm.js');
+      return composeEmail({ contact, subject: 'Documents we still need for your application',
+        body: `Dear ${contact.full_name.split(' ')[0]},\n\nTo keep your application moving, we still need the following:\n\n${wait.map((it) => `• ${it.label}`).join('\n')}\n\nYou can upload them securely in your client portal, or reply to this email with them attached. If anything is hard to get, let us know and we will help.\n\nThank you,\nGraceful Immigration Consultant Inc.` });
+    }
+    if (c) {
+      const it = items.find((x) => x.id === c.dataset.it), fs = fOf(it);
+      modal({ title: it.label, body: `<p class="dk-muted" style="margin-top:0">${esc(it.section || '')}${it.note ? ` · ${esc(it.note)}` : ''}</p>
+        <h4 style="margin:6px 0">Uploaded documents</h4>${fs.length ? fs.map((f) => `<div class="check"><div style="flex:1">${fileIcon(f)} <b>${esc(f.name)}</b><br><small class="dk-muted">${size(f.size)} · ${fmtDateTime(f.created_at)} · ${f.uploaded_by ? esc(staffName(f.uploaded_by)) : 'from the client portal'}</small></div><button class="btn btn-sm" data-o="${f.id}">Open</button></div>`).join('') : '<p class="dk-muted">Nothing uploaded yet.</p>'}`,
+        onOpen: (m) => m.querySelectorAll('[data-o]').forEach((b) => (b.onclick = () => openDoc(b.dataset.o))),
+        actions: can('crm.edit') ? [{ label: 'Not needed', onClick: () => setSt(it, 'na') }, { label: it.status === 'done' ? 'Mark as not accepted' : 'Ask again', onClick: () => setSt(it, 'todo') }, { label: 'Accept', cls: 'btn-gold', onClick: () => setSt(it, 'done') }] : [{ label: 'Close' }] });
+    }
+  };
+  async function setSt(it, status) {
+    const { error } = await db.from('case_checklist_items').update({ status, done_by: status === 'done' ? state.profile.id : null, done_at: status === 'done' ? new Date().toISOString() : null }).eq('id', it.id);
+    if (error) throw error;
+    it.status = status; draw(); toast(status === 'done' ? 'Accepted' : status === 'na' ? 'Marked not needed' : 'Back on the list');
+  }
+}

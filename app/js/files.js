@@ -116,17 +116,17 @@ export function uploadDialog(ctx, done) {
   modal({
     title: 'Upload documents',
     body: `<p style="margin-bottom:10px;font-size:13px;color:var(--muted)">Files go to the client's OneDrive folder${ctx.folderName ? ` <b>${esc(ctx.folderName)}</b>` : ' (created automatically, named by date and client name)'}.</p>
-      ${typeField()}
-      <div class="field"><label>Files (up to 250 MB each)</label><input class="input" type="file" id="fs" multiple></div><div id="prog" style="font-size:13px"></div>`,
+      ${typeField(ctx.category || '')}
+      <div class="field"><label>Files (up to 250 MB each)</label>${ctx.files?.length ? `<p style="margin:0 0 6px"><b>${ctx.files.length} dropped file${ctx.files.length > 1 ? 's' : ''}:</b> ${ctx.files.map((f) => esc(f.name)).join(', ')}</p>` : ''}<input class="input" type="file" id="fs" multiple></div><div id="prog" style="font-size:13px"></div>`,
     onOpen: wireType,
     actions: [{ label: 'Cancel' }, { label: 'Upload', cls: 'btn-gold', onClick: async (m) => {
-      const files = [...m.querySelector('#fs').files];
+      const files = [...m.querySelector('#fs').files, ...(ctx.files || [])];
       const { category, docType } = readType(m);
       if (!files.length) throw new Error('Choose at least one file.');
       const prog = m.querySelector('#prog'), out = [];
       for (const [i, f] of files.entries()) {
         prog.textContent = `Uploading ${i + 1} of ${files.length}: ${f.name}…`;
-        out.push(await uploadFile(f, { ...ctx, category, docType }, (p) => { prog.textContent = `Uploading ${i + 1} of ${files.length}: ${f.name} — ${Math.round(p * 100)}%`; }));
+        out.push(await uploadFile(f, { contactId: ctx.contactId, caseId: ctx.caseId, checklistItemId: ctx.checklistItemId, agreementId: ctx.agreementId, category, docType }, (p) => { prog.textContent = `Uploading ${i + 1} of ${files.length}: ${f.name} — ${Math.round(p * 100)}%`; }));
       }
       toast(files.length > 1 ? `${files.length} files uploaded` : 'File uploaded'); done?.(out);
     } }],
@@ -140,10 +140,19 @@ export async function documentsPanel(el, { contactId, caseId = null }) {
     (caseId ? db.from('client_documents').select('*').eq('case_id', caseId) : db.from('client_documents').select('*').eq('contact_id', contactId)).order('created_at', { ascending: false }),
     db.from('contacts').select('drive_folder_name').eq('id', contactId).single()]);
   if (error) { el.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
+  // Folders (like File Explorer) and Requested (checklist documents as cards); the old list stays as "List"
+  let mode = (() => { try { return localStorage.getItem('gi_doc_mode') || 'folders'; } catch { return 'folders'; } })();
+  if (mode !== 'list' && !caseId) {
+    el.innerHTML = `<div class="seg" id="dm" style="margin-bottom:10px"><button data-m="folders">${icon('folder')} Folders</button><button data-m="requested">${icon('checksq')} Requested</button><button data-m="list">List</button></div><div id="dmb"></div>`;
+    el.querySelectorAll('#dm button').forEach((b) => { b.classList.toggle('on', b.dataset.m === mode); b.onclick = () => { try { localStorage.setItem('gi_doc_mode', b.dataset.m); } catch { /* storage off */ } documentsPanel(el, { contactId, caseId }); }; });
+    const X = await import('./doc-explorer.js'), body = el.querySelector('#dmb');
+    if (mode === 'requested') { const { data: ct } = await db.from('contacts').select('id, full_name, email, phone').eq('id', contactId).single(); return X.requests(body, ct); }
+    return X.explorer(body, { contact: { id: contactId, full_name: c?.drive_folder_name || '', drive_folder_name: c?.drive_folder_name }, docs: docs || [], caseId, reload: () => documentsPanel(el, { contactId, caseId }) });
+  }
   let cat = 'all';
   const draw = () => {
     const rows = (docs || []).filter((d) => cat === 'all' || d.category === cat);
-    el.innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:10px;gap:8px">
+    el.innerHTML = `${caseId ? '' : `<div class="seg" id="dm" style="margin-bottom:10px"><button data-m="folders">${icon('folder')} Folders</button><button data-m="requested">${icon('checksq')} Requested</button><button data-m="list" class="on">List</button></div>`}<div class="row" style="justify-content:space-between;margin-bottom:10px;gap:8px">
         <div class="seg" id="dc"><button data-k="all">All (${(docs || []).length})</button>${Object.entries(DOC_CAT).filter(([k]) => (docs || []).some((d) => d.category === k)).map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('')}</div>
         ${canUploadDocs() ? `<button class="btn btn-gold btn-sm" id="up">${icon('plus')} Upload</button>` : ''}</div>
       ${c?.drive_folder_name ? `<small class="dk-muted" style="display:block;margin-bottom:8px">${icon('folder')} OneDrive folder: <b>${esc(c.drive_folder_name)}</b></small>` : ''}
@@ -151,6 +160,7 @@ export async function documentsPanel(el, { contactId, caseId = null }) {
           <td style="text-align:right;white-space:nowrap"><button class="btn btn-sm" data-open="${d.id}">Open</button>${canUploadDocs() ? ` <button class="btn btn-ghost btn-sm" data-edit="${d.id}" aria-label="Edit" title="Edit or replace">${icon('edit')}</button>` : ''}${canDeleteDocs() ? ` <button class="btn btn-ghost btn-sm" data-del="${d.id}" aria-label="Delete">${icon('trash')}</button>` : ''}</td></tr>`).join('')}</tbody></table>`
         : `<div class="empty" style="padding:22px">${icon('folder')}<div>No documents yet. Uploads and signed agreements are saved in the client's OneDrive folder.</div></div>`}`;
     el.querySelectorAll('#dc button').forEach((b) => { b.classList.toggle('on', b.dataset.k === cat); b.onclick = () => { cat = b.dataset.k; draw(); }; });
+    el.querySelectorAll('#dm button').forEach((b) => (b.onclick = () => { try { localStorage.setItem('gi_doc_mode', b.dataset.m); } catch { /* storage off */ } documentsPanel(el, { contactId, caseId }); }));
     el.querySelector('#up')?.addEventListener('click', () => uploadDialog({ contactId, caseId, folderName: c?.drive_folder_name }, () => documentsPanel(el, { contactId, caseId })));
     el.querySelectorAll('[data-open]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); openDoc(a.dataset.open); }));
     el.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => editDoc(docs.find((x) => x.id === b.dataset.edit), () => documentsPanel(el, { contactId, caseId }))));

@@ -123,6 +123,23 @@ Flags:
 ${flags.join("\n") || "(none)"}
 Automatic draft summary (the starting point):
 ${r(res.auto_summary) || "(none yet)"}`;
+    // Interview: the questions that apply right now (they change as answers are filled), so the AI can ask the next
+    // important ones and turn what the staff member types into answers on the assessment.
+    const qs = Array.isArray(body.questions) ? (body.questions as any[]).slice(0, 150) : [];
+    if (qs.length) system += `
+
+INTERVIEW MODE. You also run the intake interview through the staff member and fill the assessment for them.
+Questions that apply now (id | type | question | choices as code=label | current answer):
+${qs.map((q) => `- ${String(q.id).slice(0, 40)} | ${q.type} | ${redact(String(q.q ?? "")).slice(0, 200)}${q.options ? ` | ${(q.options as string[]).join("; ").slice(0, 600)}` : ""} | ${q.answer === null || q.answer === undefined ? "UNANSWERED" : JSON.stringify(q.answer).slice(0, 80)}`).join("\n")}
+How to interview:
+- Ask the most important UNANSWERED questions first: where the client is and their status and its expiry date (urgent deadlines first), then the main goal,
+  family relationships, danger or protection needs, past refusals, removal orders or criminality, then work, education, language and funds.
+- Ask 2 to 4 questions at a time, numbered, in plain words, showing the choices briefly. Never ask for names, emails, phone or ID numbers.
+- When the staff member's message gives answers, put them in a block: a line ---ANSWERS--- then ONE JSON object {"questionId": value} then a line ---END---.
+  Values: the choice code for "choice"; an array of codes for "multi"; YYYY-MM-DD for "date"; a whole number as a string for "number". Use only ids and codes
+  from the list. Include only what the staff member actually said; never guess. Then say in one line what you filled and ask the next questions.
+- Flag urgent risks at once (status expired or ending within 30 days, removal order, a 15-day appeal window, hearing dates).
+- When the important questions are answered, say so and offer to draft the client summary.`;
   }
 
   // Staff questions: identifiers typed by mistake are removed before sending.

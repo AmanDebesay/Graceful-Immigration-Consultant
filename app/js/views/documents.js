@@ -47,6 +47,12 @@ export async function render(el) {
       const list = [...byClient.values()].filter((g) => g.hit || folderName(g.c).toLowerCase().includes(s)).sort((a, b) => folderName(a.c).localeCompare(folderName(b.c)));
       body.innerHTML = list.length ? `<div class="fold-grid">${list.map((g) => `<button class="fold" data-client="${g.c.id}">${icon('folder')}<span><b>${esc(folderName(g.c))}</b><small>${g.n} file${g.n === 1 ? '' : 's'} · last added ${fmtDate(g.last)}</small></span></button>`).join('')}</div>`
         : table([], false);
+    } else if (!q) {
+      // Inside a client's folder: the File Explorer view (sub-folders on the left, files as icons, details on the right)
+      body.innerHTML = '<div id="fxh"></div>';
+      import('../doc-explorer.js').then((X) => X.explorer(body.querySelector('#fxh'), { contact: client, docs: docs.filter((d) => d.contact_id === client.id),
+        onRoot: () => { client = null; sub = null; draw(); }, reload })).catch(fail);
+      return;
     } else {
       const own = docs.filter((d) => d.contact_id === client.id);
       crumbs.innerHTML = `<div class="crumbs"><a href="#" data-crumb="root">All clients</a> <span>›</span> ${sub ? `<a href="#" data-crumb="client">${esc(folderName(client))}</a> <span>›</span> <b>${FOLDER_NO[sub]} ${esc(DOC_CAT[sub])}</b>` : `<b>${esc(folderName(client))}</b>`}

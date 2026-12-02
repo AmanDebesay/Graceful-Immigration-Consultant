@@ -207,10 +207,10 @@ export async function render(el, [id], { setTitle }) {
     let msgs = []; try { msgs = JSON.parse(sessionStorage.getItem(KEY)) || []; } catch { /* storage unavailable */ }
     const keep = () => { try { sessionStorage.setItem(KEY, JSON.stringify(msgs)); } catch { /* storage unavailable */ } };
     const box = document.createElement('div');
-    box.innerHTML = `${AI_CSS}<button class="pa-fab" id="aiFab">${icon('sparkle')} AI summary helper</button>
-      <aside class="pa-ai" id="aiPane" hidden><div class="pa-ai-h"><b>${icon('sparkle')} AI summary helper</b><div class="grow"></div><button class="btn btn-sm btn-ghost" id="aiClear" title="Start over">New</button><button class="btn btn-sm btn-ghost" id="aiX" aria-label="Close">✕</button></div>
+    box.innerHTML = `${AI_CSS}<button class="pa-fab" id="aiFab">${icon('sparkle')} AI interview &amp; summary</button>
+      <aside class="pa-ai" id="aiPane" hidden><div class="pa-ai-h"><b>${icon('sparkle')} AI interview &amp; summary</b><div class="grow"></div><button class="btn btn-sm btn-ghost" id="aiClear" title="Start over">New</button><button class="btn btn-sm btn-ghost" id="aiX" aria-label="Close">✕</button></div>
         <div class="pa-ai-log" id="aiLog"></div>
-        <div class="pa-ai-q"><button class="btn btn-sm" data-q="What is missing or unclear? Give me the questions I should ask the client next.">What should I ask?</button>
+        <div class="pa-ai-q">${editable ? '<button class="btn btn-sm btn-gold" data-q="Start the intake interview. Ask me the most important questions first.">Start interview</button>' : ''}<button class="btn btn-sm" data-q="What is missing or unclear? Give me the questions I should ask the client next.">What should I ask?</button>
           <button class="btn btn-sm" data-q="Draft the client summary of this consultation.">Draft the summary</button>
           <button class="btn btn-sm" data-q="Make the summary shorter and simpler, for a client who reads English as a second language.">Simpler</button>
           <label class="btn btn-sm" title="A Teams or Zoom transcript (.vtt, .docx, .txt) or your typed notes">${icon('file')} Add transcript<input type="file" id="aiTr" accept=".vtt,.txt,.docx,.srt,.md" hidden></label></div>
@@ -220,11 +220,26 @@ export async function render(el, [id], { setTitle }) {
     const $ = (q) => box.querySelector(q), log = $('#aiLog');
     const fill = (t) => t.replace(/\[(First name|name)\]/gi, firstName() || 'client');
     const part = (t) => { const m = t.match(/---SUMMARY---\s*([\s\S]*?)(?:---END---|$)/); return m ? m[1].trim() : ''; };
+    const noAns = (t) => t.replace(/---ANSWERS---[\s\S]*?(---END---|$)/g, '').trim();
+    // Answers the AI heard → filled into the assessment (the tool keeps only valid questions and choices)
+    function applyAnswers(t) {
+      const mm = t.match(/---ANSWERS---\s*([\s\S]*?)---END---/); if (!mm || !tool || !editable) return [];
+      let ans; try { ans = JSON.parse(mm[1].trim().replace(/^```(json)?|```$/g, '')); } catch { return []; }
+      const qs = Object.fromEntries(tool.getQuestions().map((q) => [q.id, q])), st = tool.getState(), before = JSON.stringify(st.answers || {});
+      const clean = Object.fromEntries(Object.entries(ans || {}).filter(([k]) => qs[k]));
+      tool.setState({ ...st, answers: { ...(st.answers || {}), ...clean },
+        client: { name: a.contacts?.full_name || '', dob: a.contacts?.date_of_birth || '', email: a.contacts?.email || '', file: fileNo } });
+      const after = tool.getState().answers || {};
+      if (JSON.stringify(after) === before) return [];
+      refreshSum(); schedule();
+      const lab = (q, c) => (q.options || []).find((o) => o.startsWith(c + '='))?.split('=').slice(1).join('=') || c;
+      return Object.keys(clean).filter((k) => after[k] !== undefined).map((k) => `${qs[k].q}: ${Array.isArray(after[k]) ? after[k].map((c) => lab(qs[k], c)).join(', ') : lab(qs[k], after[k])}`);
+    }
     const bubble = (m, i) => m.role === 'user' ? `<div class="pa-ai-u">${esc(m.content)}</div>`
-      : `<div class="pa-ai-a">${md(fill(m.content.replace(/---SUMMARY---\s*([\s\S]*?)(---END---|$)/, '\n**Draft summary:**\n$1\n').trim()))}
+      : `<div class="pa-ai-a">${(m.filled || []).length ? `<div class="pa-ai-fill">${icon('check')} Filled in the assessment:<ul>${m.filled.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}${md(fill(noAns(m.content).replace(/---SUMMARY---\s*([\s\S]*?)(---END---|$)/, '\n**Draft summary:**\n$1\n').trim()))}
         ${part(m.content) ? `<div class="pa-ai-use"><button class="btn btn-sm btn-gold" data-use="${i}">${icon('award')} Use in client summary</button><button class="btn btn-sm" data-cp="${i}">${icon('file')} Copy</button></div>` : ''}</div>`;
     const draw = () => {
-      log.innerHTML = msgs.length ? msgs.map(bubble).join('') : `<div class="pa-ai-hi">Hi! I can read this assessment's answers and results.<br><br>• Ask me <b>what to ask the client</b> next.<br>• Type <b>what the client told you</b> in the meeting and I'll add it.<br>• Ask me to <b>draft the client summary</b>, then send it to the Client summary with one click.</div>`;
+      log.innerHTML = msgs.length ? msgs.map(bubble).join('') : `<div class="pa-ai-hi">Hi! I can interview with you and fill this assessment.<br><br>${editable ? '• Press <b>Start interview</b>: I ask the most important intake questions first, you type what the client says, and I fill in the answers and ask what comes next.<br>' : ''}• Ask me <b>what to ask the client</b> next.<br>• Type <b>what the client told you</b> in the meeting and I'll add it.<br>• Ask me to <b>draft the client summary</b>, then send it to the Client summary with one click.</div>`;
       log.scrollTop = log.scrollHeight;
     };
     let busy = false;
@@ -235,13 +250,16 @@ export async function render(el, [id], { setTitle }) {
       const last = log.lastElementChild; last.innerHTML = '<i class="dk-muted">Thinking…</i>';
       try {
         refreshSum(); await (saving || flush());
-        const t = await streamFn('ai-assist', { pathway_id: id, messages: msgs.slice(0, -1) }, (s) => { last.innerHTML = md(fill(s)); log.scrollTop = log.scrollHeight; });
+        const t = await streamFn('ai-assist', { pathway_id: id, messages: msgs.slice(0, -1), questions: tool && editable ? tool.getQuestions() : undefined }, (s) => { last.innerHTML = md(fill(noAns(s))); log.scrollTop = log.scrollHeight; });
         msgs[msgs.length - 1].content = t;
+        msgs[msgs.length - 1].filled = applyAnswers(t);
       } catch (e) { msgs.splice(-2); fail(e); $('#aiIn').value = q; }
       busy = false; $('#aiGo').disabled = false; keep(); draw();
     }
     const open = (on) => { $('#aiPane').hidden = !on; $('#aiFab').hidden = on; if (on) { draw(); $('#aiIn').focus(); } };
     $('#aiFab').onclick = () => open(true);
+    // A fresh assessment: open the interview by itself
+    if (editable && !msgs.length && Object.keys(a.answers || {}).length < 3) setTimeout(() => { if (box.isConnected && $('#aiPane').hidden) open(true); }, 900);
     $('#aiX').onclick = () => open(false);
     $('#aiClear').onclick = () => { msgs = []; keep(); draw(); };
     $('#aiGo').onclick = () => send($('#aiIn').value);
@@ -279,5 +297,6 @@ const AI_CSS = `<style>
 .pa-ai-a{background:#fff;border:1px solid #EFE6D3;border-radius:12px 12px 12px 2px;padding:8px 12px;font-size:13.5px;line-height:1.5}.pa-ai-a p{margin:5px 0}.pa-ai-a ul,.pa-ai-a ol{margin:4px 0 4px 18px}.pa-ai-a h4{margin:8px 0 2px;color:#0B2A5C}
 .pa-ai-hi{background:#FFF8E6;border:1px dashed #E2AE45;border-radius:12px;padding:12px;font-size:13.5px;line-height:1.5}
 .pa-ai-use{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.pa-ai-q{display:flex;gap:6px;flex-wrap:wrap}
+.pa-ai-fill{background:#ECFDF3;border:1px solid #ABEFC6;border-radius:10px;padding:6px 10px;margin-bottom:6px;color:#067647;font-size:12.5px}.pa-ai-fill svg{width:14px;height:14px;vertical-align:-2px}.pa-ai-fill ul{margin:2px 0 0 16px;color:#1C2333}
 .pa-ai-in{display:flex;gap:6px;align-items:flex-end}.pa-ai-in textarea{flex:1;resize:vertical;min-height:58px}.pa-ai-in .btn svg{width:16px;height:16px}
 </style>`;

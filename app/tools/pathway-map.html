@@ -1281,7 +1281,7 @@ function init(){
   update({intake:true});
 }
 window.addEventListener("beforeprint",()=>renderSummary());
-window.PathwayMap={getState,setState,getFacts:()=>summaryData().facts,getResult:()=>({ranked:RES.paths.map(o=>({id:o.p.id,name:o.p.name,group:GROUPS[o.p.group],tier:o.tier,score:o.score,blurb:o.p.blurb,why:o.r.why,risks:o.r.risks,need:o.r.need,next:o.r.next,watch:o.r.watch,block:o.r.blockMsg,refs:(o.p.refs||[]).filter(Boolean).map(r=>({short:r.short,title:r.title||r.short,cite:r.cite||"",url:r.url}))})),flags:RES.flags.map(f=>({sev:f.sev,t:f.t,why:f.why}))}),reset:resetAll};
+window.PathwayMap={getQuestions:()=>Q.filter(q=>!q.show||q.show(S.A)).map(q=>({id:q.id,sec:q.sec,type:q.t,q:q.q,help:q.h||"",options:q.o?q.o.map(o=>o[0]+"="+o[1]):undefined,answer:S.A[q.id]??null})),getState,setState,getFacts:()=>summaryData().facts,getResult:()=>({ranked:RES.paths.map(o=>({id:o.p.id,name:o.p.name,group:GROUPS[o.p.group],tier:o.tier,score:o.score,blurb:o.p.blurb,why:o.r.why,risks:o.r.risks,need:o.r.need,next:o.r.next,watch:o.r.watch,block:o.r.blockMsg,refs:(o.p.refs||[]).filter(Boolean).map(r=>({short:r.short,title:r.title||r.short,cite:r.cite||"",url:r.url}))})),flags:RES.flags.map(f=>({sev:f.sev,t:f.t,why:f.why}))}),reset:resetAll};
 init();
 </script>
 </body>
