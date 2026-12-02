@@ -50,7 +50,10 @@ const STEPS = [
     act: canDraftAgreements() && ['Generate agreement', async (c) => (await import('./views/agreements.js')).newAgreement({ contactId: c.id })],
     reasons: ['Client did not retain', 'Limited help under the consultation agreement', 'Pro bono', 'Covered by an existing retainer'] },
   { k: 'payment', label: 'Payment', tab: 'billing', show: () => can('finance.view'),
-    state: (d) => {
+    state: (d, c) => {
+      const free = (c.journey_skips || {}).payment, pb = d.agr.find((x) => x.fee === 'pro_bono');
+      if (free?.free) return { done: true, text: `Free · ${free.reason}` };
+      if (pb) return { done: true, text: `Pro bono (${pb.type === 'consultation' ? 'consultation' : 'retainer'} agreement)` };
       const t = first(d.trust.map((x) => ({ ...x, at: x.txn_date })), (x) => x.type === 'deposit');
       const paid = first(d.inv.map((x) => ({ ...x, at: x.issue_date })), (x) => x.status === 'paid');
       if (t) return { done: true, text: `Retainer into trust · ${fmtDate(t.txn_date)}` };
@@ -93,7 +96,7 @@ async function load(id) {
   const [intake, appts, agr, pa, inv, trust, cases, docs, letters] = await Promise.all([
     can('intake.view') ? q(db.from('intake_submissions').select('created_at, source').eq('contact_id', id)) : [],
     q(db.from('appointments').select('kind, starts_at, created_by, created_at').eq('contact_id', id)),
-    q(db.from('agreements').select('type, status, client_signed_at, created_at').eq('contact_id', id).neq('status', 'void')),
+    q(db.from('agreements').select('type, status, client_signed_at, created_at, fee:data->>fee_basis').eq('contact_id', id).neq('status', 'void')),
     can('pathway.view') ? q(db.from('pathway_assessments').select('status, finalized_at, updated_at').eq('contact_id', id)) : [],
     can('finance.view') ? q(db.from('invoices').select('status, issue_date').eq('contact_id', id)) : [],
     can('finance.view') ? q(db.from('trust_transactions').select('type, txn_date').eq('contact_id', id)) : [],
@@ -120,17 +123,19 @@ export async function journeyBar(box, c, { openTab }) {
   const edit = can('crm.edit');
   box.innerHTML = `${CSS}<div class="jr"><div class="jr-h"><b>${icon('route')} Client journey</b><span class="jr-n">${done} of ${steps.length} steps</span><div class="grow"></div>
       ${next ? `<span class="jr-next">Next: <b>${esc(next.label)}</b></span>${next.act && next.st === 'next' ? `<button class="btn btn-sm btn-gold" data-act="${next.k}">${esc(next.act[0])}</button>` : `<button class="btn btn-sm" data-open="${next.k}">Open</button>`}
+        ${next.k === 'payment' && edit ? '<button class="btn btn-sm" data-free>Free / pro bono</button>' : ''}
 ` : `<span class="jr-next ok">${icon('check')} Every step is done</span>`}
       ${edit && steps.some((s) => s.st !== 'done' && s.st !== 'skip') ? `<button class="btn btn-sm btn-ghost" data-skip="${next && next.st === 'next' ? next.k : ''}" title="Mark a step as not needed for this client, with a reason">Skip a step…</button>` : ''}</div>
     <ol class="jr-steps">${steps.map((s, i) => `<li class="jr-s ${s.st}" data-open="${s.k}" tabindex="0" title="${esc(s.text)}${s.st === 'skip' && skips[s.k].note ? ' · ' + esc(skips[s.k].note) : ''}">
       <span class="jr-dot">${s.st === 'done' ? icon('check') : s.st === 'skip' ? '–' : i + 1}</span><b>${esc(s.label)}</b><small>${esc(s.text)}</small></li>`).join('')}</ol></div>`;
   const step = (k) => steps.find((s) => s.k === k), again = () => journeyBar(box, c, { openTab });
   box.onclick = async (e) => {
+    if (e.target.closest('[data-free]')) return markFree(c, again);
     const a = e.target.closest('[data-act]'), sk = e.target.closest('[data-skip]'), o = e.target.closest('[data-open]');
     try {
       if (a) return await step(a.dataset.act).act[1](c);
       if (sk) return skipStep(steps.filter((x) => x.st !== 'done' && x.st !== 'skip'), sk.dataset.skip, c, again);
-      if (o) { const s = step(o.dataset.open); if (s.st === 'skip') return showSkip(s, c, again); openTab(s.tab); }
+      if (o) { const s = step(o.dataset.open); if (s.st === 'skip' || (c.journey_skips || {})[s.k]?.free) return showSkip(s, c, again); openTab(s.tab); }
     } catch (err) { fail(err); }
   };
   box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('[data-open]')) e.target.click(); };
@@ -143,14 +148,27 @@ async function saveSkip(s, c, val, note, done) {
   if (error) throw error;
   c.journey_skips = skips;
   await db.from('activities').insert({ type: 'note', contact_id: c.id, author_id: state.profile.id, body: note });
-  toast(val ? `“${s.label}” skipped` : `“${s.label}” is back on the list`); done();
+  toast(val ? (val.free ? 'Marked as no fee' : `“${s.label}” skipped`) : `“${s.label}” is back on the list`); done();
 }
 
 /** A skipped step: why, by whom, and undo. */
 function showSkip(s, c, done) {
   const cur = c.journey_skips[s.k];
-  modal({ title: `Skipped: ${s.label}`, body: `<p><b>Reason:</b> ${esc(cur.reason)}</p>${cur.note ? `<p><b>Note:</b> ${esc(cur.note)}</p>` : ''}<p class="dk-muted">By ${esc(staffName(cur.by))} on ${fmtDate(cur.at)}.</p>`,
+  modal({ title: `${cur.free ? 'No fee' : 'Skipped'}: ${s.label}`, body: `<p><b>Reason:</b> ${esc(cur.reason)}</p>${cur.note ? `<p><b>Note:</b> ${esc(cur.note)}</p>` : ''}<p class="dk-muted">By ${esc(staffName(cur.by))} on ${fmtDate(cur.at)}.</p>`,
     actions: [{ label: 'Close' }, ...(can('crm.edit') ? [{ label: 'Undo skip', cls: 'btn-primary', onClick: () => saveSkip(s, c, null, `Client journey: “${s.label}” is no longer skipped.`, done) }] : [])] });
+}
+
+/** No fee for this client (pro bono, free consultation, fee waived): closes the Payment step. */
+export function markFree(c, done) {
+  const s = STEPS.find((x) => x.k === 'payment');
+  modal({ title: 'No fee for this client',
+    body: `<p class="dk-muted" style="margin-top:0">Closes the Payment step. The reason is kept on the file and in the activity history; you can undo it by clicking the Payment step.</p>
+      <div class="field"><label>Why</label><select class="input" id="fr">${['Pro bono', 'Free consultation', 'Fee waived', 'Family member, no fee'].map((r) => `<option>${r}</option>`).join('')}</select></div>
+      <div class="field"><label>Note <span class="dk-muted">(optional)</span></label><textarea class="input" id="fn" rows="3" placeholder="e.g. Pro bono for a family member; consultation only."></textarea></div>`,
+    actions: [{ label: 'Cancel' }, { label: 'Save', cls: 'btn-primary', onClick: async (m) => {
+      const r = m.querySelector('#fr').value, note = m.querySelector('#fn').value.trim();
+      await saveSkip(s, c, { reason: r, note, free: true, by: state.profile.id, at: new Date().toISOString() }, `Client journey: no fee for this client (${r})${note ? `. ${note}` : ''}`, done);
+    } }] });
 }
 
 /** Skip a step that doesn't apply to this client, with a reason from the list or typed. */

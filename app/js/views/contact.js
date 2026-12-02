@@ -243,6 +243,7 @@ export async function render(el, [id], { setTitle }) {
       db.from('trust_transactions').select('*').eq('contact_id', id).order('txn_date', { ascending: false })]);
     const mg = can('finance.manage');
     body.innerHTML = `${mg ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px">
+        ${edit ? `<button class="btn btn-sm" id="free" title="Pro bono, free consultation or fee waived: closes the Payment step">${icon('heart')} Free / pro bono</button>` : ''}
         <button class="btn btn-sm" id="tdep">${icon('lock')} Retainer into trust</button><button class="btn btn-sm" id="rp">${icon('check')} Receive payment</button>
         <button class="btn btn-primary btn-sm" id="ni">${icon('plus')} New invoice</button></div>` : ''}
       <div id="quotesBox"></div>
@@ -255,6 +256,7 @@ export async function render(el, [id], { setTitle }) {
     body.querySelector('#ni')?.addEventListener('click', () => newInvoice(id));
     body.querySelector('#rp')?.addEventListener('click', () => receivePayment(id));
     body.querySelector('#tdep')?.addEventListener('click', () => trustTxn('deposit', id));
+    body.querySelector('#free')?.addEventListener('click', async () => (await import('../journey.js')).markFree(c, rerender));
   }
   async function tasksTab() {
     const { data } = await db.from('tasks').select('*').eq('contact_id', id).order('done').order('due_date', { nullsFirst: false });
