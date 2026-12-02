@@ -2,6 +2,7 @@
 // meeting and the confirmation emails. Staff choose to email the client the pay link (as on the website), or skip the payment
 // with a reason (pro bono, paid another way, existing client…), which is kept on the appointment and the client's file.
 import { db, state, esc, icon, toast, fail, callFn, modal } from './core.js';
+import { ZONES, pickedZones, timeIn, awake } from './tz.js';
 
 const REASONS = ['Pro bono / no fee', 'Paid by e-transfer', 'Paid in cash', 'Paid by cheque', 'Existing client (covered by the retainer)', 'Free follow-up', 'Other'];
 const TZ = 'America/Edmonton';
@@ -18,7 +19,8 @@ export async function bookConsultation({ contact = null, done } = {}) {
       <div class="field"><label>Client</label><div id="bkWho"></div></div>
       <div class="row-2"><div class="field"><label>Consultation</label><select class="input" id="bkSvc">${services.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} · ${s.minutes} min${Number(s.price) > 0 ? ` · $${Number(s.price).toFixed(2)}` : ' · free'}</option>`).join('')}</select></div>
         <div class="field"><label>From</label><input class="input" type="date" id="bkFrom" value="${new Date().toLocaleDateString('en-CA', { timeZone: TZ })}"></div></div>
-      <div class="field"><label>Time <small class="dk-muted">(Alberta time)</small></label><div id="bkSlots" class="dk-muted">Loading open times…</div></div>
+      <div class="field"><label class="row" style="gap:8px;justify-content:space-between">Time <small class="dk-muted">(Alberta time)</small>
+        <span class="row" style="gap:6px;margin-left:auto">${icon('globe')}<select class="input" id="bkTz" style="width:auto;padding:4px 8px;font-size:12.5px"><option value="">Client's time: not shown</option>${ZONES.map(([z, l]) => `<option value="${z}" ${z === pickedZones()[0] ? 'selected' : ''}>Client in ${esc(l)}</option>`).join('')}</select></span></label><div id="bkSlots" class="dk-muted">Loading open times…</div></div>
       <div class="row-2"><label class="row" style="gap:8px"><input type="checkbox" id="bkCa" checked> Client is in Canada (GST applies)</label></div>
       <div class="field"><label>Note for the meeting <small class="dk-muted">(optional)</small></label><input class="input" id="bkNote" placeholder="e.g. Spousal sponsorship question, speaks Tigrinya"></div>
       <div class="field"><label>Payment</label>
@@ -43,17 +45,22 @@ export async function bookConsultation({ contact = null, done } = {}) {
     }, 250); });
   };
   who();
+  let slots = [];
+  // Each open time in Alberta time, with the client's own time under it when a place is picked (faded at night there).
+  const drawSlots = () => {
+    const tz = $('#bkTz').value, by = {}; slots.forEach((s) => (by[fmtDay(s)] = by[fmtDay(s)] || []).push(s));
+    $('#bkSlots').innerHTML = Object.keys(by).length ? Object.entries(by).slice(0, 10).map(([d, list]) => `<div style="margin-bottom:8px"><b style="font-size:12.5px;color:#0B2A5C">${d}</b><div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${list.map((s) => `<button type="button" class="btn btn-sm ${s === slot ? 'btn-gold' : ''}" data-s="${s}" style="${tz ? 'flex-direction:column;line-height:1.2;padding:4px 10px' : ''}${tz && !awake(new Date(s), tz) ? ';opacity:.55' : ''}">${fmtTime(s)}${tz ? `<small style="font-size:10.5px;font-weight:400">${timeIn(new Date(s), tz)} theirs</small>` : ''}</button>`).join('')}</div></div>`).join('')
+      : 'No open times in the next 14 days. Choose a later date.';
+    $('#bkSlots').querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { slot = b.dataset.s; $('#bkSlots').querySelectorAll('[data-s]').forEach((x) => x.classList.toggle('btn-gold', x === b)); }));
+  };
   const loadSlots = async () => {
     slot = null; $('#bkSlots').innerHTML = 'Loading open times…';
     try {
-      const r = await callFn('booking', { action: 'slots', serviceId: $('#bkSvc').value, from: $('#bkFrom').value, days: 14 });
-      const by = {}; (r.slots || []).forEach((s) => (by[fmtDay(s)] = by[fmtDay(s)] || []).push(s));
-      $('#bkSlots').innerHTML = Object.keys(by).length ? Object.entries(by).slice(0, 10).map(([d, list]) => `<div style="margin-bottom:8px"><b style="font-size:12.5px;color:#0B2A5C">${d}</b><div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">${list.map((s) => `<button type="button" class="btn btn-sm" data-s="${s}">${fmtTime(s)}</button>`).join('')}</div></div>`).join('')
-        : 'No open times in the next 14 days. Choose a later date.';
-      $('#bkSlots').querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { slot = b.dataset.s; $('#bkSlots').querySelectorAll('[data-s]').forEach((x) => x.classList.toggle('btn-gold', x === b)); }));
+      slots = (await callFn('booking', { action: 'slots', serviceId: $('#bkSvc').value, from: $('#bkFrom').value, days: 14 })).slots || [];
+      drawSlots();
     } catch (e) { $('#bkSlots').innerHTML = `<span style="color:#B42318">${esc(e.message)}</span>`; }
   };
-  $('#bkSvc').onchange = loadSlots; $('#bkFrom').onchange = loadSlots; loadSlots();
+  $('#bkSvc').onchange = loadSlots; $('#bkFrom').onchange = loadSlots; $('#bkTz').onchange = drawSlots; loadSlots();
   m.querySelectorAll('[name="bkPay"]').forEach((r) => (r.onchange = () => { $('#bkSkip').hidden = m.querySelector('[name="bkPay"]:checked').value !== 'skip'; }));
 
   async function book() {

@@ -3,6 +3,7 @@
 import { db, state, can, esc, icon, toast, fail, callFn, modal } from '../core.js';
 import { peoplePicker } from '../people-picker.js';
 import { contactsList, exportRange, fetchAll } from '../fin.js';
+import { ZONES, zoneName, pickedZones, savePicked, wallToDate, abToDate, wallIn, timeIn, awake } from '../tz.js';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const HOUR_PX = 48;
@@ -26,6 +27,7 @@ export async function render(el) {
   el.innerHTML = `<div class="cal-bar">
       <button class="btn btn-sm" id="today">Today</button><button class="btn btn-sm btn-ghost" id="prev" aria-label="Previous">‹</button><button class="btn btn-sm btn-ghost" id="next" aria-label="Next">›</button>
       <h2 id="calTitle"></h2><div class="grow"></div>
+      <button class="btn btn-sm" id="tzBtn" title="Show other time zones next to Alberta time">${icon('globe')} <span id="tzLbl"></span></button>
       <select class="input" id="box" style="width:auto">${boxes.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select>
       <div class="seg" id="views">${[['day', 'Day'], ['week', 'Week'], ['month', 'Month']].map(([k, l]) => `<button data-v="${k}">${l}</button>`).join('')}</div>
       ${can('crm.view') ? `<button class="btn" id="dlAppts">${icon('file')} Download bookings</button>` : ''}
@@ -71,6 +73,19 @@ export async function render(el) {
   const onDay = (d) => { const k = ymd(d); return events.filter((x) => (x.isAllDay ? String(x.start).slice(0, 10) <= k && String(x.end).slice(0, 10) > k : String(x.start).slice(0, 10) === k)); };
   const chipCls = (x) => (x.isOnlineMeeting ? 'teams' : x.showAs === 'free' ? 'free' : '');
 
+  let zones = pickedZones();
+  const tzLabel = () => { el.querySelector('#tzLbl').textContent = zones.length ? zones.map(zoneName).join(' · ') : 'Time zones'; };
+  tzLabel();
+  el.querySelector('#tzBtn').onclick = () => modal({ title: 'Time zones', body: `<p class="dk-muted" style="margin-top:0">Your calendar stays in Alberta time. The places you tick get their own hour column beside it, and events show their time there too. Faded hours are night time (before 8 AM or after 9 PM) in that place.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px 14px">${ZONES.map(([z, l]) => `<label class="row" style="gap:8px"><input type="checkbox" value="${z}" ${zones.includes(z) ? 'checked' : ''}> ${esc(l)} <small class="dk-muted">${timeIn(new Date(), z)}</small></label>`).join('')}</div>
+      <p class="dk-muted" style="font-size:12px">Up to 3 at a time. Now in Alberta: ${timeIn(new Date(), 'America/Edmonton')}.</p>`,
+    actions: [{ label: 'Cancel' }, { label: 'Show', cls: 'btn-gold', onClick: (m) => {
+      const list = [...m.querySelectorAll('input:checked')].map((i) => i.value);
+      if (list.length > 3) throw new Error('Pick up to 3 places.');
+      zones = list; savePicked(zones); tzLabel(); load();
+    } }] });
+  const tzLines = (x) => zones.length && !x.isAllDay ? zones.map((z) => `<b>${esc(zoneName(z))}</b> ${timeIn(abToDate(x.start), z)} – ${timeIn(abToDate(x.end), z)}`).join(' · ') : '';
+
   function drawGrid(start, n) {
     const days = [...Array(n)].map((_, i) => addDays(start, i)), todayK = ymd(new Date());
     const cols = days.map((d) => {
@@ -84,9 +99,12 @@ export async function render(el) {
             <b>${esc(x.subject)}</b><small>${hm(x.start)}${x.isOnlineMeeting ? ' · Teams' : x.location ? ' · ' + esc(x.location) : ''}</small></button>`; }).join('')}</div>`;
     }).join('');
     const allDay = days.map((d) => `<div class="cal-allday">${onDay(d).filter((x) => x.isAllDay).map((x) => `<button class="cal-chip ${chipCls(x)}" data-ev="${esc(x.id)}">${esc(x.subject)}</button>`).join('')}</div>`).join('');
-    el.querySelector('#cal').innerHTML = `<div class="cal-head" style="grid-template-columns:56px repeat(${n},1fr)"><div></div>${days.map((d) => `<div class="${ymd(d) === todayK ? 'today' : ''}"><small>${DAYS[d.getDay()]}</small><b>${d.getDate()}</b></div>`).join('')}</div>
-      <div class="cal-head allday" style="grid-template-columns:56px repeat(${n},1fr)"><div><small>All day</small></div>${allDay}</div>
-      <div class="cal-scroll" id="calScroll"><div class="cal-body" style="grid-template-columns:56px repeat(${n},1fr)">
+    // Extra hour columns: each Alberta hour of the first day shown, as the time in that place.
+    const lead = zones.map(() => '68px ').join(''), cols0 = `${lead}56px repeat(${n},1fr)`, day0 = ymd(days[0]);
+    const tzCols = zones.map((z) => `<div class="cal-hours tz">${[...Array(24)].map((_, h) => { if (h === 0) return '<div></div>'; const d = wallToDate(day0, `${pad(h)}:00`); return `<div class="${awake(d, z) ? '' : 'tz-n'}">${timeIn(d, z, { rel: n > 1 })}</div>`; }).join('')}</div>`).join('');
+    el.querySelector('#cal').innerHTML = `<div class="cal-head" style="grid-template-columns:${cols0}">${zones.map((z) => `<div class="tz-h"><small>${esc(zoneName(z))}</small></div>`).join('')}<div>${zones.length ? '<small>Alberta</small>' : ''}</div>${days.map((d) => `<div class="${ymd(d) === todayK ? 'today' : ''}"><small>${DAYS[d.getDay()]}</small><b>${d.getDate()}</b></div>`).join('')}</div>
+      <div class="cal-head allday" style="grid-template-columns:${cols0}">${zones.map(() => '<div></div>').join('')}<div><small>All day</small></div>${allDay}</div>
+      <div class="cal-scroll" id="calScroll"><div class="cal-body" style="grid-template-columns:${cols0}">${tzCols}
         <div class="cal-hours">${[...Array(24)].map((_, h) => `<div>${h === 0 ? '' : new Date(2000, 0, 1, h).toLocaleTimeString('en-CA', { hour: 'numeric' })}</div>`).join('')}</div>${cols}</div></div>`;
     el.querySelector('#calScroll').scrollTop = 7.5 * HOUR_PX;
     el.querySelectorAll('.cal-slot').forEach((s) => (s.onclick = () => { const d = s.parentElement.dataset.day, h = pad(s.dataset.h); editEvent({ start: `${d}T${h}:00`, end: `${d}T${pad(+s.dataset.h + 1 > 23 ? 23 : +s.dataset.h + 1)}:${+s.dataset.h + 1 > 23 ? '59' : '00'}` }); }));
@@ -112,6 +130,7 @@ export async function render(el) {
     modal({
       title: x.subject,
       body: `<div class="ev-detail"><p>${icon('clock')} <b>${x.isAllDay ? 'All day' : `${parse(x.start).toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' })}, ${hm(x.start)} – ${hm(x.end)}`}</b> <small class="dk-muted">(Alberta time)</small></p>
+        ${tzLines(x) ? `<p class="dk-muted" style="font-size:13px;margin-top:-4px">${icon('globe')} ${tzLines(x)}</p>` : ''}
         ${x.location ? `<p>${icon('globe')} ${esc(x.location)}</p>` : ''}
         ${x.joinUrl ? `<p><a class="btn btn-primary" href="${esc(x.joinUrl)}" target="_blank" rel="noopener">${icon('video')} Join Microsoft Teams meeting</a></p>` : ''}
         ${x.attendees.length ? `<p class="dk-muted" style="margin-top:8px">Attendees</p><ul class="ev-att">${x.attendees.map((a) => `<li>${esc(a.name || a.email)} <small>${esc(a.email || '')}</small> <span class="pill ${a.response === 'accepted' ? 'p-green' : a.response === 'declined' ? 'p-red' : a.response === 'tentativelyAccepted' ? 'p-amber' : 'p-grey'}">${esc({ accepted: 'Accepted', declined: 'Declined', tentativelyAccepted: 'Tentative', none: 'No response', notResponded: 'No response', organizer: 'Organizer' }[a.response] || 'Invited')}</span></li>`).join('')}</ul>` : ''}
@@ -145,6 +164,12 @@ export async function render(el) {
             <div class="field"><label>Start</label><input class="input" type="time" id="s" step="300" value="${d.slice(11, 16)}"></div>
             <span class="ev-arrow">→</span>
             <div class="field"><label>End</label><input class="input" type="time" id="e" step="300" value="${e.slice(11, 16)}"></div></div>
+          <div class="ev-tz" id="tzL"></div>
+          <details class="ev-tzset"><summary>${icon('globe')} Set the time by the client's time</summary>
+            <div class="ev-when" style="margin-top:8px"><div class="field"><label>Client is in</label><select class="input" id="czZ">${ZONES.map(([z, l]) => `<option value="${z}" ${z === (zones[0] || 'America/Toronto') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+              <div class="field"><label>Their date</label><input class="input" type="date" id="czD"></div>
+              <div class="field"><label>Their time</label><input class="input" type="time" id="czT" step="300"></div>
+              <button type="button" class="btn btn-sm" id="czGo" style="align-self:end;margin-bottom:12px">Use this time</button></div></details>
           <div class="ev-chips" id="dur">${DUR.map(([n, l]) => `<button type="button" data-m="${n}">${l}</button>`).join('')}</div>
           <div class="ev-toggles"><label class="ev-sw"><input type="checkbox" id="ad" ${x.isAllDay ? 'checked' : ''}><span></span> All day</label>
             <label class="ev-sw"><input type="checkbox" id="tm" ${x.id ? (x.isOnlineMeeting ? 'checked' : '') : 'checked'}><span></span> ${icon('video')} Microsoft Teams meeting</label></div></div>
@@ -169,12 +194,22 @@ export async function render(el) {
             $('#tm').checked ? 'Teams' : $('#lo').value.trim(), picker ? `${picker.emails().length} invited` : ''].filter(Boolean).join(' · ');
           m.querySelectorAll('#dur button').forEach((b) => b.classList.toggle('on', !all && +b.dataset.m === len));
           $('#tmNote').hidden = !$('#tm').checked;
+          const at = !all && day && $('#s').value ? wallToDate(day, $('#s').value) : null, till = at && $('#e').value ? wallToDate(day, $('#e').value) : null;
+          const show = [...new Set([...zones, $('#czZ').value])];
+          $('#tzL').innerHTML = at ? show.map((z) => `<span class="${awake(at, z) ? '' : 'tz-n'}"><b>${esc(zoneName(z))}</b> ${timeIn(at, z, { full: true })}${till ? ' – ' + timeIn(till, z, { full: true }) : ''}</span>`).join('') : '';
+        };
+        $('#czZ').onchange = () => sum();
+        $('#czGo').onclick = () => {
+          if (!$('#czD').value || !$('#czT').value) return toast('Enter the client\'s date and time first.');
+          const at = wallToDate($('#czD').value, $('#czT').value, $('#czZ').value), ab = wallIn(at, 'America/Edmonton');
+          $('#ad').checked = false; sync(); $('#d').value = ab.ymd; $('#s').value = `${pad(ab.h)}:${pad(ab.m)}`; $('#e').value = toT(toMin($('#s').value) + len0); sum();
         };
         let len0 = Math.max(15, toMin($('#e').value) - toMin($('#s').value) || 60);
         $('#s').addEventListener('change', () => { $('#e').value = toT(toMin($('#s').value) + len0); sum(); });
         $('#e').addEventListener('change', () => { const l = toMin($('#e').value) - toMin($('#s').value); if (l > 0) len0 = l; sum(); });
         $('#dur').onclick = (ev) => { const b = ev.target.closest('[data-m]'); if (!b) return; len0 = +b.dataset.m; $('#ad').checked = false; sync(); $('#e').value = toT(toMin($('#s').value) + len0); sum(); };
-        ['#t', '#d', '#lo', '#tm'].forEach((q) => $(q).addEventListener('input', sum));
+        { const a0 = wallIn(wallToDate(d.slice(0, 10), d.slice(11, 16) || '09:00'), $('#czZ').value); $('#czD').value = a0.ymd; $('#czT').value = `${pad(a0.h)}:${pad(a0.m)}`; }
+        ['#t', '#d', '#lo', '#tm', '#s', '#e'].forEach((q) => $(q).addEventListener('input', sum));
         $('#tm').addEventListener('change', sum);
         const sync = () => { const a = $('#ad').checked; $('#s').disabled = a; $('#e').disabled = a; m.querySelector('.ev-when').classList.toggle('off', a); };
         $('#ad').onchange = () => { sync(); sum(); }; sync();
