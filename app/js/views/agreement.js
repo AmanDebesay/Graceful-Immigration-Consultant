@@ -276,8 +276,8 @@ async function editor(el, a, setTitle) {
     ? `<textarea class="input" data-k="${k}" ${extra}>${esc(d[k] ?? '')}</textarea>` : `<input class="input" type="${type}" data-k="${k}" value="${esc(d[k] ?? '')}" ${extra}>`}</div>`;
   const sec = (title, inner, open = false, id = '') => `<details class="agr-sec" ${id ? `id="${id}"` : ''} ${open ? 'open' : ''}><summary>${title}</summary><div class="agr-sec-b">${inner}</div></details>`;
   const free = () => d.fee_basis === 'pro_bono';
-  const feeArr = sec('Fee arrangement', `<div class="row-2"><div class="field"><label>Paying or pro bono</label><select class="input" data-k="fee_basis">
-      <option value="paid" ${free() ? '' : 'selected'}>Paying client — professional fees apply</option><option value="pro_bono" ${free() ? 'selected' : ''}>Pro bono — no professional fees</option></select></div>
+  const feeArr = sec('Fee arrangement (fees and billing section): paying or no fee', `<div class="row-2"><div class="field"><label>Does the client pay professional fees?</label><select class="input" data-k="fee_basis">
+      <option value="paid" ${free() ? '' : 'selected'}>Yes: paying client, professional fees apply</option><option value="pro_bono" ${free() ? 'selected' : ''}>No fee: pro bono, nothing is charged</option></select></div>
     <div class="field pb-only" ${free() ? '' : 'hidden'}><label>Why pro bono</label><select class="input" data-k="pro_bono_reason">
       ${Object.entries(PRO_BONO_REASON).map(([k, l]) => `<option value="${k}" ${(d.pro_bono_reason || 'family') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
     <div class="pb-only" ${free() ? '' : 'hidden'}><div class="row-2">${f('relationship', 'Relationship to you (family/friend, e.g. “cousin”, “friend for 10 years”)')}${f('pro_bono_note', 'Reason in your words (used for “Other reason”)')}</div>
