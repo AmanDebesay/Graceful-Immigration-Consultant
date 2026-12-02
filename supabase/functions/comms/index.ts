@@ -170,7 +170,7 @@ Deno.serve(async (req) => {
             const w = (v: unknown) => (Array.isArray(v) ? v : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10);
             const f = s("folder", 400);
             if (!f) return json(req, { error: "Choose a folder." }, 400);
-            return json(req, { moved: await MX.fileExisting(box, f, w(body.from), w(body.subject)) });
+            return json(req, { moved: await MX.fileExisting(box, f, w(body.from), w(body.subject), w(body.header), (Array.isArray(body.skip) ? body.skip : []).map((x) => String(x)).slice(0, 30)) });
           }
           case "empty": {
             const f = s("folder", 400);
@@ -217,10 +217,11 @@ Deno.serve(async (req) => {
           case "rule_save": {
             const r = (body.rule ?? {}) as Record<string, unknown>, words = (v: unknown) => String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 10);
             if (!String(r.name ?? "").trim()) return json(req, { error: "Name the rule." }, 400);
-            const from = words(r.from), subject = words(r.subject), bodyW = words(r.body);
-            if (!from.length && !subject.length && !bodyW.length) return json(req, { error: "Add at least one condition." }, 400);
+            const from = words(r.from), subject = words(r.subject), bodyW = words(r.body), header = words(r.header);
+            if (!from.length && !subject.length && !bodyW.length && !header.length) return json(req, { error: "Add at least one condition." }, 400);
             if (!r.moveTo && !r.markRead && !r.importance && !r.category && !r.del) return json(req, { error: "Choose what the rule should do." }, 400);
-            await MX.saveRule(box, { id: r.id ? String(r.id) : undefined, name: String(r.name).trim().slice(0, 100), enabled: r.enabled !== false, from, subject, body: bodyW,
+            await MX.saveRule(box, { id: r.id ? String(r.id) : undefined, name: String(r.name).trim().slice(0, 100), enabled: r.enabled !== false, from, subject, body: bodyW, header,
+              sequence: Number.isInteger(r.sequence) ? Math.max(1, Math.min(999, Number(r.sequence))) : undefined,
               moveTo: r.moveTo ? String(r.moveTo) : undefined, markRead: !!r.markRead, importance: ["low", "normal", "high"].includes(String(r.importance)) ? String(r.importance) : undefined,
               category: r.category ? String(r.category).slice(0, 100) : undefined, del: !!r.del, stop: !!r.stop });
             return json(req, { ok: true });

@@ -147,8 +147,20 @@ export async function sweep(mailbox: string, folder: string, from: string) {
 }
 
 /** Moves Inbox emails whose sender or subject contains any of the words into a folder (up to 200 per word). */
-export async function fileExisting(mailbox: string, folderId: string, from: string[], subject: string[]) {
+export async function fileExisting(mailbox: string, folderId: string, from: string[], subject: string[], header: string[] = [], skip: string[] = []) {
   const ids = new Set<string>();
+  if (header.length) {
+    let url: string | null = `${U(mailbox)}/mailFolders/inbox/messages?$top=100&$select=id,from,internetMessageHeaders`;
+    for (let page = 0; url && page < 10; page++) {
+      const d = await graph(url).catch(() => null);
+      for (const m of (d?.value ?? []) as any[]) {
+        const f = String(m.from?.emailAddress?.address ?? "").toLowerCase();
+        const h = ((m.internetMessageHeaders ?? []) as any[]).map((x) => `${x.name}: ${x.value}`).join("\n").toLowerCase();
+        if (header.some((w) => h.includes(w.toLowerCase())) && !skip.some((w) => f.includes(w.toLowerCase()))) ids.add(m.id);
+      }
+      url = d?.["@odata.nextLink"] ? String(d["@odata.nextLink"]).replace(/^https:\/\/graph\.microsoft\.com\/v1\.0/, "") : null;
+    }
+  }
   const q = [...from.map((w) => `from:${w}`), ...subject.map((w) => `subject:"${w}"`)];
   for (const k of q) {
     const d = await graph(`${U(mailbox)}/mailFolders/inbox/messages?$search=${enc(`"${k.replace(/"/g, '\\"')}"`)}&$top=200&$select=id,from,subject`).catch(() => null);
@@ -246,8 +258,9 @@ export async function rules(mailbox: string) {
   const d = await graph(`${U(mailbox)}/mailFolders/inbox/messageRules`);
   return ((d?.value ?? []) as any[]).sort((a, b) => a.sequence - b.sequence).map((r) => ({ id: r.id, name: r.displayName, enabled: r.isEnabled, conditions: r.conditions ?? {}, actions: r.actions ?? {} }));
 }
-export async function saveRule(mailbox: string, r: { id?: string; name: string; enabled: boolean; from?: string[]; subject?: string[]; body?: string[]; moveTo?: string; markRead?: boolean; importance?: string; category?: string; del?: boolean; stop?: boolean }) {
+export async function saveRule(mailbox: string, r: { id?: string; name: string; enabled: boolean; from?: string[]; subject?: string[]; body?: string[]; header?: string[]; sequence?: number; moveTo?: string; markRead?: boolean; importance?: string; category?: string; del?: boolean; stop?: boolean }) {
   const conditions: Record<string, unknown> = {};
+  if (r.header?.length) conditions.headerContains = r.header;
   if (r.from?.length) conditions.senderContains = r.from;
   if (r.subject?.length) conditions.subjectContains = r.subject;
   if (r.body?.length) conditions.bodyContains = r.body;
@@ -257,7 +270,7 @@ export async function saveRule(mailbox: string, r: { id?: string; name: string; 
   if (r.importance) actions.markImportance = r.importance;
   if (r.category) actions.assignCategories = [r.category];
   if (r.del) actions.delete = true;
-  const body = JSON.stringify({ displayName: r.name, isEnabled: r.enabled, conditions, actions, ...(r.id ? {} : { sequence: 1 }) });
+  const body = JSON.stringify({ displayName: r.name, isEnabled: r.enabled, conditions, actions, ...(r.id ? {} : { sequence: r.sequence ?? 1 }) });
   return r.id ? await graph(`${U(mailbox)}/mailFolders/inbox/messageRules/${enc(r.id)}`, { method: "PATCH", body })
     : await graph(`${U(mailbox)}/mailFolders/inbox/messageRules`, { method: "POST", body });
 }

@@ -857,7 +857,9 @@ export async function render(el) {
     { folder: 'IRCC', on: true, what: 'Everything from IRCC (cic.gc.ca, ircc): portal messages, acknowledgements, requests, decisions.', from: ['cic.gc.ca', 'ircc'], subject: [] },
     { folder: 'IRB', on: false, what: 'Immigration and Refugee Board (irb-cisr.gc.ca): hearings, notices and decisions.', from: ['irb-cisr.gc.ca'], subject: [] },
     { folder: 'CICC', on: false, what: 'Your regulator, the College (college-ic.ca): licence, renewal, notices.', from: ['college-ic.ca'], subject: [] },
+    { folder: 'Newsletters & News', on: true, last: true, what: 'Newsletters, mailing lists and news alerts (any email with an unsubscribe link built in). Runs after the folders above, so IRCC, e-transfers and agreements still go to their own folders.', from: [], subject: [], header: ['List-Unsubscribe'] },
   ];
+  const SKIP = PRESETS.flatMap((p) => p.from);   // senders that belong in another folder, even if they send newsletters
   async function rulesDialog() {
     let rs;
     try { rs = (await mx('rules')).rules; } catch (e) { return fail(e); }
@@ -872,7 +874,7 @@ export async function render(el) {
       body: `<details class="ol-newrule" open style="margin-bottom:12px;border:1px solid #EBD39A;border-radius:12px;padding:10px 12px;background:#FFFBF0"><summary><b>${ic('folder', 14)} Practice folders: set up in one click</b></summary>
           <p class="dk-muted" style="font-size:12.5px;margin:6px 0 8px">Creates the folders in ${esc(addrOf(box))} and Outlook rules that file new emails into them automatically, on every device. Folders and rules that already exist are kept.</p>
           ${PRESETS.map((p, i) => `<label class="row" style="gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" data-pf="${i}" ${p.on ? 'checked' : ''} style="margin-top:3px"><span><b>${esc(p.folder)}</b><br><small class="dk-muted">${esc(p.what)}</small></span></label>`).join('')}
-          <label class="row" style="gap:8px;margin:10px 0 4px"><input type="checkbox" id="pfOld" checked> Also move the matching emails already in the Inbox</label>
+          <label class="row" style="gap:8px;margin:10px 0 4px"><input type="checkbox" id="pfOld" checked> Also move the matching emails already in the Inbox <small class="dk-muted">(newsletters: the latest 1,000 Inbox emails are checked)</small></label>
           <div class="row" style="justify-content:flex-end"><button class="btn btn-gold" id="pfGo">${ic('folder', 14)} Set up folders</button></div></details>
         <div class="ol-rules">${rs.map((r) => `<div class="ol-rulei"><label class="ol-switch sm"><input type="checkbox" data-tog="${esc(r.id)}" ${r.enabled ? 'checked' : ''}><span></span></label><div><b>${esc(r.name)}</b><small>${esc(desc(r))}</small></div><button class="btn btn-sm btn-ghost" data-del="${esc(r.id)}" title="Delete rule">${ic('trash', 14)}</button></div>`).join('') || '<div class="dk-muted" style="padding:12px 0">No rules yet.</div>'}</div>
         <details class="ol-newrule"><summary>${ic('plus', 14)} Add a rule</summary>
@@ -895,8 +897,8 @@ export async function render(el) {
         for (const p of pick) {
           let f = tree.find((x) => !x.wk && (x.name || '').toLowerCase() === p.folder.toLowerCase());
           if (!f) f = (await mx('folder_create', { name: p.folder })).folder;
-          if (!rs.some((r) => r.name === `File: ${p.folder}`)) await mx('rule_save', { rule: { name: `File: ${p.folder}`, from: p.from.join(','), subject: p.subject.join(','), moveTo: f.id, stop: true } });
-          const moved = m.querySelector('#pfOld').checked ? (await mx('file_existing', { folder: f.id, from: p.from, subject: p.subject }).catch(() => ({ moved: 0 }))).moved : 0;
+          if (!rs.some((r) => r.name === `File: ${p.folder}`)) await mx('rule_save', { rule: { name: `File: ${p.folder}`, from: p.from.join(','), subject: p.subject.join(','), header: (p.header || []).join(','), sequence: p.last ? 900 : 10 + PRESETS.indexOf(p), moveTo: f.id, stop: true } });
+          const moved = m.querySelector('#pfOld').checked ? (await mx('file_existing', { folder: f.id, from: p.from, subject: p.subject, header: p.header || [], skip: p.last ? SKIP : [] }).catch(() => ({ moved: 0 }))).moved : 0;
           done.push(`${p.folder}${moved ? ` (${moved} moved)` : ''}`);
         }
         toast(`Set up: ${done.join(', ')}`); mm.close(); loadFolders(); rulesDialog();
