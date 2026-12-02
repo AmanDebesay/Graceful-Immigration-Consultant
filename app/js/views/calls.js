@@ -1,7 +1,7 @@
 // Call Log: every phone / WhatsApp call — who, from which country, what it turned into, and who still needs a call back.
 // Excel-style filters on every column, rename, bulk delete (e.g. repeat calls), and flags for people to watch for.
 // The overview (where calls came from, by hour, by country) is on the Marketing page.
-import { db, state, can, esc, icon, modal, toast, fail, fmtDateTime, confirmBox, SERVICE_LABEL } from '../core.js';
+import { db, state, can, esc, icon, modal, toast, fail, fmtDateTime, confirmBox, SERVICE_LABEL, callFn } from '../core.js';
 import { downloadCsv, downloadXlsx } from '../fin.js';
 import { SOURCES, SOURCE_LABEL, CATEGORIES, CAT_LABEL, CAT_CLS, NOT_LEADS, CHANNELS, STATUSES, phoneKey, fmtPhone, abDate, AB_TZ, countryOf, otherParty } from '../calls-common.js';
 import { loadFlags, matchFlags, flagBadge, flagBanner, flagPerson } from '../flags.js';
@@ -28,6 +28,10 @@ const CSS = `<style>
 .cl-flagrow td{background:rgba(180,35,24,.05)}
 </style>`;
 
+const abIso = (w) => {
+  const g = Date.parse(`${w}:00Z`), p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: AB_TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(g).map((x) => [x.type, x.value]));
+  return new Date(g + (g - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute))).toISOString();
+};
 const PERIODS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All'], ['custom', 'Dates…']];
 const nameOf = (c) => c.caller_name || (c.contacts?.full_name) || '';
 const statusLabel = (c) => (c.direction === 'outbound' ? 'We called' : STATUSES.find(([k]) => k === c.status)?.[1] || c.status);
@@ -46,11 +50,12 @@ export async function render(el, _p, { setTitle } = {}) {
     <div class="seg" id="per">${PERIODS.map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('')}</div>
     <span id="cust" hidden><input class="input" type="date" id="d1" style="width:150px"> – <input class="input" type="date" id="d2" style="width:150px"></span><div class="grow"></div>
     ${can('marketing.view') ? `<a class="btn" href="#/marketing?tab=calls">${icon('trend')} Overview</a>` : ''}
-    <button class="btn btn-gold" id="xl">${icon('file')} Excel</button><button class="btn" id="csv">CSV</button>${edit ? `<button class="btn btn-primary" id="new">${icon('plus')} Log a call</button>` : ''}</div><div id="body"></div>`;
+    ${state.profile?.role === 'owner' ? `<button class="btn" id="shots" title="The AI reads screenshots of your phone's call history">${icon('sparkle')} Import from screenshots</button>` : ''}<button class="btn btn-gold" id="xl">${icon('file')} Excel</button><button class="btn" id="csv">CSV</button>${edit ? `<button class="btn btn-primary" id="new">${icon('plus')} Log a call</button>` : ''}</div><div id="body"></div>`;
   el.querySelector('#tab').onclick = (e) => { const b = e.target.closest('button'); if (b?.dataset.k) { tab = b.dataset.k; draw(); } };
   el.querySelector('#per').onclick = (e) => { const k = e.target.dataset.k; if (!k) return; period = k; quick = 'all'; sel.clear(); if (k === 'custom') { el.querySelector('#d1').value = from; el.querySelector('#d2').value = to; } load(); };
   const onDates = () => { from = el.querySelector('#d1').value || from; to = el.querySelector('#d2').value || to; if (from > to) [from, to] = [to, from]; load(); };
   el.querySelector('#d1').onchange = onDates; el.querySelector('#d2').onchange = onDates;
+  el.querySelector('#shots')?.addEventListener('click', () => importShots().catch(fail));
   el.querySelector('#new')?.addEventListener('click', () => editCall({ direction: 'inbound', channel: 'phone', status: 'answered', source: 'unknown', category: 'unreviewed' }));
 
   // ── Columns: each can be filtered like Excel (tick the values to show) and sorted ──
@@ -108,6 +113,78 @@ export async function render(el, _p, { setTitle } = {}) {
     return list.filter((c) => c.direction === 'inbound' && ['missed', 'voicemail'].includes(c.status) && !c.called_back_at && !NOT_LEADS.includes(c.category)
       && !(later.get(phoneKey(c.from_number)) > +new Date(c.occurred_at)));
   };
+
+  // Screenshots of the phone's call history → the AI lists the calls → the owner ticks which to add.
+  // Calls back (outgoing calls to the same number later) close the missed calls in "Call back" automatically.
+  async function importShots() {
+    const { prepare } = await import('./intake.js');
+    let files = [];
+    const mm = modal({ title: 'Import calls from screenshots', wide: true,
+      body: `<p class="dk-muted" style="margin-top:0">Take screenshots of your phone's call history (Recents) and add them here: drop, choose, or paste with Ctrl+V. Include the outgoing calls too, so the dashboard can see who you already called back. Only you (the owner) can use this.</p>
+        <div id="sDrop" style="border:2px dashed #E2AE45;border-radius:12px;padding:22px;text-align:center;cursor:pointer;background:#FFFBF0">${icon('upload')} <b>Drop screenshots here</b> or click to choose (up to 10)<input type="file" id="sIn" accept="image/*,.pdf" multiple hidden></div>
+        <div id="sList" class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px"></div>
+        <div class="field" style="margin-top:8px"><label>Note for the AI <span class="dk-muted">(optional)</span></label><input class="input" id="sNote" placeholder="e.g. These are from my work phone; screenshot taken Dec 2 at 9 a.m."></div>
+        <div id="sOut"></div>`,
+      actions: [{ label: 'Close' }, { label: 'Read the calls', cls: 'btn-gold', onClick: () => read().then(() => false) }] });
+    const m = mm.el;
+    const add = async (list) => {
+      for (const f of [...list].slice(0, 10 - files.length)) { try { files.push(await prepare(f)); } catch (e) { fail(e); } }
+      m.querySelector('#sList').innerHTML = files.map((f, i) => `<span class="badge">${esc(f.name || `Screenshot ${i + 1}`)} <a href="#" data-x="${i}">✕</a></span>`).join('');
+    };
+    const drop = m.querySelector('#sDrop'), inp = m.querySelector('#sIn');
+    drop.onclick = () => inp.click(); inp.onchange = () => add(inp.files);
+    drop.ondragover = (e) => e.preventDefault(); drop.ondrop = (e) => { e.preventDefault(); add(e.dataTransfer.files); };
+    m.querySelector('#sList').onclick = (e) => { const x = e.target.closest('[data-x]'); if (x) { e.preventDefault(); files.splice(+x.dataset.x, 1); add([]); } };
+    const onPaste = (e) => { if (!m.isConnected) return document.removeEventListener('paste', onPaste); const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); add(fs.map((f, i) => new File([f], f.name && f.name !== 'image.png' ? f.name : `Pasted ${files.length + i + 1}.png`, { type: f.type }))); } };
+    document.addEventListener('paste', onPaste);
+
+    async function read() {
+      if (!files.length) throw new Error('Add at least one screenshot.');
+      const out = m.querySelector('#sOut'); out.innerHTML = '<div class="loading" style="min-height:80px"><div class="spin"></div>Reading the calls…</div>';
+      const r = await callFn('ai-intake', { mode: 'calls', files, note: m.querySelector('#sNote').value.trim() }).catch((e) => { out.innerHTML = ''; throw e; });
+      // Already in the log? (same number within 3 minutes)
+      const list = (r.calls || []).flatMap((c) => Array.from({ length: Math.max(1, Math.min(10, c.count || 1)) }, () => ({ ...c })));
+      const t0 = list.reduce((a, c) => (c.when < a ? c.when : a), '9999'), iso = (w) => abIso(w);
+      const { data: have } = list.length ? await db.from('calls').select('occurred_at, from_number, to_number, direction').gte('occurred_at', new Date(+new Date(iso(t0)) - 864e5).toISOString()) : { data: [] };
+      for (const c of list) {
+        const k = phoneKey(c.number), t = +new Date(iso(c.when));
+        c.dup = !!k && (have || []).some((h) => phoneKey(otherParty(h)) === k && Math.abs(+new Date(h.occurred_at) - t) < 3 * 60e3);
+        c.back = c.direction === 'inbound' && c.status !== 'answered' && list.some((o) => phoneKey(o.number) === k && k && (o.direction === 'outbound' || o.status === 'answered') && o.when > c.when);
+      }
+      const label = (c) => c.direction === 'outbound' ? 'We called' : { answered: 'Answered', missed: 'Missed', voicemail: 'Voicemail' }[c.status] || c.status;
+      out.innerHTML = `${r.warnings ? `<div class="alert info" style="margin-top:10px">${esc(r.warnings)}</div>` : ''}
+        <div class="row" style="justify-content:space-between;margin:12px 0 6px"><b>${list.length} call${list.length === 1 ? '' : 's'} found</b><small class="dk-muted">Untick any you don't want. Grey rows are already in the Call Log.</small></div>
+        <div class="table-wrap" style="max-height:360px;overflow:auto"><table class="t"><thead><tr><th></th><th>When</th><th>Who</th><th>Type</th><th>Called back?</th></tr></thead><tbody>
+        ${list.map((c, i) => `<tr style="${c.dup ? 'opacity:.5' : ''}"><td><input type="checkbox" data-i="${i}" ${c.dup ? '' : 'checked'}></td>
+          <td><input class="input" type="datetime-local" data-w="${i}" value="${esc(c.when)}" style="min-width:190px">${c.date_guessed ? '<br><small style="color:#B54708">Date guessed: check it</small>' : ''}</td>
+          <td><b>${esc(c.name || '')}</b><br><small>${esc(fmtPhone(c.number) || c.number || '—')}</small>${c.channel !== 'phone' ? ` <span class="badge">${esc(c.channel)}</span>` : ''}</td>
+          <td>${c.status === 'missed' || c.status === 'voicemail' ? `<b style="color:#B42318">${label(c)}</b>` : label(c)}${c.duration_sec ? `<br><small>${Math.round(c.duration_sec / 60) || '<1'} min</small>` : ''}</td>
+          <td>${c.direction === 'outbound' || c.status === 'answered' ? '—' : c.back ? '<span style="color:#067647">✓ Yes</span>' : '<b style="color:#B42318">Not yet</b>'}</td></tr>`).join('')}</tbody></table></div>
+        <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn btn-primary" id="sSave">${icon('check')} Add the ticked calls</button></div>`;
+      out.querySelector('#sSave').onclick = async (e) => {
+        const b = e.currentTarget, pick = [...out.querySelectorAll('[data-i]:checked')].map((x) => { const c = list[+x.dataset.i]; c.when = out.querySelector(`[data-w="${x.dataset.i}"]`).value || c.when; return c; });
+        if (!pick.length) return fail(new Error('Tick at least one call.'));
+        b.disabled = true; b.textContent = 'Adding…';
+        try {
+          const rows = [];
+          for (const c of pick) {
+            const contact = c.number ? await db.rpc('contact_by_phone', { p: c.number }).then((x) => x.data || null).catch(() => null) : null;
+            rows.push({ occurred_at: iso(c.when), direction: c.direction, channel: c.channel || 'phone', status: c.direction === 'outbound' ? 'outgoing' : c.status,
+              from_number: c.direction === 'inbound' ? c.number || null : null, to_number: c.direction === 'outbound' ? c.number || null : null,
+              caller_name: c.name || null, contact_id: contact, duration_sec: c.duration_sec || null, source: 'unknown', notes: 'Added from a call-history screenshot',
+              called_back_at: c.back ? iso(pick.concat(list).find((o) => phoneKey(o.number) === phoneKey(c.number) && (o.direction === 'outbound' || o.status === 'answered') && o.when > c.when)?.when || c.when) : null,
+              handled_by: c.back ? state.profile.id : null });
+          }
+          const { error } = await db.from('calls').insert(rows);
+          if (error) throw error;
+          const open = rows.filter((x) => x.direction === 'inbound' && ['missed', 'voicemail'].includes(x.status) && !x.called_back_at).length;
+          toast(`${rows.length} call${rows.length === 1 ? '' : 's'} added${open ? ` · ${open} still to call back` : ''}`);
+          document.removeEventListener('paste', onPaste); mm.close();
+          tab = open ? 'back' : tab; load();
+        } catch (err) { fail(err); b.disabled = false; b.innerHTML = `${icon('check')} Add the ticked calls`; }
+      };
+    }
+  }
 
   async function load() {
     el.querySelectorAll('#per button').forEach((b) => b.classList.toggle('on', b.dataset.k === period));

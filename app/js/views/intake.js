@@ -165,7 +165,7 @@ const libs = {};
 const loadLib = (src, name) => (libs[src] = libs[src] || new Promise((ok, no) => { if (window[name]) return ok(window[name]); const sc = document.createElement('script'); sc.src = src; sc.onload = () => ok(window[name]); sc.onerror = () => no(new Error('Could not load the file reader. Check the internet connection.')); document.head.appendChild(sc); }));
 const TEXTY = /\.(txt|csv|tsv|eml|html?|json|md|xml|rtf|log|vcf|ics)$/i;
 /** → { name, mime, data } (PDF/photo, base64) or { name, mime, text } (Word, Excel, emails, text) */
-async function prepare(f) {
+export async function prepare(f) {
   const n = f.name, t = f.type || '';
   if (t === 'application/pdf' || /\.pdf$/i.test(n)) return { name: n, mime: 'application/pdf', data: await b64(f) };
   if (/\.docx$/i.test(n) || t.includes('wordprocessingml')) {

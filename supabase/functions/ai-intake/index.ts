@@ -3,6 +3,8 @@
 // where to save the file. Nothing is changed here; the owner approves each action in the dashboard, which applies it
 // with the normal permissions and checks. Only the owner's account is accepted (not other staff, by the owner's choice).
 // Client content is sent to the AI provider (Anthropic) to do this; token counts are logged, the content is not stored.
+// mode "calls": reads screenshots of a phone's call history (or WhatsApp calls) and lists each call for the owner to
+// check before anything is added to the Call Log.
 // mode "agreement": fills the matter fields of an agreement being generated (tasks, fees, scope, exclusions, end…) from
 // the owner's notes, and says if another agreement type fits better. The legal wording stays the template's.
 import Anthropic from "npm:@anthropic-ai/sdk";
@@ -148,6 +150,55 @@ Deno.serve(async (req) => {
       console.error("Claude error", e);
       return aiFail(req, e, "The AI could not read the notes. Try again.");
     }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
+    catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+  }
+
+  // Call-history screenshots → a list of calls (nothing is saved here; the owner reviews them in the Call Log)
+  if (body.mode === "calls") {
+    const imgs = (Array.isArray(body.files) ? body.files : []).slice(0, MAX_FILES) as { name?: string; mime?: string; data?: string }[];
+    if (!imgs.length) return json(req, { error: "Add a screenshot of the call history." }, 400);
+    if (imgs.reduce((t, f) => t + String(f.data ?? "").length * 0.75, 0) > MAX) return json(req, { error: "The screenshots are too large together. Send fewer at a time." }, 400);
+    const content: any[] = [];
+    for (const [n, f] of imgs.entries()) {
+      const mime = String(f.mime || "");
+      if (mime === "application/pdf") content.push({ type: "document", source: { type: "base64", media_type: mime, data: f.data }, title: `Screenshot ${n + 1}` });
+      else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) content.push({ type: "text", text: `Screenshot ${n + 1}` }, { type: "image", source: { type: "base64", media_type: mime, data: f.data } });
+      else return json(req, { error: `${f.name || "A file"}: use a screenshot (PNG or JPG).` }, 400);
+    }
+    const now = new Date(), today = now.toLocaleDateString("en-CA", { timeZone: "America/Edmonton" });
+    const time = now.toLocaleTimeString("en-CA", { timeZone: "America/Edmonton", hour: "2-digit", minute: "2-digit", hour12: false });
+    const weekday = now.toLocaleDateString("en-CA", { timeZone: "America/Edmonton", weekday: "long" });
+    content.push({ type: "text", text: `Now: ${weekday} ${today} ${time} (Alberta). ${String(body.note ?? "").slice(0, 500)}\nList every call shown in the screenshots.` });
+    const schema = { type: "object", additionalProperties: false, required: ["calls", "warnings"], properties: {
+      warnings: { type: "string", description: "Anything unclear (cut-off rows, unreadable times, dates you had to guess); empty if none" },
+      calls: { type: "array", items: { type: "object", additionalProperties: false, required: ["when", "date_guessed", "number", "name", "direction", "status", "channel", "duration_sec", "count"], properties: {
+        when: { type: "string", description: "Local Alberta date and time, YYYY-MM-DDTHH:MM" },
+        date_guessed: { type: "boolean", description: "true if the screenshot did not show the date clearly and you inferred it" },
+        number: { type: "string", description: "Phone number as shown, digits with + and country code if shown; empty if only a name is shown" },
+        name: { type: "string", description: "Contact name or label shown (e.g. a saved name, 'Spam risk', a city); empty if none" },
+        direction: { type: "string", enum: ["inbound", "outbound"] },
+        status: { type: "string", enum: ["answered", "missed", "voicemail", "outgoing"], description: "outgoing for calls we made; missed for missed/declined/unanswered incoming" },
+        channel: { type: "string", enum: ["phone", "whatsapp", "teams", "messenger", "other"] },
+        duration_sec: { type: "integer", description: "Call length in seconds if shown, else 0" },
+        count: { type: "integer", description: "If one row stands for several calls, e.g. '(3)', how many; else 1" } } } } } };
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: 16000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        system: `You read screenshots of a phone's call history (iPhone Recents, Android Phone app, WhatsApp, Teams) for an immigration consultant in Lethbridge, Alberta.
+Return one entry per row. Rules:
+- Direction and status from the icons and colours: red names or a missed-call icon = missed incoming; an outgoing arrow or "Outgoing" = outbound (status outgoing);
+  "Incoming" or a normal incoming row = answered; "Voicemail" = voicemail. iPhone shows outgoing calls with a small phone-arrow icon under the name.
+- Dates: phones show "Yesterday", a weekday ("Monday") for the last week, or a date. Work out the real date from "Now". A time alone means today.
+  If a row shows only a date and no time, use 12:00 and set date_guessed true. Never invent a number that isn't shown.
+- If the same screenshot rows appear in two screenshots (overlap), list them once.
+- Keep the number exactly as shown (with +1 or +251 etc. if shown).`,
+        messages: [{ role: "user", content }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not read the screenshots. Try again."); }
     await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
     try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
     catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
