@@ -195,11 +195,16 @@ export async function graphReply(mailbox: string, id: string, html: string, repl
   });
 }
 
-/** Posts a card to the Microsoft Teams channel configured in Integrations. Never throws. */
-export async function notifyTeams(admin: SupabaseClient, title: string, text: string, link?: string, urgent = false): Promise<boolean> {
+/** Which Teams channel an alert goes to. "client": clients, agreements, invoices, cases (private channel);
+ *  "marketing": video scripts and social only, never client information; "general": everything else. */
+export type TeamsChannel = "client" | "marketing" | "general";
+
+/** Posts a card to the Teams channel for this kind of alert (links saved in Integrations). An empty Client or
+ *  Marketing link falls back to General; an unknown channel always goes to General. Never throws. */
+export async function notifyTeams(admin: SupabaseClient, title: string, text: string, link?: string, urgent = false, channel: TeamsChannel = "general"): Promise<boolean> {
   try {
-    const { data } = await admin.from("integration_settings").select("teams_webhook_url").eq("id", 1).single();
-    const url = data?.teams_webhook_url;
+    const { data } = await admin.from("integration_settings").select("teams_webhook_url, teams_webhook_client, teams_webhook_marketing").eq("id", 1).single();
+    const url = (channel === "client" ? data?.teams_webhook_client : channel === "marketing" ? data?.teams_webhook_marketing : null) || data?.teams_webhook_url;
     if (!url) return false;
     const card = {
       type: "AdaptiveCard", $schema: "http://adaptivecards.io/schemas/adaptive-card.json", version: "1.4",

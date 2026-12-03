@@ -26,7 +26,7 @@ export async function render(el) {
 
 async function integrations(el) {
   const [{ data: integ, error }, { data: org }, status] = await Promise.all([
-    db.from('integration_settings').select('teams_webhook_url, shared_mailbox, receipts_mailbox, files_drive_user, files_root').eq('id', 1).single(),
+    db.from('integration_settings').select('teams_webhook_url, teams_webhook_client, teams_webhook_marketing, shared_mailbox, receipts_mailbox, files_drive_user, files_root').eq('id', 1).single(),
     db.from('org_settings').select('ircc_rep_id').eq('id', 1).single(),
     callFn('comms', { action: 'status' }).catch(() => ({})),
   ]);
@@ -39,10 +39,15 @@ async function integrations(el) {
       <div class="field"><label for="rm">Receipts mailbox (receipts emailed here appear in Accounting → Receipts)</label><input class="input" id="rm" value="${esc(integ.receipts_mailbox)}"></div>
       ${status.email ? '' : '<div class="alert info">To connect, register an app in Microsoft Entra and add its three values as Supabase secrets (MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET). Your developer has the step-by-step guide.</div>'}</div></div>
     <div class="card"><div class="card-h"><h3>${icon('chat')} Microsoft Teams alerts</h3>${badge(!!integ.teams_webhook_url)}</div><div class="card-b">
-      <p class="dk-muted" style="margin-bottom:12px">Posts new assessments (urgent ones highlighted) and signed agreements to a Teams channel. No client names are posted; each alert links to the file in the dashboard.</p>
-      <div class="field"><label for="tw">Teams workflow link</label><input class="input" id="tw" value="${esc(integ.teams_webhook_url || '')}" placeholder="https://…logic.azure.com/… or https://…powerplatform.com/…">
-        <small class="dk-muted">In Teams: open the channel → ⋯ → <b>Workflows</b> → <b>Post to a channel when a webhook request is received</b> → copy the link it gives you.</small></div>
-      <button class="btn btn-sm" id="testTeams" ${integ.teams_webhook_url ? '' : 'disabled'}>Send test message</button></div></div>
+      <p class="dk-muted" style="margin-bottom:12px">Each kind of alert goes to its own channel; each alert links to the file in the dashboard. Anyone with a link can post to that channel, so keep the links private. If the Client or Marketing link is empty, those alerts go to General. Client information never goes to Marketing.</p>
+      ${[['twc', 'teams_webhook_client', 'client', 'Client Agreements and Billing (private)', 'Signed agreements, assessments, website bookings and payments, client portal, contractor invoices'],
+         ['twm', 'teams_webhook_marketing', 'marketing', 'Marketing and Social (private)', 'Comments on video scripts only'],
+         ['tw', 'teams_webhook_url', 'general', 'Practice Hub alerts (general)', 'Everything else, and the fallback']].map(([id, col, ch, lab, help]) => `
+      <div class="field"><label for="${id}">${lab}</label>
+        <div class="row" style="gap:6px;flex-wrap:nowrap"><input class="input" id="${id}" value="${esc(integ[col] || '')}" placeholder="https://…powerplatform.com/… or https://…logic.azure.com/…" autocomplete="off">
+        <button class="btn btn-sm" data-test="${ch}" ${integ[col] || (ch !== 'general' && integ.teams_webhook_url) ? '' : 'disabled'}>Test</button></div>
+        <small class="dk-muted">${help}.</small></div>`).join('')}
+      <small class="dk-muted">In Teams: open the channel → ⋯ → <b>Workflows</b> → <b>Send webhook alerts to a channel</b> → copy the link it gives you. Save, then press Test on each line.</small></div></div>
     <div class="card"><div class="card-h"><h3>${icon('folder')} Client files (OneDrive)</h3>${badge(!!integ.files_drive_user && status.email)}</div><div class="card-b">
       <p class="dk-muted" style="margin-bottom:12px">Uploaded client documents and signed agreements are saved in this OneDrive, one folder per client named <b>date + client name</b>, with sub-folders: 01 Agreements, 02 Client documents, 03 Forms &amp; submissions, 04 Correspondence, 05 IRCC decisions. Staff open files through the dashboard, so they don't need access to the OneDrive itself.</p>
       <div class="field"><label for="du">OneDrive of (company account)</label><input class="input" id="du" value="${esc(integ.files_drive_user || '')}" placeholder="aman@gracefulimmigration.ca"></div>
@@ -57,11 +62,12 @@ async function integrations(el) {
   el.querySelector('#saveInt').onclick = async () => {
     const du = el.querySelector('#du').value.trim().toLowerCase() || null, dr = el.querySelector('#dr').value.trim() || 'Graceful Clients';
     if (du && !/@gracefulimmigration\.ca$/.test(du)) return fail(new Error('Use a company Microsoft 365 account for client files.'));
-    const tw = el.querySelector('#tw').value.trim() || null, sm = el.querySelector('#sm').value.trim().toLowerCase(), rm = el.querySelector('#rm').value.trim().toLowerCase(), rid = el.querySelector('#rid').value.trim() || null;
-    if (tw && !/^https:\/\//.test(tw)) return fail(new Error('The Teams link must start with https://'));
+    const [tw, twc, twm] = ['#tw', '#twc', '#twm'].map((q) => el.querySelector(q).value.trim() || null), sm = el.querySelector('#sm').value.trim().toLowerCase(), rm = el.querySelector('#rm').value.trim().toLowerCase(), rid = el.querySelector('#rid').value.trim() || null;
+    if ([tw, twc, twm].some((u) => u && !/^https:\/\//.test(u))) return fail(new Error('Each Teams link must start with https://'));
+    if (twm && (twm === twc || twm === tw)) return fail(new Error('The Marketing link must be different from the other two, so client alerts never reach Marketing.'));
     if (!/@gracefulimmigration\.ca$/.test(sm) || !/@gracefulimmigration\.ca$/.test(rm)) return fail(new Error('Mailboxes must be company addresses.'));
     const [a, b] = await Promise.all([
-      db.from('integration_settings').update({ teams_webhook_url: tw, shared_mailbox: sm, receipts_mailbox: rm, files_drive_user: du, files_root: dr }).eq('id', 1),
+      db.from('integration_settings').update({ teams_webhook_url: tw, teams_webhook_client: twc, teams_webhook_marketing: twm, shared_mailbox: sm, receipts_mailbox: rm, files_drive_user: du, files_root: dr }).eq('id', 1),
       db.from('org_settings').update({ ircc_rep_id: rid }).eq('id', 1)]);
     if (a.error || b.error) return fail(a.error || b.error);
     toast('Integrations saved'); integrations(el);
@@ -72,11 +78,11 @@ async function integrations(el) {
     catch (err) { out.innerHTML = `<span style="color:var(--red)">${esc(err.message)}</span>`; }
     e.target.disabled = false;
   };
-  el.querySelector('#testTeams').onclick = async (e) => {
-    e.target.disabled = true;
-    try { await callFn('comms', { action: 'teams_test' }); toast('Test message sent to Teams'); } catch (err) { fail(err); }
-    e.target.disabled = false;
-  };
+  el.querySelectorAll('[data-test]').forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { await callFn('comms', { action: 'teams_test', channel: b.dataset.test }); toast(`Test alert sent (${b.dataset.test}). Check that it landed in the right channel.`); } catch (err) { fail(err); }
+    b.disabled = false;
+  }));
 }
 
 async function business(el) {

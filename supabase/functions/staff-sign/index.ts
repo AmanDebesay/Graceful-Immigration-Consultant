@@ -60,7 +60,7 @@ Deno.serve(async (req) => {
     if (s?.notify_email) await sendEmail(s.notify_email, `Staff agreement ${data.number} signed by ${data.employee_name}`, shell(data.complete ? "Staff agreement fully signed" : "Staff agreement signed by the employee",
       `<p><b>${escapeHtml(String(body.name))}</b> signed staff agreement <b>${escapeHtml(data.number)}</b>.${data.complete ? " Both parties have signed: it is now the record, and payroll uses its pay terms." : " Please countersign it in the dashboard."}</p>${button(url, data.complete ? "Open the agreement" : "Countersign now")}`)).catch(() => false);
     await notifyTeams(admin, data.complete ? "✍️ Staff agreement fully signed" : "✍️ Staff agreement signed by employee",
-      `${String(body.name)} signed ${data.number}.${data.complete ? "" : " Waiting for the employer's signature."}`, url).catch(() => null);
+      `${String(body.name)} signed ${data.number}.${data.complete ? "" : " Waiting for the employer's signature."}`, url, false, "client").catch(() => null);
     return json(req, { ok: true, complete: data.complete });
   }
   return json(req, { error: "Unknown action" }, 400);

@@ -5,7 +5,7 @@
 //   teams_test  → post a test alert to the Teams channel (settings.manage)
 import { adminClient, callerProfile, corsHeaders, escapeHtml, hasPerm, json } from "../_shared/common.ts";
 import { graphAttachment, graphCalendarView, graphConfigured, graphCreateEvent, graphDeleteEvent, graphFindMail, graphFolders, graphForward, graphGetMail, graphListMail,
-  graphMark, graphMove, graphReply, graphSendMail, graphUpdateEvent, HUB, notifyTeams } from "../_shared/m365.ts";
+  graphMark, graphMove, graphReply, graphSendMail, graphUpdateEvent, HUB, notifyTeams, type TeamsChannel } from "../_shared/m365.ts";
 import * as MX from "../_shared/mailbox.ts";
 import { signatureHtml } from "../_shared/signature.ts";
 
@@ -272,7 +272,12 @@ Deno.serve(async (req) => {
 
     case "teams_test": {
       if (!(await hasPerm(admin, caller.role, "settings.manage"))) return json(req, { error: "Not allowed" }, 403);
-      const ok = await notifyTeams(admin, "✅ Practice Hub is connected", `Test message sent by ${caller.full_name || caller.email}. New assessments, urgent cases and signed agreements will appear in this channel.`, HUB);
+      // A test card for one channel. No client information: it only says which alerts belong here.
+      const ch = (["client", "marketing", "general"].includes(String(body.channel)) ? String(body.channel) : "general") as TeamsChannel;
+      const what = { client: "Client Agreements and Billing: signed agreements, new assessments, website bookings and payments, client portal uploads and messages, contractor invoices.",
+        marketing: "Marketing and Social: comments and questions on video scripts. Client information is never sent here.",
+        general: "Practice Hub alerts: everything else (goal comments, and any alert without its own channel)." }[ch];
+      const ok = await notifyTeams(admin, `✅ Test alert (${ch})`, `Sent by ${caller.full_name || caller.email}. If you see this, this channel is: ${what}`, HUB, false, ch);
       return ok ? json(req, { ok: true }) : json(req, { error: "Teams didn't accept the message. Check the workflow link in Integrations." }, 502);
     }
   }

@@ -330,7 +330,7 @@ Deno.serve(async (req) => {
         location: "Microsoft Teams", meeting_link: joinUrl,
         notes: `Booked on the website.${payBy ? " Payment: awaiting card payment (due " + fmtAB(payBy, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ")." : ""}\nEmail: ${email}${phone ? `\nPhone: ${phone}` : ""}${notes ? `\n\n${notes}` : ""}`, created_by: null,
       }).select("id").single();
-      await notifyTeams(admin, `📅 New website booking: ${service.name}${payBy ? " (awaiting payment)" : ""}`, `${name} · ${email}${phone ? " · " + phone : ""}\n\n${label} (Alberta time)${payBy ? "\nTo be paid within 2 hours, or it is cancelled automatically." : ""}`, HUB);
+      await notifyTeams(admin, `📅 New website booking: ${service.name}${payBy ? " (awaiting payment)" : ""}`, `${name} · ${email}${phone ? " · " + phone : ""}\n\n${label} (Alberta time)${payBy ? "\nTo be paid within 2 hours, or it is cancelled automatically." : ""}`, HUB, false, "client");
       return { start: new Date(start).toISOString(), end: new Date(end).toISOString(), service: service.name, joinUrl, eventId: (appt?.id ?? null) as string | null, appointmentId: (row?.id ?? null) as string | null };
     };
     // Releases a hold: cancels the meeting (the client gets Outlook's cancellation), removes it from the dashboard calendar, keeps the record.
@@ -356,7 +356,7 @@ Deno.serve(async (req) => {
         `<p>Hello ${escapeHtml(d.name)},</p><p>As you asked, we have cancelled this booking. <b>You have not been charged.</b></p>
         ${apptCard(svcName, d.start, d.tz)}<p>Whenever you are ready, you can choose a new time:</p>${payButton(`${SITE}/public/book.html`, "Book a new time")}<p>Questions? Reply to this email or call (403) 915-4230.</p>`,
         { title: "Your booking is cancelled", sub: "You have not been charged", pre: "Your consultation booking is cancelled. You have not been charged." }));
-      await notifyTeams(admin, mail === "client" ? "❌ Client cancelled an unpaid booking" : "⌛ Unpaid booking released", `${d.name} · ${d.email}\n${whenTxt} (Alberta time)\n${reason}`, HUB);
+      await notifyTeams(admin, mail === "client" ? "❌ Client cancelled an unpaid booking" : "⌛ Unpaid booking released", `${d.name} · ${d.email}\n${whenTxt} (Alberta time)\n${reason}`, HUB, false, "client");
       return true;
     };
     const confirmPaid = async (sid: string): Promise<Record<string, unknown>> => {
@@ -401,7 +401,7 @@ Deno.serve(async (req) => {
           <p>Our office will contact you shortly to book a new time or refund you in full. Questions? Reply to this email or call (403) 915-4230.</p>`,
           { title: "Payment received", sub: "We will contact you to confirm a time", pre: "We received your payment and will contact you shortly." }));
         await notifyTeams(admin, late ? "⚠️ Paid after the booking was released" : `💳 Booking paid: ${service.name}`,
-          `${d.name} · ${d.email}\n${fmtAB(d.start)} (Alberta time)\n${cad((Number(d.net ?? 0) + Number(d.gst ?? 0)))} paid by card${late ? "\nThe time was already released. Please rebook the client or refund them in Stripe." : ""}\nThe receipt is ready and waiting for your OK in Client Receipts.`, `${HUB}#/client-receipts`, late);
+          `${d.name} · ${d.email}\n${fmtAB(d.start)} (Alberta time)\n${cad((Number(d.net ?? 0) + Number(d.gst ?? 0)))} paid by card${late ? "\nThe time was already released. Please rebook the client or refund them in Stripe." : ""}\nThe receipt is ready and waiting for your OK in Client Receipts.`, `${HUB}#/client-receipts`, late, "client");
       }
       return { ok: true, paid: true, late, ...r };
     };
@@ -624,7 +624,7 @@ Deno.serve(async (req) => {
       // The old pay link must not work any more.
       if (p.session_id) await stripe(`checkout/sessions/${p.session_id}/expire`, {}).catch(async () => {
         const o = await stripe(`checkout/sessions/${p.session_id}`).catch(() => null);
-        if (o?.payment_status === "paid") await notifyTeams(admin, "⚠️ Paid while changing the time", `${d.name} · ${d.email}\nThey paid the earlier link while moving the booking to ${fmtAB(start)} (Alberta time). Check the amount in Stripe.`, HUB, true);
+        if (o?.payment_status === "paid") await notifyTeams(admin, "⚠️ Paid while changing the time", `${d.name} · ${d.email}\nThey paid the earlier link while moving the booking to ${fmtAB(start)} (Alberta time). Check the amount in Stripe.`, HUB, true, "client");
       });
       await admin.from("pending_bookings").update({ details: d, session_id: sess.id, pay_url: sess.url, pay_deadline: new Date(deadline).toISOString(),
         promo_code: d.promo, discount: d.discount }).eq("id", p.id).eq("status", "awaiting_payment");
@@ -634,7 +634,7 @@ Deno.serve(async (req) => {
           notes: `${String(a?.notes ?? "")}\nChanged by the client on the website (was ${fmtAB(old.start, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}).` }).eq("id", p.appointment_id);
       }
       await payEmail(service, d, pr, sess.url, deadline, p.manage_token, true);
-      await notifyTeams(admin, `🔁 Website booking changed: ${service.name}`, `${d.name} · ${d.email}\nNow: ${fmtAB(start)} (Alberta time)\nWas: ${fmtAB(old.start)}\nStill awaiting payment.`, HUB);
+      await notifyTeams(admin, `🔁 Website booking changed: ${service.name}`, `${d.name} · ${d.email}\nNow: ${fmtAB(start)} (Alberta time)\nWas: ${fmtAB(old.start)}\nStill awaiting payment.`, HUB, false, "client");
       return json(req, { ok: true, held: true, pay: sess.url, manage: manageUrl(p.manage_token), deadline: new Date(deadline).toISOString(), total: pr.total / 100,
         start: new Date(start).toISOString(), end: new Date(end).toISOString(), service: service.name });
     }

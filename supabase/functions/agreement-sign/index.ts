@@ -38,7 +38,7 @@ Deno.serve(async (req) => {
          <p><a href="https://gracefulimmigration.ca/app/#/agreements/${data.id}">Open in dashboard</a></p>`);
     }
     await notifyTeams(admin, data.complete ? "✍️ Agreement signed by client" : "✍️ Joint agreement: one client signed",
-      data.complete ? `Agreement ${data.number} was signed. Next: invoice and open the case file.` : `${String(body.name)} signed agreement ${data.number}. Waiting for the other clients.`, `${HUB}#/agreements/${data.id}`);
+      data.complete ? `Agreement ${data.number} was signed. Next: invoice and open the case file.` : `${String(body.name)} signed agreement ${data.number}. Waiting for the other clients.`, `${HUB}#/agreements/${data.id}`, false, "client");
     // File the signed copy in the client's OneDrive folder (if storage is set up); signing never fails because of it.
     if (data.complete) await saveAgreementToDrive(admin, data.id).catch((e) => console.error("drive save", e));
     return json(req, { ok: true });

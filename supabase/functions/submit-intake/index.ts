@@ -136,7 +136,7 @@ Deno.serve(async (req) => {
   const services = Array.isArray(answers.services) ? (answers.services as string[]).join(", ") : "";
   await notifyTeams(admin, `${t.level === "RED" ? "🔴 URGENT" : t.level === "AMBER" ? "🟠" : "🟢"} New ${t.level} assessment ${isStaff ? "(entered by staff)" : "from the website"}`,
     `${services ? `Services: ${services}. ` : ""}${t.red.length ? `${t.red.length} red flag(s) — review today.` : "Review task created."}`,
-    `${HUB}#/assessments/${submission.id}`, t.level === "RED");
+    `${HUB}#/assessments/${submission.id}`, t.level === "RED", "client");
 
   return json(req, { ok: true, urgent: t.level === "RED", id: isStaff ? submission.id : undefined });
 });

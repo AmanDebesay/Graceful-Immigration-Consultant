@@ -112,7 +112,7 @@ Deno.serve(async (req) => {
           mime: item.file?.mimeType ?? null, uploaded_by: caller!.id, from_client: true });
         if (error) throw error;
         await admin.from("activities").insert({ type: "note", direction: "inbound", subject: "Document uploaded in the client portal", contact_id: c.id, author_id: caller!.id, body: `${item.name}${item_ ? ` (for: ${item_.label})` : ""}` });
-        await notifyTeams(admin, "📎 Client uploaded a document", `${c.full_name} uploaded ${item.name} in the client portal${item_ ? ` for "${item_.label}"` : ""}.`, `${HUB}#/contacts/${c.id}`);
+        await notifyTeams(admin, "📎 Client uploaded a document", `${c.full_name} uploaded ${item.name} in the client portal${item_ ? ` for "${item_.label}"` : ""}.`, `${HUB}#/contacts/${c.id}`, false, "client");
         return json(req, { ok: true });
       }
       case "send": {
@@ -121,7 +121,7 @@ Deno.serve(async (req) => {
         const { count } = await admin.from("portal_messages").select("id", { count: "exact", head: true }).eq("contact_id", c.id).eq("from_client", true).gte("created_at", new Date(Date.now() - 3600e3).toISOString());
         if ((count ?? 0) >= 30) throw new Error("You've sent a lot of messages in the last hour. Please wait a little, or call the office.");
         await admin.from("portal_messages").insert({ contact_id: c.id, sender_id: caller!.id, from_client: true, body: text });
-        await notifyTeams(admin, "💬 New client message", `${c.full_name} sent a message in the client portal.`, `${HUB}#/contacts/${c.id}`);
+        await notifyTeams(admin, "💬 New client message", `${c.full_name} sent a message in the client portal.`, `${HUB}#/contacts/${c.id}`, false, "client");
         return json(req, { ok: true });
       }
     }
