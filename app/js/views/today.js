@@ -135,21 +135,20 @@ async function moneyCard(box) {
       const toTrust = (l4) => l4 && stripe?.trust_last4 && String(l4).slice(-3) === String(stripe.trust_last4).slice(-3);
       const where = (l4, bank) => (l4 ? `${bank ? esc(bank) + ' ' : ''}account ending ${esc(l4)}${toTrust(l4) ? ' (the CLIENT account)' : stripe?.operating_last4 && String(l4).slice(-3) === String(stripe.operating_last4).slice(-3) ? ' (operating)' : ''}` : 'bank account not known yet');
       rows.push(row(`${money(h.stripe_waiting)} card money at Stripe`, next ? `Payout of ${money(next.amount)} arrives ${fmtDate(next.arrival)} in the ${where(next.last4, next.bank)}.` : stripe ? `Stripe holds ${money(stripe.pending)} pending, ${money(stripe.available)} available. It pays out to the ${where(stripe.destination)}.` : 'Recorded in the books; paid out to the bank by Stripe a few days after each payment.',
-        '<a class="btn btn-sm" href="https://dashboard.stripe.com/payouts" target="_blank" rel="noopener">Stripe</a>', toTrust(next?.last4 || stripe?.destination)));
-      if (toTrust(next?.last4 || stripe?.destination)) rows.push(row('Stripe pays out to the client account', 'Card payments are business money. In Stripe: Settings, Bank accounts, make the operating account the default for CAD.', '', true));
-      (stripe?.payouts || []).filter((p) => p.status === 'paid' && !recorded.has(p.id)).slice(0, 3).forEach((p) => rows.push(row(`Stripe payout ${money(p.amount)} arrived ${fmtDate(p.arrival)}`, `In the ${where(p.last4, p.bank)}. Record it so the books show the money in the bank.`, `<button class="btn btn-sm btn-gold" data-po="${esc(p.id)}" data-amt="${p.amount}" data-dt="${esc(p.arrival)}" data-trust="${toTrust(p.last4) ? 1 : ''}">Record</button>`)));
+        '<a class="btn btn-sm" href="https://dashboard.stripe.com/payouts" target="_blank" rel="noopener">Stripe</a>'));
+      const dest = next?.last4 || stripe?.destination;
+      if (dest && stripe?.trust_last4 && !toTrust(dest)) rows.push(row('Stripe pays out to an account that is not the client account', 'Consultation fees paid at booking are the client\'s money until the consultation is held. In Stripe: Settings, Linked accounts and payouts, make the client account the CAD default.', '', true));
+      (stripe?.payouts || []).filter((p) => p.status === 'paid' && !recorded.has(p.id)).slice(0, 3).forEach((p) => rows.push(row(`Stripe payout ${money(p.amount)} arrived ${fmtDate(p.arrival)}`, `In the ${where(p.last4, p.bank)}. Record it so the books show the money in the bank.`, `<button class="btn btn-sm btn-gold" data-po="${esc(p.id)}" data-amt="${p.amount}" data-dt="${esc(p.arrival)}" data-to="${toTrust(p.last4) ? 'trust' : 'operating'}">Record</button>`)));
     }
     (h.to_reconcile || []).forEach((a) => rows.push(row(`Reconcile ${esc(a.name)}`, `Not reconciled to ${fmtDate(h.month_end)} yet${a.last ? ` (last: ${fmtDate(a.last)})` : ''}. Import the bank file and match.${/trust/i.test(a.name) || a.code === '1010' ? ' CICC requires the client account every month.' : ''}`, `<a class="btn btn-sm" href="#/banking?a=${a.id}">Reconcile</a>`)));
     const red = rows.filter((r) => r.includes('#FEF3F2')).length;
     box.innerHTML = `<h3>${icon('shield')}Money checks<span class="n${red ? ' r' : ''}">${rows.length}</span></h3>${rows.join('') || `<div class="td-ok">${icon('check')} Client account covered${Number(h.own_funds) > 0.004 ? ` (plus ${money(h.own_funds)} of the business's own money for fees)` : ''}, no e-Transfers waiting, nothing at Stripe, banks reconciled.</div>`}`;
     box.querySelectorAll('[data-po]').forEach((b) => (b.onclick = async () => {
-      if (b.dataset.trust) return fail(new Error('This payout went into the client account. Card money is business money: move it to operating at the bank, then record the payout to operating.'));
       b.disabled = true;
       try {
-        const { accounts } = await import('../fin.js'), accs = await accounts();
-        await rpc('record_transfer', { p_date: b.dataset.dt, p_from: accs.find((a) => a.system_key === 'stripe_clearing').id, p_to: accs.find((a) => a.system_key === 'operating_bank').id,
-          p_amount: +b.dataset.amt, p_memo: `Stripe payout ${b.dataset.po} to the operating account` });
-        b.closest('.td-row').style.opacity = '.35'; toast('Payout recorded');
+        await rpc('stripe_payout_record', { p_payout: b.dataset.po, p_date: b.dataset.dt, p_amount: +b.dataset.amt, p_to: b.dataset.to });
+        b.closest('.td-row').style.opacity = '.35';
+        toast(b.dataset.to === 'trust' ? 'Payout recorded in the client account. Card money for work already done shows on Trust as the business\'s own money: move it back with Own money for fees.' : 'Payout recorded');
       } catch (e) { b.disabled = false; fail(e); }
     }));
   } catch (e) { if (box.isConnected) box.innerHTML = `<h3>${icon('shield')}Money checks</h3><div class="td-ok" style="color:#667085;font-weight:500">${esc(e.message)}</div>`; }
