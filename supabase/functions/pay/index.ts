@@ -70,6 +70,20 @@ Deno.serve(async (req) => {
       return json(req, { recorded: n });
     }
 
+    // Card money still at Stripe and the payouts to the bank: how much, when, and the bank account it goes to (last 4
+    // digits), so a payout heading for the client (trust) account is caught before it lands there.
+    if (body.action === "payouts") {
+      const caller = await callerProfile(req, admin);
+      if (!caller || caller.role === "client" || !(await hasPerm(admin, caller.role, "finance.view"))) return json(req, { error: "Not allowed" }, 403);
+      const [bal, pos, org] = await Promise.all([stripe("balance"), stripe("payouts?limit=10&expand[]=data.destination"),
+        admin.from("org_settings").select("operating_last4, trust_last4").eq("id", 1).single().then((r) => r.data)]);
+      const cad = (list: any[]) => (list ?? []).filter((x) => x.currency === "cad").reduce((s, x) => s + x.amount, 0) / 100;
+      const payouts = (pos.data ?? []).map((p: any) => ({ id: p.id, amount: p.amount / 100, status: p.status, arrival: new Date(p.arrival_date * 1000).toLocaleDateString("en-CA", { timeZone: "America/Edmonton" }),
+        last4: p.destination?.last4 ?? null, bank: p.destination?.bank_name ?? null }));
+      return json(req, { available: cad(bal.available), pending: cad(bal.pending), payouts, destination: payouts[0]?.last4 ?? null,
+        operating_last4: org?.operating_last4 ?? null, trust_last4: org?.trust_last4 ?? null });
+    }
+
     // Pay-link actions: the invoice id and its secret token must match.
     const rl = await rateLimit(req, admin, "pay", 40, 10);
     if (!rl.allowed) return json(req, { error: "Too many attempts. Please wait a few minutes." }, 429);

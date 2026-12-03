@@ -1,20 +1,22 @@
-import { db, can, esc, icon, fmtDate, rpc, fail } from '../core.js';
-import { money, trustTxn, receivePayment, downloadCsv } from '../fin.js';
+import { db, can, esc, icon, fmtDate, rpc, fail, modal, toast, today } from '../core.js';
+import { money, num, trustTxn, receivePayment, downloadCsv, clearFinCache } from '../fin.js';
 
 export async function render(el) {
   const manage = can('finance.manage');
-  const [ledger, { data: txns }] = await Promise.all([
+  const [ledger, { data: txns }, health] = await Promise.all([
     rpc('trust_ledger'),
     db.from('journal_lines').select('debit, credit, description, contacts(full_name), journal_entries(entry_date, source_type, memo)')
       .eq('account_id', (await db.from('accounts').select('id').eq('system_key', 'trust_liability').single()).data.id).limit(2000),
+    rpc('money_health').catch(() => null),
   ]);
   const total = (ledger || []).reduce((s, r) => s + +r.balance, 0);
   const rows = (txns || []).sort((a, b) => b.journal_entries.entry_date.localeCompare(a.journal_entries.entry_date));
 
   el.innerHTML = `<div class="alert info">Client money received before the work is done must be kept in a separate trust (client) account until it is earned, as CICC requires. Deposit retainers here. When work is done (a consultation, a case submitted or decided, an agreement milestone) you get a to-do reminder to <b>invoice first</b>, then use <b>Receive payment → Transfer from client's trust funds</b>.</div>
+    ${trustCheck(health)}
     <div class="toolbar"><div class="card kpi" style="padding:12px 18px"><div><small>Total held in trust</small><b>${money(total)}</b></div></div><div class="grow"></div>
       <button class="btn" id="csv">${icon('file')} Export ledger</button>
-      ${manage ? `<button class="btn" id="ref">Refund from trust</button><button class="btn" id="use">Pay invoice from trust</button><button class="btn btn-gold" id="dep">${icon('plus')} Deposit retainer</button>` : ''}</div>
+      ${manage ? `<button class="btn" id="own" title="The business's own money in the client account, to pay its bank fees">Own money for fees</button><button class="btn" id="ref">Refund from trust</button><button class="btn" id="use">Pay invoice from trust</button><button class="btn btn-gold" id="dep">${icon('plus')} Deposit retainer</button>` : ''}</div>
     <div class="grid g-2">
       <div class="card"><div class="card-h"><h3>Client trust balances</h3></div><div class="table-wrap">${(ledger || []).length ? `<table class="t"><thead><tr><th>Client</th><th style="text-align:right">Received</th><th style="text-align:right">Used / refunded</th><th style="text-align:right">Balance</th></tr></thead><tbody>
         ${ledger.map((r) => `<tr class="click" onclick="location.hash='#/contacts/${r.contact_id}'"><td><b>${esc(r.contact_name)}</b><br><small style="color:var(--muted)">Last activity ${fmtDate(r.last_activity)}</small></td>
@@ -27,6 +29,7 @@ export async function render(el) {
     </div>`;
   el.querySelector('#dep')?.addEventListener('click', () => trustTxn('deposit'));
   el.querySelector('#ref')?.addEventListener('click', () => trustTxn('refund'));
+  el.querySelector('#own')?.addEventListener('click', () => ownFunds(health));
   el.querySelector('#use')?.addEventListener('click', () => receivePayment());
   el.querySelector('#csv').onclick = () => downloadCsv('trust-ledger.csv', [['Date', 'Client', 'Description', 'In', 'Out'],
     ...rows.map((r) => [r.journal_entries.entry_date, r.contacts?.full_name, r.description || r.journal_entries.memo, r.credit, r.debit])]);
@@ -35,6 +38,32 @@ export async function render(el) {
   reportCard(el.querySelector('#car'));
   (await import('./weekly.js')).monthClose(el.querySelector('#mc'));
   window.addEventListener('books-changed', () => render(el), { once: true });
+}
+
+// The client account must always hold at least what is owed to clients (CICC Client Account Regulation s. 8.1). The
+// business's own money may sit there to pay bank fees (s. 5.1(a)); it is shown apart so it is never taken for client money.
+export function trustCheck(h) {
+  if (!h) return '';
+  const neg = h.negative_clients || [];
+  if (Number(h.shortfall) > 0.004 || neg.length) return `<div class="alert err" style="display:block;margin:12px 0"><b>${icon('alert')} The client account is short.</b>
+    ${Number(h.shortfall) > 0.004 ? ` It holds <b>${money(h.trust_bank)}</b> in the books but <b>${money(h.owed_to_clients)}</b> is owed to clients: <b>${money(h.shortfall)} missing</b>. Usually a bank fee taken from it. Move at least that much of the business's own money into the client account at the bank today, record it with <b>Own money for fees</b> below, and find the cause (Banking → Reconcile with the bank file).` : ''}
+    ${neg.length ? ` Clients below zero (more paid out than they gave): ${neg.map((c) => `<a href="#/contacts/${c.contact_id}">${esc(c.name)}</a> ${money(c.balance)}`).join(', ')}. Not allowed (s. 6.3).` : ''}</div>`;
+  return `<div class="alert" style="display:block;margin:12px 0;background:#ECFDF3;border-color:#ABEFC6;color:#05603A">${icon('check')} <b>Client account covers every client.</b> In the books: ${money(h.trust_bank)} · owed to clients: ${money(h.owed_to_clients)}${Number(h.own_funds) > 0.004 ? ` · <b>${money(h.own_funds)}</b> is the business's own money for bank fees (allowed, s. 5.1(a); not client money)` : ''}.</div>`;
+}
+
+// The business's own money into the client account for bank fees, or the extra back to operating (never client money)
+function ownFunds(h) {
+  const spare = Math.max(Number(h?.own_funds) || 0, 0), short = Number(h?.shortfall) || 0;
+  modal({ title: 'Own money for bank fees',
+    body: `<p style="margin-top:0">CICC allows a reasonable amount of the business's own money in the client account to pay its bank fees (Client Account Regulation s. 5.1(a)). Move it at the bank first, then record it here. It is kept apart from client money.</p>
+      <div class="row-2"><div class="field"><label>Direction</label><select class="input" id="od"><option value="in">Into the client account (from operating)</option><option value="out" ${spare > 0 && !short ? '' : 'disabled'}>Back to operating (only the business's own money)</option></select></div>
+        <div class="field"><label>Amount</label><input class="input" type="number" step="0.01" min="0" id="oa" value="${short > 0 ? Math.ceil(short + 20) : ''}"></div></div>
+      <div class="field"><label>Date of the bank transfer</label><input class="input" type="date" id="odt" value="${today()}"></div>
+      <small class="dk-muted">Business's own money in the client account now: <b>${money(spare)}</b>${short > 0 ? ` · short by <b>${money(short)}</b>` : ''}.</small>`,
+    actions: [{ label: 'Cancel' }, { label: 'Record', cls: 'btn-gold', onClick: async (m) => {
+      await rpc('trust_own_funds', { p_date: m.querySelector('#odt').value, p_amount: num(m.querySelector('#oa').value), p_in: m.querySelector('#od').value === 'in' });
+      clearFinCache(); toast('Recorded'); window.dispatchEvent(new Event('books-changed'));
+    } }] });
 }
 
 // Open "move earned fees" reminders (made automatically when work is done and the client has money in trust)
@@ -76,7 +105,8 @@ async function reportHtml(r, month) {
   <h2>1. Reconciliation</h2><table><tbody>
     <tr><td>Bank statement balance of the client account${st ? ` on ${esc(st.date)}` : ''}</td><td class="n">${st ? m(st.balance) : '$ ____________'}</td><td>${st ? ok(eq(st.balance, r.bank_book)) : '<small>No reconciliation saved in Banking for this month: write the statement balance here.</small>'}</td></tr>
     <tr><td>Client account balance in the books (1010) on ${esc(r.to)}</td><td class="n">${m(r.bank_book)}</td><td></td></tr>
-    <tr><td>Total of all client balances (list below)</td><td class="n">${m(r.liability_total)}</td><td>${ok(eq(r.bank_book, r.liability_total))}</td></tr>
+    <tr><td>Total of all client balances (list below)</td><td class="n">${m(r.liability_total)}</td><td>${eq(r.bank_book, r.liability_total) ? ok(true) : +r.bank_book > +r.liability_total ? '<b style="color:#067647">✓ Covered</b>' : '<b style="color:#B42318">✗ Short: the client account holds less than is owed to clients (s. 8.1)</b>'}</td></tr>
+    ${+r.bank_book - +r.liability_total > 0.004 ? `<tr><td>The licensee's own money in the client account for bank fees (s. 5.1(a); not client money)</td><td class="n">${m(+r.bank_book - +r.liability_total)}</td><td></td></tr>` : ''}
     <tr><td>Any client balance below zero</td><td class="n">${neg ? 'Yes' : 'No'}</td><td>${neg ? '<b style="color:#B42318">✗ Not allowed (s. 6.3)</b>' : '<b style="color:#067647">✓</b>'}</td></tr></tbody></table>
   <h2>2. Money held for each client</h2>${r.clients.length ? `<table><thead><tr><th>Client</th><th class="n">Start of month</th><th class="n">Received</th><th class="n">Paid out</th><th class="n">End of month</th></tr></thead><tbody>
     ${r.clients.map((c) => `<tr><td>${esc(c.name)}</td><td class="n">${m(c.opening)}</td><td class="n">${m(c.received)}</td><td class="n">${m(c.paid_out)}</td><td class="n"><b>${m(c.closing)}</b></td></tr>`).join('')}</tbody>

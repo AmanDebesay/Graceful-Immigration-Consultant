@@ -6,6 +6,7 @@ const FIELDS = [
   ['phone', 'Business phone'], ['email', 'Public email'], ['address', 'Business address (printed on agreements, as CICC requires)'],
   ['gst_number', 'GST/HST registration number'], ['gst_rate', 'GST rate (%)'], ['notify_email', 'Send new-assessment alerts to'],
   ['pay_email', 'e-Transfer email for invoices (operating account)'], ['trust_email', 'e-Transfer email for retainers (client trust account)'],
+  ['operating_last4', 'Operating bank account: last 4 digits'], ['trust_last4', 'Client (trust) bank account: last 4 digits'],
 ];
 const money = (n) => Number(n || 0).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' });
 const total = (p) => (p.milestones || []).reduce((s, m) => s + Number(m.fee || 0), 0);
@@ -81,7 +82,7 @@ async function integrations(el) {
 async function business(el) {
   const { data: s, error } = await db.from('org_settings').select('*').eq('id', 1).single();
   if (error) { el.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
-  const FI = { business_name: 'briefcase', rcic_name: 'user', licence_number: 'idcard', phone: 'phone', email: 'mail', address: 'pin', gst_number: 'hash', gst_rate: 'coins', notify_email: 'bell', pay_email: 'wallet', trust_email: 'shield' };
+  const FI = { business_name: 'briefcase', rcic_name: 'user', licence_number: 'idcard', phone: 'phone', email: 'mail', address: 'pin', gst_number: 'hash', gst_rate: 'coins', notify_email: 'bell', pay_email: 'wallet', trust_email: 'shield', operating_last4: 'wallet', trust_last4: 'shield' };
   el.innerHTML = `<div class="bs-grid">
     <div class="card"><div class="card-h"><h3>${icon('briefcase')} Business details</h3><small style="color:var(--muted)">Used on agreements, invoices and emails</small></div>
       <form class="card-b" id="f"><div class="bs-fields">${FIELDS.map(([k, l]) => `<div class="field ${k === 'address' ? 'bs-wide' : ''}"><label for="${k}">${icon(FI[k] || 'note')} ${l}</label>
@@ -109,6 +110,7 @@ async function business(el) {
     const patch = Object.fromEntries(FIELDS.map(([k]) => [k, el.querySelector('#' + k).value.trim() || null]));
     patch.client_account_open = el.querySelector('#cao').checked;
     patch.gst_rate = Number(patch.gst_rate || 0);
+    for (const k of ['operating_last4', 'trust_last4']) if (patch[k] && !/^\d{3,4}$/.test(patch[k])) return fail(new Error('Bank account: enter only the last 4 digits (they tell the dashboard which account an e-Transfer or Stripe payout went into).'));
     for (const k of ['business_name', 'rcic_name', 'licence_number', 'phone', 'email', 'address', 'notify_email', 'pay_email', 'trust_email']) if (!patch[k]) return fail(new Error('Fill in every field except GST number.'));
     const { error: er } = await db.from('org_settings').update(patch).eq('id', 1);
     er ? fail(er) : toast('Settings saved');

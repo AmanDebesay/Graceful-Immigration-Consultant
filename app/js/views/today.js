@@ -1,6 +1,8 @@
 // Today: everything that needs you, most urgent first, each with a one-click action. Calls to return, deadlines this week,
-// your tasks, agreements waiting, earned fees to move from trust, client updates ready to send (owner) and new IRCC emails (owner).
-import { db, state, can, esc, icon, fmtDate, timeAgo, toast, fail, callFn, modal } from '../core.js';
+// your tasks, agreements waiting, earned fees to move from trust, client updates ready to send (owner), new IRCC emails (owner)
+// and money checks (finance): client account short, e-Transfers waiting for a receipt, card money at Stripe and where its
+// payout goes, and bank accounts to reconcile for last month.
+import { db, state, can, esc, icon, fmtDate, timeAgo, toast, fail, callFn, modal, rpc } from '../core.js';
 
 const CSS = `<style>
 .td-head{color:#fff;margin-bottom:16px}.td-head h2{font-family:var(--serif);font-size:28px;margin:4px 0}.td-head p{margin:0;color:#E9D8AE}
@@ -68,6 +70,7 @@ export async function render(el) {
     `<button class="btn btn-sm btn-gold" data-upd="${d.id}">Review &amp; send</button><button class="btn btn-sm" data-skip="${d.id}">Skip</button>`)).join('') || ok('No client updates waiting. They are drafted when a case moves to a new stage.'))]);
   if (crm) cards.push([appts.length, card('calendar', 'Appointments today and tomorrow', appts.length, appts.map((a) => row(esc(a.title), new Date(a.starts_at).toLocaleString('en-CA', { timeZone: 'America/Edmonton', weekday: 'short', hour: 'numeric', minute: '2-digit' }),
     a.meeting_link ? `<a class="btn btn-sm btn-gold" href="${esc(a.meeting_link)}" target="_blank" rel="noopener">${icon('video')} Join</a>` : a.contact_id ? `<a class="btn btn-sm" href="#/contacts/${a.contact_id}">Open</a>` : '')).join('') || ok('No appointments today or tomorrow'))]);
+  if (fin) cards.push([5, '<section class="td-card" id="moneyCard"><h3>' + icon('shield') + 'Money checks<span class="n">…</span></h3><div class="td-ok" style="color:#667085">Checking the books…</div></section>']);
   if (owner) cards.push([0, '<section class="td-card" id="irccCard"><h3>' + icon('globe') + 'New IRCC emails<span class="n">…</span></h3><div class="td-ok" style="color:#667085">Checking your IRCC folder…</div></section>']);
   // Most urgent first
   el.querySelector('#grid').innerHTML = cards.sort((a, b) => b[0] - a[0]).map((c) => c[1]).join('');
@@ -76,6 +79,7 @@ export async function render(el) {
     chip(tasks.length, 'tasks', '#/tasks'), fin && chip(trust.length, 'fees to move', '#/trust', true), owner && chip(drafts.length, 'client updates', '#/today')].filter(Boolean).join('');
 
   if (owner) irccCard(el.querySelector('#irccCard'));
+  if (fin) moneyCard(el.querySelector('#moneyCard'));
   el.onclick = async (e) => {
     const t = e.target.closest('[data-called],[data-dl],[data-task],[data-upd],[data-skip]'); if (!t) return;
     try {
@@ -112,6 +116,43 @@ function sendUpdate(d, done) {
       await db.from('client_update_drafts').update({ status: 'sent', subject, body, done_at: new Date().toISOString(), done_by: state.profile.id }).eq('id', d.id);
       toast(`Update sent to ${d.contacts.email}`); done();
     } }] });
+}
+
+// Money checks: what this week's bank reconciliation taught. Nothing here changes the books without a click.
+async function moneyCard(box) {
+  try {
+    const h = await rpc('money_health');
+    const stripe = Number(h.stripe_waiting) > 0.004 ? await callFn('pay', { action: 'payouts' }).catch(() => null) : null;
+    if (!box.isConnected) return;
+    const rows = [], money = (n) => Number(n || 0).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' });
+    const row = (main, sub, acts = '', red = false) => `<div class="td-row"${red ? ' style="background:#FEF3F2"' : ''}><div class="m"><b${red ? ' style="color:#B42318"' : ''}>${main}</b><small>${sub}</small></div><div class="acts">${acts}</div></div>`;
+    if (Number(h.shortfall) > 0.004) rows.push(row(`Client account short by ${money(h.shortfall)}`, `Holds ${money(h.trust_bank)}, owes clients ${money(h.owed_to_clients)}. Put the business's own money in today (s. 8.1).`, '<a class="btn btn-sm btn-gold" href="#/trust">Fix</a>', true));
+    (h.negative_clients || []).forEach((c) => rows.push(row(`${esc(c.name)} is below zero in the client account`, `${money(c.balance)}: more was paid out than received (s. 6.3)`, `<a class="btn btn-sm" href="#/contacts/${c.contact_id}">Open</a>`, true)));
+    if (+h.etransfers_waiting) rows.push(row(`${h.etransfers_waiting} e-Transfer${+h.etransfers_waiting === 1 ? '' : 's'} waiting for a receipt`, `${money(h.etransfers_waiting_amount)} from the bank emails. Receipt from the list, so the account and amount come from the bank.`, '<a class="btn btn-sm btn-gold" href="#/client-receipts">Receipt</a>'));
+    if (Number(h.stripe_waiting) > 0.004) {
+      const recorded = new Set(((await db.from('journal_entries').select('memo').ilike('memo', 'Stripe payout po_%')).data || []).map((e) => e.memo.split(' ')[2]));
+      const next = (stripe?.payouts || []).find((p) => ['pending', 'in_transit'].includes(p.status));
+      const toTrust = (l4) => l4 && stripe?.trust_last4 && String(l4).slice(-3) === String(stripe.trust_last4).slice(-3);
+      const where = (l4, bank) => (l4 ? `${bank ? esc(bank) + ' ' : ''}account ending ${esc(l4)}${toTrust(l4) ? ' (the CLIENT account)' : stripe?.operating_last4 && String(l4).slice(-3) === String(stripe.operating_last4).slice(-3) ? ' (operating)' : ''}` : 'bank account not known yet');
+      rows.push(row(`${money(h.stripe_waiting)} card money at Stripe`, next ? `Payout of ${money(next.amount)} arrives ${fmtDate(next.arrival)} in the ${where(next.last4, next.bank)}.` : stripe ? `Stripe holds ${money(stripe.pending)} pending, ${money(stripe.available)} available. It pays out to the ${where(stripe.destination)}.` : 'Recorded in the books; paid out to the bank by Stripe a few days after each payment.',
+        '<a class="btn btn-sm" href="https://dashboard.stripe.com/payouts" target="_blank" rel="noopener">Stripe</a>', toTrust(next?.last4 || stripe?.destination)));
+      if (toTrust(next?.last4 || stripe?.destination)) rows.push(row('Stripe pays out to the client account', 'Card payments are business money. In Stripe: Settings, Bank accounts, make the operating account the default for CAD.', '', true));
+      (stripe?.payouts || []).filter((p) => p.status === 'paid' && !recorded.has(p.id)).slice(0, 3).forEach((p) => rows.push(row(`Stripe payout ${money(p.amount)} arrived ${fmtDate(p.arrival)}`, `In the ${where(p.last4, p.bank)}. Record it so the books show the money in the bank.`, `<button class="btn btn-sm btn-gold" data-po="${esc(p.id)}" data-amt="${p.amount}" data-dt="${esc(p.arrival)}" data-trust="${toTrust(p.last4) ? 1 : ''}">Record</button>`)));
+    }
+    (h.to_reconcile || []).forEach((a) => rows.push(row(`Reconcile ${esc(a.name)}`, `Not reconciled to ${fmtDate(h.month_end)} yet${a.last ? ` (last: ${fmtDate(a.last)})` : ''}. Import the bank file and match.${/trust/i.test(a.name) || a.code === '1010' ? ' CICC requires the client account every month.' : ''}`, `<a class="btn btn-sm" href="#/banking?a=${a.id}">Reconcile</a>`)));
+    const red = rows.filter((r) => r.includes('#FEF3F2')).length;
+    box.innerHTML = `<h3>${icon('shield')}Money checks<span class="n${red ? ' r' : ''}">${rows.length}</span></h3>${rows.join('') || `<div class="td-ok">${icon('check')} Client account covered${Number(h.own_funds) > 0.004 ? ` (plus ${money(h.own_funds)} of the business's own money for fees)` : ''}, no e-Transfers waiting, nothing at Stripe, banks reconciled.</div>`}`;
+    box.querySelectorAll('[data-po]').forEach((b) => (b.onclick = async () => {
+      if (b.dataset.trust) return fail(new Error('This payout went into the client account. Card money is business money: move it to operating at the bank, then record the payout to operating.'));
+      b.disabled = true;
+      try {
+        const { accounts } = await import('../fin.js'), accs = await accounts();
+        await rpc('record_transfer', { p_date: b.dataset.dt, p_from: accs.find((a) => a.system_key === 'stripe_clearing').id, p_to: accs.find((a) => a.system_key === 'operating_bank').id,
+          p_amount: +b.dataset.amt, p_memo: `Stripe payout ${b.dataset.po} to the operating account` });
+        b.closest('.td-row').style.opacity = '.35'; toast('Payout recorded');
+      } catch (e) { b.disabled = false; fail(e); }
+    }));
+  } catch (e) { if (box.isConnected) box.innerHTML = `<h3>${icon('shield')}Money checks</h3><div class="td-ok" style="color:#667085;font-weight:500">${esc(e.message)}</div>`; }
 }
 
 async function irccCard(box) {

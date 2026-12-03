@@ -1,6 +1,8 @@
 // Finds Interac e-Transfer auto-deposit emails in the firm's mailboxes and lists each e-Transfer in `etransfers`:
-// who sent it, how much, the reference and message, and which account it went into (payments@ = operating,
-// clientfunds@ = client trust). It suggests the client (invoice number in the message, or the sender's name) and
+// who sent it, how much, the reference and message, and which account it went into. The bank names the account in the
+// email ("Account ending in 1234"), matched against the last 4 digits in Business settings; only when it doesn't is the
+// account taken from the address the money was sent to (payments@ = operating, clientfunds@ = client trust). The mailbox
+// the notice arrived in says nothing: notices for both accounts may be delivered to the same mailbox. It suggests the client (invoice number in the message, or the sender's name) and
 // marks it done by itself when a receipt for the same amount already exists. Nothing is posted to the books here.
 // Called every 15 minutes by cron (x-alert-secret) and by finance staff from Client Receipts ("Check now").
 import { adminClient, callerProfile, corsHeaders, hasPerm, isCompanyEmail, json } from "../_shared/common.ts";
@@ -29,7 +31,9 @@ export function parseInterac(subject: string, text: string) {
   if (s1) sender = clean(s1[1]).replace(/^(INTERAC e-Transfer|Interac e-Transfer|Virement INTERAC)\s*[:-]?\s*/i, "");
   const ref = all.match(/(?:Reference\s*(?:Number|No\.?|#)?|Num[ée]ro\s+de\s+r[ée]f[ée]rence)\s*:?\s*([A-Za-z0-9]{6,})/i);
   const msg = all.match(/(?:\bMessage|\bMemo)\s*:\s*([^\n]{1,300})/i);
-  return { amount: amount && amount > 0 ? amount : null, sender: sender.slice(0, 120) || null, reference: ref?.[1] ?? null, message: msg ? clean(msg[1]).slice(0, 300) : null };
+  const last4 = all.match(/(?:account|compte)\b[^\n\d]{0,40}?(?:ending (?:in|with)|se terminant par|finissant par)\s*[*xX•.\s]*(\d{3,4})\b/i);
+  return { amount: amount && amount > 0 ? amount : null, sender: sender.slice(0, 120) || null, reference: ref?.[1] ?? null, message: msg ? clean(msg[1]).slice(0, 300) : null,
+    last4: last4?.[1] ?? null };
 }
 
 Deno.serve(async (req) => {
@@ -45,7 +49,8 @@ Deno.serve(async (req) => {
   if (!graphConfigured()) return json(req, { error: "Microsoft 365 isn't connected yet." }, 503);
 
   const { data: integ } = await admin.from("integration_settings").select("etransfer_mailboxes").eq("id", 1).single();
-  const { data: org } = await admin.from("org_settings").select("pay_email, trust_email, business_name").eq("id", 1).single();
+  const { data: org } = await admin.from("org_settings").select("pay_email, trust_email, business_name, operating_last4, trust_last4").eq("id", 1).single();
+  const sameDigits = (a?: string | null, b?: string | null) => !!a && !!b && (a.endsWith(b) || b.endsWith(a));
   const opAddr = (org?.pay_email || "payments@gracefulimmigration.ca").toLowerCase();
   const trAddr = (org?.trust_email || "clientfunds@gracefulimmigration.ca").toLowerCase();
   const boxes: string[] = [...new Set(((integ?.etransfer_mailboxes ?? [opAddr, trAddr]) as string[]).map((b) => b.toLowerCase()).filter(isCompanyEmail))];
@@ -85,9 +90,11 @@ Deno.serve(async (req) => {
       if (!p.amount) continue;
       const to = ((m.toRecipients ?? []) as any[]).map((r) => String(r.emailAddress?.address ?? "").toLowerCase());
       const lower = `${text}`.toLowerCase();
-      const sentTo = to.includes(trAddr) || box === trAddr ? trAddr : to.includes(opAddr) || box === opAddr ? opAddr
-        : lower.includes(trAddr) ? trAddr : lower.includes(opAddr) ? opAddr : (to[0] ?? null);
-      const account = sentTo === trAddr ? "trust" : sentTo === opAddr ? "operating" : null;
+      // The address the money was sent to: named in the email body ("deposited … at clientfunds@…"), else the recipient.
+      const sentTo = lower.includes(trAddr) ? trAddr : lower.includes(opAddr) ? opAddr : to.includes(trAddr) ? trAddr : to.includes(opAddr) ? opAddr
+        : box === trAddr ? trAddr : box === opAddr ? opAddr : (to[0] ?? null);
+      const byDigits = sameDigits(p.last4, org?.trust_last4) ? "trust" : sameDigits(p.last4, org?.operating_last4) ? "operating" : null;
+      const account = byDigits ?? (sentTo === trAddr ? "trust" : sentTo === opAddr ? "operating" : null);
       if (p.reference) {
         const { data: dup } = await admin.from("etransfers").select("id").eq("reference", p.reference).maybeSingle();
         if (dup) continue;   // the same e-Transfer seen in another mailbox
@@ -126,7 +133,7 @@ Deno.serve(async (req) => {
       const self = isOwn(p.sender);
       const auto = !!(payment_id || trust_id);
       const { error } = await admin.from("etransfers").insert({
-        message_id: m.id, mailbox: box, sent_to: sentTo, account, sender_name: p.sender, amount: p.amount, received_at: m.receivedDateTime,
+        message_id: m.id, mailbox: box, sent_to: sentTo, account, account_last4: p.last4, sender_name: p.sender, amount: p.amount, received_at: m.receivedDateTime,
         reference: p.reference, message: p.message, subject: subject.slice(0, 300), contact_id, invoice_id,
         status: auto ? "receipted" : self ? "ignored" : "new", payment_id, trust_id,
         note: auto ? "Matched to a receipt already recorded." : self ? "From your own business (a transfer between your accounts)." : null,

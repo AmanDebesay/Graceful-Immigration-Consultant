@@ -112,6 +112,45 @@ export async function fetchAll(build) {
 
 const changed = () => { clearFinCache(); window.dispatchEvent(new Event('books-changed')); };
 
+// ── Before money typed in by hand is recorded ──
+// The same money must not be recorded twice, and only money that really reached the bank is recorded. Checks: the same
+// reference already on a receipt; an e-Transfer from the bank emails that this should be receipted from (it says which
+// account it went into, and keeps track of one e-Transfer split between several clients); money the client already has
+// in the client account. → 'ok' (go ahead), 'cancel', or { et } (receipt it from that e-Transfer instead).
+export async function moneyInCheck({ contactId, amount, method, reference, date, toTrust = false }) {
+  if (!(amount > 0) || method === 'trust' || method === 'card') return 'ok';
+  const r = await rpc('money_check', { p_contact: contactId || null, p_amount: amount, p_reference: reference || null, p_date: date || null }).catch(() => null);
+  if (!r) return 'ok';
+  const warn = [], picks = [];
+  const byRef = r.etransfer_by_ref;
+  if (byRef) {
+    if (Number(byRef.left) < amount - 0.005) throw new Error(`The e-Transfer with reference ${reference} is ${money(byRef.amount)} and only ${money(byRef.left)} of it is left to receipt. Check the amount, or the receipts already issued for it in Client Receipts.`);
+    picks.push({ id: byRef.id, amount: byRef.amount, left: byRef.left, sender: byRef.sender, account: byRef.account, reference });
+  } else if ((r.same_ref || []).length) {
+    warn.push(`Reference <b>${esc(reference)}</b> is already recorded: ${r.same_ref.map((x) => `${esc(x.number || '')} · ${esc(x.name || '')} · ${money(x.amount)} on ${fmtDate(x.date)}`).join('; ')}. Record it again only if the same e-Transfer really paid for more than one thing.`);
+  }
+  if (!picks.length && method === 'etransfer') {
+    picks.push(...(r.waiting || []).slice(0, 4));
+    if (!picks.length && r.etransfers_known) warn.push(`No e-Transfer of ${money(amount)} is waiting in the bank emails. Check that the money is really in the bank (and which account) before recording it.`);
+  }
+  if (!toTrust && Number(r.trust_balance) > 0.005) warn.push(`This client already has <b>${money(r.trust_balance)}</b> in the client (trust) account. If this payment is that money, don't record it again: use <b>Transfer from client's trust funds</b> once the work is done and invoiced.`);
+  if (!warn.length && !picks.length) return 'ok';
+  const acct = (a) => (a === 'trust' ? 'client (trust) account' : a === 'operating' ? 'operating account' : 'account not known');
+  return new Promise((resolve) => {
+    let done = false; const end = (v) => { if (!done) { done = true; resolve(v); } };
+    const m = modal({ title: 'Check before recording', wide: true,
+      body: `${picks.length ? `<p style="margin-top:0">${byRef ? 'This reference is an e-Transfer from the bank emails.' : `e-Transfer${picks.length > 1 ? 's' : ''} of this amount waiting for a receipt:`} Receipt it from there, so the account it went into and the amount are taken from the bank's email.</p>
+        ${picks.map((p, i) => `<div class="row" style="gap:10px;border:1px solid var(--line,#E3DCCD);border-radius:10px;padding:8px 12px;margin-bottom:6px"><div style="flex:1"><b>${esc(p.sender || 'Unknown sender')}</b> · ${money(p.left ?? p.amount)}${p.date ? ` · ${fmtDate(p.date)}` : ''}${p.reference ? ` · ref ${esc(p.reference)}` : ''}<br><small class="dk-muted">Went into the ${acct(p.account)}</small></div><button class="btn btn-sm btn-gold" data-use="${i}">Use this e-Transfer</button></div>`).join('')}` : ''}
+        ${warn.map((w) => `<div class="alert ${/already|No e-Transfer/.test(w) ? 'err' : 'info'}" style="margin-top:8px">${w}</div>`).join('')}`,
+      actions: [{ label: 'Cancel', onClick: () => end('cancel') }, { label: 'Record anyway', cls: 'btn-danger', onClick: () => end('ok') }] });
+    m.el.querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => {
+      const { data: et } = await db.from('etransfers').select('*').eq('id', picks[+b.dataset.use].id).single();
+      m.close(); end(et ? { et } : 'cancel');
+    }));
+    new MutationObserver((_, o) => { if (!m.el.isConnected) { o.disconnect(); end('cancel'); } }).observe(document.body, { childList: true });
+  });
+}
+
 // ── Receive payment ──
 export async function receivePayment(contactId) {
   const [contacts, accs] = await Promise.all([contactsList(), accounts()]);
@@ -130,6 +169,10 @@ export async function receivePayment(contactId) {
     actions: [{ label: 'Cancel' }, { label: 'Save payment', cls: 'btn-primary', onClick: async (el) => {
       const apps = [...el.querySelectorAll('[data-inv]')].map((i) => ({ invoice_id: i.dataset.inv, amount: num(i.value) })).filter((a) => a.amount > 0);
       if (!apps.length) throw new Error('Enter an amount against at least one invoice.');
+      const chk = await moneyInCheck({ contactId: el.querySelector('#pc').value, amount: num(apps.reduce((s, a) => s + a.amount, 0)), method: el.querySelector('#pm').value,
+        reference: el.querySelector('#pr').value.trim(), date: el.querySelector('#pd').value });
+      if (chk === 'cancel') return false;
+      if (chk.et) { setTimeout(() => issueReceipt(chk.et), 0); return; }
       const pid = await rpc('receive_payment', { p_contact: el.querySelector('#pc').value, p_date: el.querySelector('#pd').value, p_method: el.querySelector('#pm').value,
         p_deposit_account: el.querySelector('#pa').value || null, p_reference: el.querySelector('#pr').value || null, p_memo: el.querySelector('#pmemo').value || null, p_applications: apps });
       const from = el.querySelector('#pfrom').value.trim();
@@ -514,6 +557,9 @@ export async function quickSale(contactId) {
       if (!cid) throw new Error('Choose a client.');
       if (!desc) throw new Error('Add a description.');
       if (amt <= 0) throw new Error('Enter the amount.');
+      const chk = await moneyInCheck({ contactId: cid, amount: num(amt + (el.querySelector('#qt').checked ? num(amt * rate / 100) : 0)), method: v('#qm'), reference: v('#qr').trim(), date: v('#qdt') });
+      if (chk === 'cancel') return false;
+      if (chk.et) { setTimeout(() => issueReceipt(chk.et), 0); return; }
       const it = items.find((x) => x.id === v('#qi'));
       const client = contacts.find((c) => c.id === cid);
       const from = v('#qfrom').trim();
@@ -604,6 +650,12 @@ export async function issueReceipt(pre = {}) {
       if (amt <= 0) throw new Error('Enter the amount received.');
       if (et && amt > left + 0.001) throw new Error(`Only ${money(left)} of this e-Transfer is left to receipt.`);
       if (!acct) throw new Error('Choose which account the money went into.');
+      if (et?.account && acct !== et.account) throw new Error(`The bank's email says this e-Transfer went into the ${et.account === 'trust' ? 'client (trust) account' : 'operating account'}. Record it there.`);
+      if (!et) {
+        const chk = await moneyInCheck({ contactId: cid, amount: amt, method: v('#m'), reference: v('#r').trim(), date, toTrust: acct === 'trust' });
+        if (chk === 'cancel') return false;
+        if (chk.et) { setTimeout(() => issueReceipt(chk.et), 0); return; }
+      }
       let kind, id;
       if (acct === 'trust') {
         id = await rpc('trust_transaction', { p_contact: cid, p_date: date, p_type: 'deposit', p_amount: amt, p_method: v('#m'), p_reference: v('#r') || null, p_memo: v('#memo').trim() || 'Retainer held in trust' });
@@ -663,6 +715,11 @@ export async function issueReceipt(pre = {}) {
     showFor(); gstNote();
   }
   el.querySelectorAll('[name="acct"]').forEach((r) => (r.onchange = showAcct));
+  // The bank's email named the account: that is where the money is, so the other choice is locked.
+  if (et?.account) {
+    el.querySelectorAll('[name="acct"]').forEach((r) => { r.disabled = r.value !== et.account; r.closest('label').style.opacity = r.value === et.account ? '' : '.45'; });
+    el.querySelector('.ir-acct').insertAdjacentHTML('afterend', `<small class="dk-muted" style="display:block;margin:-6px 0 10px">Set from the bank's email${et.account_last4 ? ` (account ending in ${esc(et.account_last4)})` : ''}. If that is wrong, mark the e-Transfer in Client Receipts and tell the owner.</small>`);
+  }
   // The person who paid isn't in Contacts yet: add them here without leaving the form.
   $('#newC').onclick = (e) => {
     e.preventDefault();

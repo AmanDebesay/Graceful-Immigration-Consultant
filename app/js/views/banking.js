@@ -1,14 +1,18 @@
 import { db, can, esc, icon, fmtDate, rpc, toast, fail, today } from '../core.js';
-import { money, num, accounts, isBank, newTransfer, downloadCsv, expenseForm, transferForm, billPaymentForm } from '../fin.js';
+import { money, num, accounts, isBank, newTransfer, downloadCsv, expenseForm, transferForm, billPaymentForm, issueReceipt } from '../fin.js';
+import { parseBankCsv, statementEnd, matchLines } from '../bank-import.js';
 
 const SRC = { invoice: 'Invoice', invoice_void: 'Invoice void', payment: 'Payment', payment_void: 'Payment void', expense: 'Expense', expense_void: 'Expense void',
   bill: 'Bill', bill_void: 'Bill void', bill_payment: 'Bill payment', trust: 'Trust', transfer: 'Transfer', manual: 'Journal' };
 
+// Kept while the page re-draws after a change (e.g. recording a bank fee from an imported bank file)
+const keep = { mode: null, account: null, files: {} };
+
 export async function render(el) {
-  const accs = (await accounts()).filter((a) => isBank(a) && a.active);
+  const all = await accounts(), accs = all.filter((a) => isBank(a) && a.active);
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
-  let accountId = qs.get('a') || accs[0]?.id;
-  let mode = 'register';
+  let accountId = qs.get('a') || (accs.some((a) => a.id === keep.account) ? keep.account : accs[0]?.id);
+  let mode = keep.mode || 'register';
   const manage = can('finance.manage');
 
   const balances = {};
@@ -23,8 +27,8 @@ export async function render(el) {
     <div class="toolbar"><div class="seg" id="mode"><button data-k="register">Register</button>${manage ? '<button data-k="reconcile">Reconcile</button>' : ''}</div>
       <div class="grow"></div><button class="btn" id="csv">${icon('file')} Export</button>${manage ? `<button class="btn" id="xfer">Transfer</button>` : ''}</div>
     <div id="body"></div>`;
-  el.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => { accountId = b.dataset.a; draw(); }));
-  el.querySelector('#mode').onclick = (e) => { if (e.target.dataset.k) { mode = e.target.dataset.k; draw(); } };
+  el.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => { accountId = keep.account = b.dataset.a; draw(); }));
+  el.querySelector('#mode').onclick = (e) => { if (e.target.dataset.k) { mode = keep.mode = e.target.dataset.k; draw(); } };
   el.querySelector('#xfer')?.addEventListener('click', () => newTransfer());
   window.addEventListener('books-changed', () => render(el), { once: true });
   let lines = [];
@@ -62,10 +66,13 @@ export async function render(el) {
           <div class="field"><label>Statement ending balance${liability ? ' (amount owed)' : ''}</label><input class="input" type="number" step="0.01" id="sb"></div></div>
         <div class="recon-sum"><div><small>Beginning balance</small><b>${money(liability ? -begin : begin)}</b></div><div><small>Cleared</small><b id="rc">—</b></div>
           <div><small>Statement</small><b id="rs">—</b></div><div><small>Difference</small><b id="rd">—</b></div></div>
+        <div class="row" style="gap:10px;flex-wrap:wrap;margin:8px 0"><button class="btn btn-gold" id="imp">${icon('upload')} Import bank file (CSV)</button><input type="file" id="impf" accept=".csv,text/csv" hidden>
+          <small class="dk-muted" style="flex:1;min-width:240px" id="impn">TD EasyWeb: My Accounts, the account, Download (the arrow icon), choose the dates, CSV. RBC: the account, Download, CSV. Matching lines are ticked for you.</small></div>
+        <div id="bankx"></div>
         <p style="color:var(--muted);margin:10px 0">Tick each transaction that appears on your bank statement. When the difference is $0.00, finish.</p>
         <div class="table-wrap">${open.length ? `<table class="t"><thead><tr><th style="width:40px"><input type="checkbox" id="all" aria-label="Select all"></th><th>Date</th><th>Description</th><th style="text-align:right">Out</th><th style="text-align:right">In</th></tr></thead><tbody>
           ${open.map((l) => `<tr><td><input type="checkbox" class="rl" data-id="${l.id}" data-v="${+l.debit - +l.credit}"></td><td>${fmtDate(l.journal_entries.entry_date)}</td>
-            <td>${esc(l.contacts?.full_name || l.vendors?.name || '')} ${esc(l.description || l.journal_entries.memo || '')}</td>
+            <td>${esc(l.contacts?.full_name || l.vendors?.name || '')} ${esc(l.description || l.journal_entries.memo || '')} <span data-tag="${l.id}"></span></td>
             <td style="text-align:right">${+l.credit ? money(l.credit) : ''}</td><td style="text-align:right">${+l.debit ? money(l.debit) : ''}</td></tr>`).join('')}</tbody></table>`
           : '<div class="empty">Everything is reconciled.</div>'}</div>
         <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn btn-gold" id="finish" disabled>Finish reconciliation</button></div>
@@ -84,14 +91,51 @@ export async function render(el) {
     };
     body.addEventListener('input', calc); body.addEventListener('change', calc);
     body.querySelector('#all')?.addEventListener('change', (e) => { body.querySelectorAll('.rl').forEach((c) => (c.checked = e.target.checked)); calc(); });
+    // Bank file: tick the book lines it shows, fill in the statement end, and list what the books are missing.
+    const applyFile = () => {
+      const f = keep.files[accountId]; if (!f) return;
+      const book = open.map((l) => ({ id: l.id, v: num(+l.debit - +l.credit), date: l.journal_entries.entry_date }));
+      const pairs = matchLines(f.rows, book), hit = new Set([...pairs.values()].flat()), end = statementEnd(f.rows);
+      body.querySelectorAll('.rl').forEach((c) => { if (hit.has(+c.dataset.id)) c.checked = true; });
+      if (end.date) body.querySelector('#sd').value = end.date;
+      if (end.balance !== null) body.querySelector('#sb').value = liability ? Math.abs(end.balance) : end.balance;
+      open.forEach((l) => { const t = body.querySelector(`[data-tag="${l.id}"]`); if (!t) return;
+        t.innerHTML = hit.has(l.id) ? '<span class="badge b-GREEN">On the bank file</span>' : l.journal_entries.entry_date <= (end.date || '') ? '<span class="badge b-RED">Not on the bank file</span>' : ''; });
+      const miss = f.rows.map((r, i) => ({ ...r, i })).filter((r) => !pairs.has(r.i));
+      body.querySelector('#impn').innerHTML = `<b>${esc(f.name)}</b>: ${f.rows.length} line${f.rows.length === 1 ? '' : 's'}, ${pairs.size} matched to the books and ticked${end.balance !== null ? `, statement balance ${money(end.balance)} on ${fmtDate(end.date)}` : ''}. <a href="#" id="impx">Remove file</a>`;
+      body.querySelector('#impx').onclick = (e) => { e.preventDefault(); delete keep.files[accountId]; draw(); };
+      const isFee = (d) => /fee|charge|plan|service|interac-sc|frais/i.test(d);
+      body.querySelector('#bankx').innerHTML = miss.length ? `<div class="alert err" style="display:block"><b>${miss.length} bank line${miss.length === 1 ? ' is' : 's are'} not in the books yet.</b> Record ${miss.length === 1 ? 'it' : 'each one'} with the right button; it is then matched and ticked.
+        <table class="t" style="margin-top:8px;background:#fff"><tbody>${miss.map((r) => `<tr><td style="white-space:nowrap">${fmtDate(r.date)}</td><td>${esc(r.desc)}</td><td style="text-align:right;white-space:nowrap"><b>${r.amount < 0 ? '−' : '+'}${money(Math.abs(r.amount))}</b></td>
+          <td style="text-align:right;white-space:nowrap">${r.amount < 0 ? `${isFee(r.desc) ? `<button class="btn btn-sm btn-gold" data-fee="${r.i}">Bank fee</button> ` : ''}<button class="btn btn-sm" data-exp="${r.i}">Expense…</button> <button class="btn btn-sm" data-xf="${r.i}">Transfer…</button>`
+            : `<button class="btn btn-sm btn-gold" data-rec="${r.i}">Receipt…</button> <button class="btn btn-sm" data-xf="${r.i}">Transfer…</button>`}</td></tr>`).join('')}</tbody></table></div>` : '';
+      const fee = all.find((a) => a.code === '5200');
+      body.querySelectorAll('[data-fee]').forEach((b) => (b.onclick = async () => {
+        const r = f.rows[+b.dataset.fee]; b.disabled = true;
+        try {
+          await rpc('record_expense', { p: { date: r.date, payee: r.desc || 'Bank fee', account_id: fee?.id, payment_account_id: accountId, amount: Math.abs(r.amount), tax: 0, memo: 'Bank fee (from the bank file)' } });
+          toast('Bank fee recorded'); window.dispatchEvent(new Event('books-changed'));
+        } catch (e) { b.disabled = false; fail(e); }
+      }));
+      body.querySelectorAll('[data-exp]').forEach((b) => (b.onclick = () => expenseForm()));
+      body.querySelectorAll('[data-xf]').forEach((b) => (b.onclick = () => newTransfer()));
+      body.querySelectorAll('[data-rec]').forEach((b) => (b.onclick = () => issueReceipt()));
+    };
+    body.querySelector('#imp').onclick = () => body.querySelector('#impf').click();
+    body.querySelector('#impf').onchange = async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      const rows = parseBankCsv(await file.text());
+      if (!rows.length) return fail(new Error('No transactions found in this file. Download the CSV (comma-separated) file from the bank.'));
+      keep.files[accountId] = { name: file.name, rows }; draw();
+    };
     body.querySelector('#finish').onclick = async () => {
       try {
         await rpc('complete_reconciliation', { p_account: accountId, p_statement_date: body.querySelector('#sd').value, p_ending: calc(),
           p_line_ids: [...body.querySelectorAll('.rl:checked')].map((c) => +c.dataset.id) });
-        toast('Reconciliation complete'); mode = 'register'; draw();
+        delete keep.files[accountId]; toast('Reconciliation complete'); mode = keep.mode = 'register'; draw();
       } catch (e) { fail(e); }
     };
-    calc();
+    applyFile(); calc();
   }
   // Edit straight from the register: expenses, transfers and bill payments open their form; other types open their page.
   const EDIT = ['expense', 'transfer', 'bill_payment'];
