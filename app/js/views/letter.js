@@ -1,6 +1,6 @@
 // Submission letter editor: guided form on the left, readiness check + live letter on the right.
 // Drafts autosave. The RCIC finalizes (locks) the letter; their saved handwritten signature is placed on it then.
-import { db, state, can, esc, icon, fmtDate, fmtDateTime, modal, confirmBox, toast, fail } from '../core.js';
+import { db, state, can, esc, icon, fmtDate, fmtDateTime, modal, confirmBox, toast, fail, callFn } from '../core.js';
 import { TYPES, COACH, DELIVERY, letterHtml, letterText, checkLetter } from '../letter-templates.js';
 import { letterBadge } from './letters.js';
 
@@ -84,6 +84,7 @@ export async function render(el, [id], { setTitle }) {
 
   el.innerHTML = `<div class="toolbar no-print"><a class="btn btn-sm" href="#/contacts/${L.contact_id}">← ${esc(L.contacts?.full_name || 'Client')}</a>${letterBadge(L.status)}
       <small class="dk-muted" style="margin-left:6px">${esc(L.number)} · ${esc(t.short)}${L.cases ? ` · <a href="#/cases/${L.cases.id}">${esc(L.cases.case_number)}</a>` : ''}</small><span id="saved" class="dk-muted" style="font-size:12px;margin-left:8px"></span><div class="grow"></div>
+      ${state.profile.role === 'owner' && !locked ? `<button class="btn btn-gold" id="aidraft">${icon('sparkle')} Draft with AI</button>` : ''}
       ${can('letters.view') ? `<button class="btn" id="review">${icon('sparkle')} AI review</button>` : ''}
       ${can('letters.view') ? `<button class="btn" id="explain">${icon('users')} Explain to client</button>` : ''}<button class="btn" id="files">${icon('folder')} Upload file names</button>
       <button class="btn" id="word">${icon('file')} Word</button><button class="btn" id="print">${icon('file')} Print / PDF</button>
@@ -264,6 +265,99 @@ ${scrub(letterText(d, L.type)).slice(0, 14000)}`;
         changed(); toast('Section replaced. Check names, facts and [placeholders].');
       } }])] });
   }
+
+  // ── Draft with AI (owner only: the documents and text go to the AI as they are) ──
+  // Many documents + pasted text → the AI keeps case notes, asks the important questions first, then writes the whole letter
+  // in this type's structure. The conversation and notes are kept on the letter, so drafting can continue later.
+  el.querySelector('#aidraft')?.addEventListener('click', () => {
+    const ses = d.ai_draft ||= { facts: '', messages: [] };
+    let files = [], draft = null, busy = false;
+    const spec = { label: t.label, kind: t.kind, test: t.test, opening_help: t.opening.help, conclusion_hint: t.conclusion, enclosures_hint: t.enclosures,
+      sections: t.sections.map((x) => ({ key: x.key, heading: x.heading, help: x.help, optional: !!x.optional })), particulars: pList.map(([k, lab]) => ({ key: k, label: lab })), particulars_now: d.particulars };
+    const mm = modal({ title: `Draft with AI · ${t.short}`, wide: true,
+      body: `<style>.ld-chat{max-height:42vh;overflow:auto;display:flex;flex-direction:column;gap:8px;margin:10px 0;padding:2px}.ld-b{padding:9px 12px;border-radius:12px;font-size:13.5px;line-height:1.5;max-width:92%}
+        .ld-b.u{align-self:flex-end;background:#0B2A5C;color:#fff;white-space:pre-wrap}.ld-b.a{align-self:flex-start;background:#F4F1EA;color:#1C2333}.ld-b.a p{margin:0 0 6px}.ld-b.a ol,.ld-b.a ul{margin:4px 0 4px 18px;padding:0}
+        .ld-drop{border:2px dashed #D9CBA8;border-radius:12px;padding:12px;text-align:center;cursor:pointer;background:#FFFCF4;color:#0B2A5C}.ld-drop.on{border-color:#0B2A5C;background:#EEF2F8}.ld-drop small{display:block;color:#667085}
+        .ld-files{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.ld-files span{background:#fff;border:1px solid #E4DAC6;border-radius:99px;padding:3px 10px;font-size:12px}.ld-files span.sent{opacity:.55}.ld-files button{border:0;background:none;color:#98A2B3;cursor:pointer;padding:0 0 0 4px}</style>
+        <p class="dk-muted" style="margin:0 0 8px;font-size:12.5px">Give the AI everything: the refusal or IRCC letter, GCMS notes, the earlier submission, the client's documents, emails, your notes. It reads them, asks what it still needs (most important first), then writes the whole letter. Nothing changes in the letter until you click <b>Put the draft into the letter</b>. The documents are sent to the AI (Anthropic) as they are, by your choice as the owner; check every fact and citation.</p>
+        <div class="ld-drop" id="ldDrop">${icon('upload')} <b>Drop documents here, or click to choose</b><small>PDF, Word, photos, emails, text, up to 20 at a time. You can add more later.</small><input type="file" id="ldIn" multiple hidden></div>
+        <div class="ld-files" id="ldFiles"></div>
+        <div class="ld-chat" id="ldChat"></div>
+        <details style="margin-bottom:8px"><summary class="dk-muted" style="cursor:pointer;font-size:12.5px">The AI's case notes</summary><div id="ldFacts" style="white-space:pre-wrap;font-size:12.5px;max-height:24vh;overflow:auto;background:#FAF8F3;border-radius:8px;padding:8px;margin-top:6px"></div></details>
+        <textarea class="input" id="ldMsg" rows="4" placeholder="Paste text (refusal letter, GCMS notes, the client's story…) or answer the AI's questions here."></textarea>`,
+      actions: [{ label: 'Close' }, { label: 'Send', cls: 'btn-primary', onClick: () => { go(false); return false; } }, { label: 'Write the letter now', cls: 'btn', onClick: () => { go(true); return false; } },
+        { label: 'Put the draft into the letter', cls: 'btn-gold', onClick: () => apply() }] });
+    const m = mm.el, $ = (q) => m.querySelector(q);
+    const putBtn = [...m.querySelectorAll('.modal-f .btn')].pop();
+    const drawFiles = () => { $('#ldFiles').innerHTML = files.map((f, i) => `<span class="${f.sent ? 'sent' : ''}">${esc(f.file.name)}${f.sent ? ' ✓' : `<button type="button" data-x="${i}" aria-label="Remove">×</button>`}</span>`).join(''); };
+    const drawChat = async () => {
+      const { md } = await import('./assistant.js');
+      $('#ldChat').innerHTML = ses.messages.length ? ses.messages.map((x) => `<div class="ld-b ${x.role === 'assistant' ? 'a' : 'u'}">${x.role === 'assistant' ? md(x.text) : esc(x.text.length > 1200 ? x.text.slice(0, 1200) + '… (pasted text)' : x.text)}</div>`).join('')
+        : '<div class="ld-b a">Add the documents and any text you have, then press <b>Send</b>. I will read them and ask only what I still need.</div>';
+      $('#ldChat').scrollTop = $('#ldChat').scrollHeight;
+      $('#ldFacts').textContent = ses.facts || 'Nothing yet.';
+      putBtn.disabled = !draft;
+    };
+    const add = (list) => { for (const f of list) if (files.length < 40) files.push({ file: f, sent: false }); drawFiles(); };
+    $('#ldDrop').onclick = () => $('#ldIn').click();
+    $('#ldIn').onchange = (e) => { add([...e.target.files]); e.target.value = ''; };
+    $('#ldDrop').ondragover = (e) => { e.preventDefault(); $('#ldDrop').classList.add('on'); };
+    $('#ldDrop').ondragleave = () => $('#ldDrop').classList.remove('on');
+    $('#ldDrop').ondrop = (e) => { e.preventDefault(); $('#ldDrop').classList.remove('on'); add([...e.dataTransfer.files]); };
+    $('#ldFiles').onclick = (e) => { const b = e.target.closest('[data-x]'); if (b) { files.splice(+b.dataset.x, 1); drawFiles(); } };
+    async function go(write) {
+      if (busy) return;
+      const text = $('#ldMsg').value.trim(), fresh = files.filter((f) => !f.sent).slice(0, 20);
+      if (!write && !text && !fresh.length) return toast('Add documents or type something first.');
+      busy = true;
+      const btns = [...m.querySelectorAll('.modal-f .btn')]; btns.forEach((b) => (b.disabled = true));
+      $('#ldChat').insertAdjacentHTML('beforeend', `${text ? `<div class="ld-b u">${esc(text.length > 1200 ? text.slice(0, 1200) + '…' : text)}</div>` : ''}<div class="ld-b a" id="ldWait"><span class="spin" style="width:14px;height:14px;border-width:2px;display:inline-block;vertical-align:middle;margin:0 6px 0 0"></span>${fresh.length ? `Reading ${fresh.length} document${fresh.length > 1 ? 's' : ''}… ` : ''}${write ? 'Writing the letter (this can take a few minutes)…' : 'Thinking…'}</div>`);
+      $('#ldChat').scrollTop = $('#ldChat').scrollHeight;
+      try {
+        const { prepare } = await import('./intake.js');
+        const prepared = [];
+        for (const f of fresh) prepared.push(await prepare(f.file));
+        const long = text.length > 1500;   // long text is a pasted document; short text is an answer
+        const r = await callFn('ai-intake', { mode: 'letter_draft', letter: spec, facts: ses.facts, messages: ses.messages.slice(-24).concat(text && !long ? [{ role: 'user', text }] : []),
+          text: long ? text : '', files: prepared, current: letterText(d, L.type), write });
+        if (r.error) throw new Error(r.error);
+        fresh.forEach((f) => (f.sent = true));
+        if (text) ses.messages.push({ role: 'user', text: long ? `(Pasted text, ${text.length.toLocaleString()} characters)
+${text.slice(0, 600)}…` : text });
+        if (write && !text) ses.messages.push({ role: 'user', text: 'Write the letter now.' });
+        ses.facts = r.facts || ses.facts;
+        ses.messages.push({ role: 'assistant', text: (r.reply || '') + (r.ready ? `
+
+**Draft ready:** opening, ${r.draft.sections.length} section${r.draft.sections.length === 1 ? '' : 's'}, conclusion and ${r.draft.enclosures.length} enclosure${r.draft.enclosures.length === 1 ? '' : 's'}. Press **Put the draft into the letter** to see it there.` : '') });
+        if (r.ready && r.draft?.sections?.length) draft = r.draft;
+        ses.messages = ses.messages.slice(-60); $('#ldMsg').value = ''; save();
+      } catch (err) { fail(err); }
+      busy = false; btns.forEach((b) => (b.disabled = false)); drawFiles(); await drawChat();
+    }
+    async function apply() {
+      if (!draft) throw new Error('No draft yet. Press "Write the letter now" first.');
+      if (draft.opening) d.opening = draft.opening;
+      if (draft.conclusion) d.conclusion = draft.conclusion;
+      const used = new Set();
+      draft.sections.forEach((x, i) => {
+        const at = d.sections.findIndex((y) => y.key === x.key && !used.has(y.key));
+        if (at >= 0) { Object.assign(d.sections[at], { heading: x.heading || d.sections[at].heading, text: x.text, on: true }); used.add(x.key); }
+        else { d.sections.push({ key: x.key || 'ai' + Date.now() + i, heading: x.heading, text: x.text, on: true }); used.add(x.key); }
+      });
+      // template sections the AI left out: off if still the untouched starter
+      d.sections.forEach((y) => { if (!used.has(y.key) && (!String(y.text || '').trim() || y.text === tmplSec(y.key)?.starter?.replaceAll('[Client]', String(d.particulars.applicant || '').trim() || '[Client]'))) y.on = false; });
+      // AI order first
+      d.sections.sort((a, b) => { const ia = draft.sections.findIndex((x) => x.key === a.key), ib = draft.sections.findIndex((x) => x.key === b.key); return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib); });
+      if (draft.enclosures?.length) d.enclosures = draft.enclosures.map((desc) => ({ desc }));
+      for (const { key, value } of draft.particulars || []) if (value && pList.some(([k]) => k === key) && !String(d.particulars[key] || '').trim()) d.particulars[key] = value;
+      clearTimeout(timer);
+      const { error: er } = await db.from('submission_letters').update({ data: d, title }).eq('id', id);
+      if (er) throw er;
+      toast('Draft put into the letter. Check every [confirm: …], [Tab ?], fact and citation.');
+      render(el, [id], { setTitle });
+    }
+    drawFiles(); drawChat();
+  });
 
   // ── Output ──
   const fileBase = () => `${L.number} ${title}`.replace(/[\\/:*?"<>|]+/g, ' ').trim();

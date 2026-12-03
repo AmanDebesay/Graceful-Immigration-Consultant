@@ -159,6 +159,102 @@ Deno.serve(async (req) => {
     catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
   }
 
+  // Letter drafting with the RCIC: reads the documents and text given (refusal letter, GCMS notes, earlier submissions,
+  // the client's story…), interviews the RCIC with the important questions first, keeps cumulative case notes (so files
+  // are sent once), and when ready writes the whole letter in the letter type's structure. Nothing is saved here: the RCIC
+  // puts the draft into the letter. Long drafts can take minutes, so the reply is streamed with keep-alive spaces.
+  if (body.mode === "letter_draft") {
+    const L = body.letter ?? {};
+    const files = (Array.isArray(body.files) ? body.files : []).slice(0, 20) as { name?: string; mime?: string; data?: string; text?: string }[];
+    if (files.reduce((t, f) => t + String(f.data ?? "").length * 0.75 + String(f.text ?? "").length, 0) > MAX) return json(req, { error: "The files are too large together (20 MB at most). Send fewer at a time; the AI keeps notes, so you can add more in the next message." }, 400);
+    const content: any[] = [];
+    for (const [n, f] of files.entries()) {
+      const mime = String(f.mime || ""), label = `Document ${n + 1}: ${String(f.name || "unnamed").slice(0, 120)}`;
+      content.push({ type: "text", text: label });
+      if (typeof f.text === "string") content.push({ type: "document", source: { type: "text", media_type: "text/plain", data: f.text.slice(0, 200000) }, title: label });
+      else if (mime === "application/pdf") content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: f.data }, title: label });
+      else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) content.push({ type: "image", source: { type: "base64", media_type: mime, data: f.data } });
+      else return json(req, { error: `${f.name || "A file"}: this kind of file can't be read. Save it as PDF or JPG and try again.` }, 400);
+    }
+    const chat = (Array.isArray(body.messages) ? body.messages : []).slice(-24)
+      .map((m: any) => `${m.role === "assistant" ? "AI" : "RCIC"}: ${String(m.text ?? "").slice(0, 8000)}`).join("\n\n");
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" });
+    content.push({ type: "text", text: `Today: ${today} (Alberta).
+LETTER TYPE: ${String(L.label ?? "").slice(0, 200)} (${L.kind === "rules" ? "rules-based: concise, show each requirement is met with the document that proves it" : "persuasive: lead with the strongest point, tie every fact to the test, prove each fact"})
+LEGAL TEST: ${String(L.test ?? "").slice(0, 3000)}
+OPENING GUIDANCE: ${JSON.stringify(L.opening_help ?? []).slice(0, 2000)}
+SECTIONS (use these keys and headings; rename a heading to fit the facts, e.g. "Ground 1: …"; leave out optional sections that don't apply; add a section with a new key only if truly needed):
+${JSON.stringify(L.sections ?? []).slice(0, 12000)}
+RE: BLOCK FIELDS (keys and labels): ${JSON.stringify(L.particulars ?? []).slice(0, 3000)}
+RE: values already on file: ${JSON.stringify(L.particulars_now ?? {}).slice(0, 3000)}
+USUAL CONCLUSION: ${String(L.conclusion_hint ?? "").slice(0, 2000)}
+USUAL ENCLOSURES: ${JSON.stringify(L.enclosures_hint ?? []).slice(0, 2000)}
+
+CASE NOTES SO FAR (yours, from earlier turns):
+${String(body.facts ?? "").slice(0, 40000) || "(none yet)"}
+
+THE LETTER AS IT STANDS NOW:
+${String(body.current ?? "").slice(0, 30000) || "(empty)"}
+
+CONVERSATION SO FAR:
+${chat || "(none yet)"}
+
+${body.text ? `TEXT THE RCIC PASTED NOW:\n"""\n${String(body.text).slice(0, 100000)}\n"""\n` : ""}${files.length ? `${files.length} new document(s) are attached above. Add what matters from them to the case notes.\n` : ""}
+${body.write ? "The RCIC asked you to WRITE THE FULL LETTER NOW with what you have. Use [confirm: …] for anything still unknown." : "Continue: update the case notes, then either ask your next questions or, if you have enough for a strong letter, write it."}` });
+
+    const schema = { type: "object", additionalProperties: false, required: ["reply", "facts", "ready", "draft"], properties: {
+      reply: S("Your message to the RCIC in simple Markdown: the next questions (numbered, most important first, at most 6, each short and specific) — or, when you wrote the draft, 3-6 bullets on what to check and the evidence still needed"),
+      facts: S("Cumulative case notes for drafting: every relevant fact, date, application/file type, decision date and exact quotes of the refusal grounds or GCMS lines, each document received (Document n: what it is and what it proves), and the RCIC's answers. Keep everything from the earlier notes and add the new."),
+      ready: { type: "boolean", description: "true only when the draft below is fully written" },
+      draft: { type: "object", additionalProperties: false, required: ["opening", "sections", "conclusion", "enclosures", "particulars"], properties: {
+        opening: S("Opening paragraph(s). Empty if not ready"),
+        sections: { type: "array", description: "Body sections in order. Empty if not ready", items: { type: "object", additionalProperties: false, required: ["key", "heading", "text"], properties: {
+          key: S("The section key from the template, or a new short key"), heading: S("Heading"), text: S("Section text. Lines starting with '- ' are bullets, '> ' quotes. Evidence as 'Tab n' matching the enclosures list") } } },
+        conclusion: S("Conclusion and exact request. Empty if not ready"),
+        enclosures: { type: "array", items: { type: "string" }, description: "Enclosure list in Tab order (Tab 1 first). Empty if not ready" },
+        particulars: { type: "array", description: "RE: block values you found (only keys from the RE: fields)", items: { type: "object", additionalProperties: false, required: ["key", "value"], properties: { key: S("RE: field key"), value: S("Value (dates as YYYY-MM-DD)") } } } } } } };
+    const system = `You are a senior Canadian immigration practitioner helping a Regulated Canadian Immigration Consultant (RCIC) draft a letter to IRCC
+(or the IRB / ROC-O when the facts say so). You read the documents provided and interview the RCIC like an experienced colleague.
+
+Interview: ask only what you need, the most important first (decision date and where it was made, application type, every refusal ground in the
+officer's words, the evidence that answers each ground and whether it was already on file, new evidence and why it is new, deadlines, the client's
+key facts). Never ask for what the documents already say. When you have enough for a strong letter (or the RCIC asks), write it.
+
+Writing: follow the letter type's legal test and section structure; CREAC for argument sections; lead with the strongest point; respectful,
+plain, professional Canadian English; short paragraphs; quote the refusal / GCMS words exactly; every fact tied to evidence as "Tab n" matching your
+enclosure list (put the documents in a sensible Tab order). Never invent facts, names, dates, numbers, quotes or documents: write [confirm: …] where
+a fact is missing and [Tab ?] where evidence is needed. Cite only well-known authorities you are sure of and add "(verify)"; never invent citations.
+For a refusal, remind the RCIC in your reply of the Federal Court leave deadline (15 days for decisions made in Canada, 60 days outside), which a
+reconsideration request does not stop. If IRCC has already reopened the file (e.g. redetermination), write a cover/submission letter for the
+updated documents instead of a reconsideration request, and say so.`;
+
+    const enc = new TextEncoder();
+    const stream = new ReadableStream({
+      async start(ctrl) {
+        const tick = setInterval(() => { try { ctrl.enqueue(enc.encode(" ")); } catch { /* closed */ } }, 8000);
+        let out: any;
+        try {
+          const msg = await new Anthropic().beta.messages.create({
+            model: MODEL, max_tokens: 20000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+            output_config: { effort: "medium", format: { type: "json_schema", schema } }, system, messages: [{ role: "user", content }],
+          } as any);
+          await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+          try { out = JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? ""); }
+          catch { out = { error: msg.stop_reason === "max_tokens" ? "The letter was too long to finish in one go. Ask for fewer sections, or write it in two parts." : "The AI's answer could not be read. Try again." }; }
+        } catch (e) {
+          console.error("Claude error", e);
+          const m = String((e as any)?.message ?? "");
+          out = { error: e instanceof Anthropic.AuthenticationError ? "The AI key is not valid any more." : e instanceof Anthropic.RateLimitError ? "The AI is busy right now. Try again in a minute."
+            : /credit balance|billing/i.test(m) ? "The AI account has no credit left. Add credit at console.anthropic.com (Settings, Billing)." : "The AI could not draft this. Try again." };
+        }
+        clearInterval(tick);
+        ctrl.enqueue(enc.encode(JSON.stringify(out)));
+        ctrl.close();
+      },
+    });
+    return new Response(stream, { headers: { ...corsHeaders(req), "Content-Type": "application/json" } });
+  }
+
   // Small owner-only helpers: translate a client message, a case risk check, and questions about the practice's numbers.
   if (["translate", "risk", "ask"].includes(body.mode)) {
     const S = (d: string) => ({ type: "string", description: d });
