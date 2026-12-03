@@ -159,6 +159,59 @@ Deno.serve(async (req) => {
     catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
   }
 
+  // Fill with AI: any form in the dashboard. The browser sends the form's own fields (label, type, choices, current value)
+  // and the documents / text; the AI proposes values only for those fields, only from what the documents say.
+  if (body.mode === "fill") {
+    const fields = (Array.isArray(body.fields) ? body.fields : []).slice(0, 150).map((f: any) => ({ key: String(f.key ?? "").slice(0, 10), label: String(f.label ?? "").slice(0, 140),
+      type: String(f.type ?? "text").slice(0, 20), options: Array.isArray(f.options) ? f.options.slice(0, 300) : undefined, current: String(f.current ?? "").slice(0, 2000) })).filter((f) => /^f\d+$/.test(f.key));
+    if (!fields.length) return json(req, { error: "This form has no fields the AI can fill." }, 400);
+    const files = (Array.isArray(body.files) ? body.files : []).slice(0, 20) as { name?: string; mime?: string; data?: string; text?: string }[];
+    const text = String(body.text ?? "").slice(0, 100000).trim();
+    if (!files.length && !text) return json(req, { error: "Add a document or paste some text." }, 400);
+    if (files.reduce((t, f) => t + String(f.data ?? "").length * 0.75 + String(f.text ?? "").length, 0) > MAX) return json(req, { error: "The files are too large together (20 MB at most). Send fewer at a time." }, 400);
+    const content: any[] = [];
+    for (const [n, f] of files.entries()) {
+      const mime = String(f.mime || ""), label = `Document ${n + 1}: ${String(f.name || "unnamed").slice(0, 120)}`;
+      content.push({ type: "text", text: label });
+      if (typeof f.text === "string") content.push({ type: "document", source: { type: "text", media_type: "text/plain", data: f.text.slice(0, 200000) }, title: label });
+      else if (mime === "application/pdf") content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: f.data }, title: label });
+      else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) content.push({ type: "image", source: { type: "base64", media_type: mime, data: f.data } });
+      else return json(req, { error: `${f.name || "A file"}: this kind of file can't be read. Save it as PDF or JPG and try again.` }, 400);
+    }
+    content.push({ type: "text", text: `Today: ${new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" })} (Alberta).
+Form: ${String(body.title ?? "").slice(0, 200)} (dashboard page ${String(body.page ?? "").slice(0, 80)})
+Fields (JSON: key, label, type, choices, current value):
+${JSON.stringify(fields)}
+${text ? `\nText the RCIC pasted:\n"""\n${text}\n"""` : ""}
+
+Propose values for the fields the documents or text support.` });
+    const schema = { type: "object", additionalProperties: false, required: ["summary", "fields", "missing"], properties: {
+      summary: S("One or two sentences: what the documents are and anything the RCIC should notice (e.g. an expiry date, a deadline, a mismatch with the current values)"),
+      fields: { type: "array", items: { type: "object", additionalProperties: false, required: ["key", "value", "why"], properties: {
+        key: S("Field key from the list (f0, f1…)"), value: S("The value. For a choice field: exactly one of its choice values. For yes/no: yes or no. Dates: YYYY-MM-DD. Amounts: digits only, e.g. 1250.00. Phone: as written"),
+        why: S("Where it comes from, short (e.g. 'Passport, p. 1' or 'IRCC letter dated 2026-11-04')") } } },
+      missing: { type: "array", items: { type: "string" }, description: "Labels of important fields the documents do not answer (at most 6)" } } };
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        system: `You fill in forms in a Canadian immigration consultancy's dashboard from the documents and text given, for the RCIC to check.
+Only use what the documents or text actually say: never guess or invent. Leave out a field when the documents don't support it, and leave out fields
+whose current value is already right. Names exactly as on the identity document. For choice fields pick the closest choice value (never a value that
+is not in the list). Notes and long-text fields: a short, factual summary useful to the RCIC. Canadian English.`,
+        messages: [{ role: "user", content }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not read this. Try again."); }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    try {
+      const out = JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "");
+      const keys = new Set(fields.map((f) => f.key));
+      out.fields = (out.fields ?? []).filter((x: any) => keys.has(x.key));
+      return json(req, out);
+    } catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+  }
+
   // Letter drafting with the RCIC: reads the documents and text given (refusal letter, GCMS notes, earlier submissions,
   // the client's story…), interviews the RCIC with the important questions first, keeps cumulative case notes (so files
   // are sent once), and when ready writes the whole letter in the letter type's structure. Nothing is saved here: the RCIC

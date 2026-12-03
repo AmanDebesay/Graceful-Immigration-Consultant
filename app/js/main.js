@@ -279,6 +279,13 @@ function buildShell() {
   setupSearch();
   import('./cmdk.js').then((m) => m.initCmdk(NAV.filter((n) => n.path && n.show() && !(isMarketingOnly() && !MARKETING_PAGES.has(n.path))))).catch(() => {});
   import('./pwa.js').then((m) => m.initPwa()).catch(() => {});
+  // Owner: a "Fill with AI" button on every form window (documents and text → the form's fields)
+  if (state.profile?.role === 'owner' && !window.__giAiFill) {
+    window.__giAiFill = true;
+    new MutationObserver((recs) => recs.forEach((r) => r.addedNodes.forEach((n) => {
+      if (n.nodeType === 1 && n.classList.contains('overlay')) setTimeout(() => import('./ai-fill.js').then((m) => m.offerAiFill(n)).catch(() => {}), 350);
+    }))).observe(document.body, { childList: true });
+  }
   // A new device or browser for this account → the person gets a "new sign-in" alert (on every other device too)
   try {
     let dev = localStorage.getItem('gi_device'); if (!dev) { dev = crypto.randomUUID(); localStorage.setItem('gi_device', dev); }
