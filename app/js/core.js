@@ -207,14 +207,23 @@ export async function rpc(name, args) {
   return data;
 }
 export async function callFn(name, body) {
-  const { data: { session } } = await db.auth.getSession();
-  const res = await fetch(`${FN_URL}/${name}`, {
+  // A sign-in that expired while the computer slept is renewed first (and once more if the function still says no),
+  // instead of failing with "Request failed (401)".
+  const token = async (renew) => {
+    let { data: { session } } = await db.auth.getSession();
+    if (session && (renew || (session.expires_at || 0) * 1000 < Date.now() + 60000)) session = (await db.auth.refreshSession()).data.session || session;
+    return session?.access_token || SUPABASE_KEY;
+  };
+  const send = async (renew) => fetch(`${FN_URL}/${name}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: `Bearer ${session?.access_token || SUPABASE_KEY}` },
+    headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: `Bearer ${await token(renew)}` },
     body: JSON.stringify(body),
   });
+  let res = await send(false);
+  if (res.status === 401) res = await send(true);
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(json.error || `Request failed (${res.status})`);
+  if (!res.ok) window.dispatchEvent(new CustomEvent('gi-fn-error', { detail: { name, status: res.status, error: json.error || '' } }));
+  if (!res.ok) throw new Error(json.error || (res.status === 401 ? 'Your sign-in has expired. Reload the page and sign in again.' : res.status === 504 || res.status === 546 ? 'This took too long and was stopped. Try again with fewer or smaller files.' : `Request failed (${res.status})`));
   return json;
 }
 export async function loadStaff() {

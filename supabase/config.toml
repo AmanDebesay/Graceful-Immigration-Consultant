@@ -483,3 +483,14 @@ verify_jwt = false
 
 [functions.sms-reminders]
 verify_jwt = false
+
+# These check the caller themselves (owner / staff permission), like the others above, so an expired browser sign-in
+# gets a clear message from the function instead of a bare 401 from the gateway.
+[functions.ai-intake]
+verify_jwt = false
+
+[functions.marketing-files]
+verify_jwt = false
+
+[functions.system-updates]
+verify_jwt = false

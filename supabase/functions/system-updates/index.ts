@@ -37,7 +37,8 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json(req, { error: "Method not allowed" }, 405);
   const admin = adminClient();
   const caller = await callerProfile(req, admin);
-  if (!caller || caller.role !== "owner") return json(req, { error: "Only the owner can prepare system updates." }, 403);
+  if (!caller) return json(req, { error: "Your sign-in has expired. Reload the page and sign in again." }, 401);
+  if (caller.role !== "owner") return json(req, { error: "Only the owner can prepare system updates." }, 403);
   let body: Record<string, any> = {};
   try { body = await req.json(); } catch { /* empty */ }
   if (body.action !== "draft") return json(req, { error: "Unknown action" }, 400);

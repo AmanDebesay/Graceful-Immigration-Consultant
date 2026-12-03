@@ -246,6 +246,7 @@ const TEXTY = /\.(txt|csv|tsv|eml|html?|json|md|xml|rtf|log|vcf|ics)$/i;
 /** → { name, mime, data } (PDF/photo, base64) or { name, mime, text } (Word, Excel, emails, text) */
 export async function prepare(f) {
   const n = f.name, t = f.type || '';
+  if (!f.size) throw new Error(`${n} is empty (0 bytes), so it can't be read. If it is in OneDrive, right-click it and choose "Always keep on this device", or save it again, then add it again.`);
   if (t === 'application/pdf' || /\.pdf$/i.test(n)) return { name: n, mime: 'application/pdf', data: await b64(f) };
   if (/\.docx$/i.test(n) || t.includes('wordprocessingml')) {
     const m = await loadLib('https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js', 'mammoth');
@@ -264,7 +265,9 @@ export async function prepare(f) {
     let bmp; try { bmp = await createImageBitmap(f); } catch (e) { throw new Error(`${n}: this picture format can't be opened. Save it as JPG or PNG.`); }
     const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
     c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    return { name: n, mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
+    const data = c.toDataURL('image/jpeg', 0.85).split(',')[1];
+    if (!data) throw new Error(`${n}: this picture could not be prepared. Take a screenshot of it, or save it as JPG, and add it again.`);
+    return { name: n, mime: 'image/jpeg', data };
   }
   // anything else: try it as text, otherwise ask for a PDF
   const txt = await f.text();

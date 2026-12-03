@@ -23,7 +23,8 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json(req, { error: "Method not allowed" }, 405);
   const admin = adminClient();
   const caller = await callerProfile(req, admin);
-  if (!caller || caller.role === "client") return json(req, { error: "Not allowed" }, 403);
+  if (!caller) return json(req, { error: "Your sign-in has expired. Reload the page and sign in again." }, 401);
+  if (caller.role === "client") return json(req, { error: "Not allowed" }, 403);
   const writer = await hasPerm(admin, caller.role, "marketing.approve");
   const helper = writer || (await hasPerm(admin, caller.role, "marketing.edit"));
   if (!helper) return json(req, { error: "Not allowed" }, 403);

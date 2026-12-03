@@ -531,6 +531,8 @@ window.addEventListener('hashchange', () => { if (!/access_token|error_descripti
   };
   window.addEventListener('error', (e) => report(e.message, `${e.filename || ''}:${e.lineno || ''} ${e.error?.stack || ''}`));
   window.addEventListener('unhandledrejection', (e) => report(e.reason?.message || String(e.reason), e.reason?.stack));
+  // Server functions that said no (AI, email, files…), with the message the person saw
+  window.addEventListener('gi-fn-error', (e) => report(`${e.detail.name} (${e.detail.status}): ${e.detail.error || 'no message'}`, 'function call'));
 }
 window.addEventListener('auth-changed', () => { shellBuilt = false; boot(); });
 db.auth.onAuthStateChange((event) => {

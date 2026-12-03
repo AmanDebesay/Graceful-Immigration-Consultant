@@ -126,10 +126,14 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json(req, { error: "Method not allowed" }, 405);
   const admin = adminClient();
   const caller = await callerProfile(req, admin);
-  if (!caller || caller.role !== "owner") return json(req, { error: "AI Intake is for the owner only." }, 403);
+  if (!caller) return json(req, { error: "Your sign-in has expired. Reload the page and sign in again." }, 401);
+  if (caller.role !== "owner") return json(req, { error: "AI Intake is for the owner only." }, 403);
   if (!Deno.env.get("ANTHROPIC_API_KEY")) return json(req, { error: "The AI isn't set up yet." }, 503);
   let body: Record<string, any>;
   try { body = await req.json(); } catch { return json(req, { error: "Invalid request" }, 400); }
+  // An empty file (0 bytes, e.g. a OneDrive file that is only online) would make the AI refuse the whole request
+  const empty = (Array.isArray(body.files) ? body.files : body.file ? [body.file] : []).find((f: any) => !String(f?.data ?? "").trim() && !String(f?.text ?? "").trim());
+  if (empty) return json(req, { error: `${String(empty.name || "A file").slice(0, 120)} is empty (0 bytes), so it can't be read. If it is in OneDrive, right-click it and choose "Always keep on this device", or save it again, then add it again.` }, 400);
 
   // Agreement fields from the owner's notes
   if (body.mode === "agreement") {
