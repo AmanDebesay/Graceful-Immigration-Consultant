@@ -159,6 +159,74 @@ Deno.serve(async (req) => {
     catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
   }
 
+  // New client from documents: reads the documents and text about a person who is not yet in the dashboard and proposes
+  // the client profile, the case (if an application is involved), IRCC deadlines, which files to save, and what the RCIC
+  // must still do or confirm (agreement, fee and payment, consent, missing details). Nothing is created here.
+  if (body.mode === "new_client") {
+    const files = (Array.isArray(body.files) ? body.files : []).slice(0, MAX_FILES) as { name?: string; mime?: string; data?: string; text?: string }[];
+    const text = String(body.text ?? "").slice(0, 100000).trim();
+    if (!files.length && !text) return json(req, { error: "Add the documents or paste some text." }, 400);
+    if (files.reduce((t, f) => t + String(f.data ?? "").length * 0.75 + String(f.text ?? "").length, 0) > MAX) return json(req, { error: "The files are too large together (20 MB at most). Send fewer at a time." }, 400);
+    const content: any[] = [];
+    for (const [n, f] of files.entries()) {
+      const mime = String(f.mime || ""), label = `File ${n + 1}: ${String(f.name || "unnamed").slice(0, 120)}`;
+      content.push({ type: "text", text: label });
+      if (typeof f.text === "string") content.push({ type: "document", source: { type: "text", media_type: "text/plain", data: f.text.slice(0, 200000) }, title: label });
+      else if (mime === "application/pdf") content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: f.data }, title: label });
+      else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) content.push({ type: "image", source: { type: "base64", media_type: mime, data: f.data } });
+      else return json(req, { error: `${f.name || "A file"}: this kind of file can't be read. Save it as PDF or JPG and try again.` }, 400);
+    }
+    const types = (Array.isArray(body.app_types) ? body.app_types : []).map(String).slice(0, 40);
+    content.push({ type: "text", text: `Today: ${new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" })} (Alberta).
+${text ? `Text the RCIC pasted:\n"""\n${text}\n"""\n` : ""}
+Build the new client's profile from these.` });
+    const str = (d = "") => ({ type: "string", description: d });
+    const schema = { type: "object", additionalProperties: false, required: ["summary", "contact", "case", "deadlines", "documents", "note", "agreement", "todo", "others"], properties: {
+      summary: S("Two or three sentences for the RCIC: who this is, what they need, and anything urgent (a deadline, an expiry, a refusal)"),
+      contact: { type: "object", additionalProperties: false, required: ["full_name", "email", "phone", "date_of_birth", "citizenship", "language", "address", "city", "province", "postal_code", "country", "location", "status_in_canada", "source"],
+        properties: { full_name: str("Given names then family name, exactly as on the ID document"), email: str(), phone: str("As written, with country code when shown"), date_of_birth: str("YYYY-MM-DD or \"\""),
+          citizenship: str("Country of citizenship"), language: str("Preferred language if stated, e.g. Tigrinya"), address: str("Street address"), city: str(), province: str("Province or state"), postal_code: str(), country: str("Country of residence"),
+          location: str("Where the person is now, short, e.g. 'Lethbridge, AB' or 'Addis Ababa, Ethiopia'"), status_in_canada: str("e.g. Visitor, Work permit holder, Student, PR, Refugee claimant, Outside Canada; \"\" if unknown"),
+          source: { type: "string", enum: ["", "phone", "walk-in", "referral", "whatsapp", "social", "website", "email", "other"] } } },
+      case: { type: "object", additionalProperties: false, required: ["needed", "application_type", "title", "uci", "ircc_file_number", "visa_office", "applicant_country", "status", "submitted_on", "description"],
+        properties: { needed: { type: "boolean", description: "true when the documents show an application to prepare or one already with IRCC" },
+          application_type: { type: "string", enum: ["", ...types], description: "Closest application type from the list" }, title: str("Short case title, e.g. 'Outland spousal sponsorship' or 'Status check: private refugee sponsorship'"),
+          uci: str("8 or 10 digits as written, or \"\""), ircc_file_number: str("Application number as written, or \"\""), visa_office: str(), applicant_country: str("Country where the applicant lives now"),
+          status: { type: "string", enum: ["", "open", "in_progress", "submitted", "decision_pending", "approved", "refused", "withdrawn", "closed"] }, submitted_on: str("YYYY-MM-DD or \"\""),
+          description: str("What the case is about and where it stands, 2-4 short sentences") } },
+      deadlines: { type: "array", items: { type: "object", additionalProperties: false, required: ["text", "date", "kind", "owner", "why"], properties: {
+        text: str("Deadline title"), date: str("YYYY-MM-DD"), kind: { type: "string", enum: DL_KINDS }, owner: { type: "string", enum: ["us", "client", "ircc"] }, why: str("Where it comes from and how the date was worked out") } } },
+      documents: { type: "array", description: "One per uploaded file worth keeping on the client file", items: { type: "object", additionalProperties: false, required: ["file", "doc_type", "doc_category", "doc_name"], properties: {
+        file: { type: "integer", description: "The file number (1, 2, …)" }, doc_type: str("What it is, e.g. Passport, Refusal letter"), doc_category: { type: "string", enum: DOC_CATS }, doc_name: str("e.g. 2026-12-03 Passport - bio page.pdf") } } },
+      note: str("A short file note with the useful facts that have no field (family members, history, what the person asks for, dates). Plain professional English"),
+      agreement: { type: "object", additionalProperties: false, required: ["type", "why"], properties: { type: { type: "string", enum: Object.keys(AGR_TYPES) }, why: str("One sentence") } },
+      todo: { type: "array", items: { type: "string" }, description: "What the RCIC must still do or confirm before and after opening the file, most important first, short and specific (e.g. 'Confirm the fee and send the limited-scope agreement', 'Ask for the passport expiry page', 'Get IMM 5476 signed'). At most 10" },
+      others: { type: "array", items: { type: "string" }, description: "Other people in the documents (spouse, children, sponsor, payer) as 'Name: relationship, any key detail'" } } };
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: 10000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        system: `You help an RCIC (Regulated Canadian Immigration Consultant, Lethbridge, Alberta) open a new client file in the Practice Hub dashboard from the
+documents and text given. You only PROPOSE; the RCIC checks everything before it is saved.
+- The client is the person who needs the immigration service (the applicant or, for a sponsorship, whoever the documents show is hiring the RCIC; say which in summary if unclear).
+- Only use what the documents or text say: never guess. Leave a field "" when it is not supported. Names exactly as on the identity document.
+- Dates as YYYY-MM-DD. Compute IRCC deadlines from letters (e.g. "within 30 days of the date of this letter") and say how in "why". Add a passport-expiry deadline (kind passport, owner client) when a passport expires within 12 months.
+- IRCC numbers: UCI is 8 or 10 digits; application numbers start with a letter (F family, E economic, V visitor, S study, W work, C citizenship, G private refugee sponsorship) then 9 digits.
+- Agreement: a status check, GCMS notes or a single enquiry is limited_scope; preparing a full application is retainer; advice only is consultation.
+- todo must always cover, when they apply: the agreement to send, the fee to confirm and the payment to receive (into the client account if it is a retainer for future work),
+  the Use of a Representative form (IMM 5476) for IRCC work, and any important detail or document still missing.`,
+        messages: [{ role: "user", content }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not read this. Try again."); }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    try {
+      const out = JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "");
+      out.documents = (out.documents ?? []).filter((d: any) => d.file >= 1 && d.file <= files.length);
+      return json(req, out);
+    } catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+  }
+
   // Fill with AI: any form in the dashboard. The browser sends the form's own fields (label, type, choices, current value)
   // and the documents / text; the AI proposes values only for those fields, only from what the documents say.
   if (body.mode === "fill") {

@@ -25,11 +25,11 @@ export async function render(el) {
         <small>Up to 10 files · PDF, photos, Word, Excel, emails (.eml), text · 20 MB together</small></label>
       <div class="ai-files" id="list"></div>
       <div class="field" style="margin-top:12px"><label>…and/or paste an email or message</label><textarea class="input" id="t" rows="5" placeholder="Paste the client's email or WhatsApp message, including who it is from"></textarea></div>
-      <div class="ai-row"><div class="field" style="flex:1;margin:0"><label>About client <small class="dk-muted">optional: leave empty and the assistant finds them</small></label>
+      <div class="ai-row"><div class="field" id="whoBox" style="flex:1;margin:0"><label>About client <small class="dk-muted">optional: leave empty and the assistant finds them</small></label>
         <select class="input" id="who"><option value="">Let the assistant find the client</option>${(clients || []).map((c) => `<option value="${c.id}">${esc(c.full_name)}</option>`).join('')}</select></div>
         <div class="field" id="caseBox" hidden style="flex:1;margin:0"><label>Case <small class="dk-muted">its checklist is used</small></label><select class="input" id="case"><option value="">No case: check each document on its own</option></select></div>
         <button class="btn btn-gold" id="go">${icon('sparkle')} Read it</button></div>
-      <div class="seg" id="mode" style="margin-top:10px"><button data-m="act" class="on">Propose actions</button><button data-m="check">Check documents</button></div>
+      <div class="seg" id="mode" style="margin-top:10px"><button data-m="act" class="on">Propose actions</button><button data-m="new">New client</button><button data-m="check">Check documents</button></div>
       <small class="dk-muted" id="modeHint" style="display:block;margin-top:4px">Reads the files and proposes notes, tasks, deadlines and updates for you to approve.</small>
       <p class="dk-muted ai-priv">${icon('lock')} Only you can use this. The content is sent to the AI service (Anthropic) to read it and is not stored by the dashboard.</p></div></div>
     <div class="card" id="irccBox" style="margin-top:14px"></div>
@@ -71,7 +71,10 @@ export async function render(el) {
     const m = e.target.closest('[data-m]'); if (!m) return;
     mode = m.dataset.m; $('#mode').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === m));
     $('#caseBox').hidden = mode !== 'check'; if (mode === 'check') fillCases();
-    $('#modeHint').textContent = mode === 'check' ? 'Checks each client document: what it is, whose it is, which checklist item it fits, and problems (expired, pages missing, no translation, unreadable). Nothing is saved.' : 'Reads the files and proposes notes, tasks, deadlines and updates for you to approve.';
+    $('#whoBox').style.visibility = mode === 'new' ? 'hidden' : '';
+    $('#modeHint').textContent = mode === 'check' ? 'Checks each client document: what it is, whose it is, which checklist item it fits, and problems (expired, pages missing, no translation, unreadable). Nothing is saved.'
+      : mode === 'new' ? 'For someone not yet in the dashboard: reads their documents and your notes, fills in the client profile, case, deadlines and files for you to check, then tells you what is left (agreement, payment, consent…).'
+      : 'Reads the files and proposes notes, tasks, deadlines and updates for you to approve.';
   };
   async function checkDocs(b) {
     if (!files.length) throw new Error('Add the client documents to check.');
@@ -95,6 +98,131 @@ export async function render(el) {
       ${(r.missing || []).length ? `<h4 style="margin:14px 0 6px;color:#B42318">Still missing from the checklist</h4><ul style="margin-left:18px">${r.missing.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       <p class="dk-muted" style="font-size:12px;margin-top:10px">Check the results yourself before relying on them. To save the files to the client's folder, switch to “Propose actions”.</p></div></div>`;
   }
+  // ── New client from documents: the AI proposes the profile, case, deadlines and files; the owner checks and creates the file ──
+  async function newClient(b, text) {
+    if (!files.length && !text) throw new Error('Add the documents or paste some text about the new client.');
+    const { APP_TYPES } = await import('../crm.js');
+    b.innerHTML = '<span class="spin" style="width:16px;height:16px;border-width:2px;margin:0"></span> Preparing files…';
+    const prepared = [];
+    for (const x of files) prepared.push(await prepare(x.file));
+    b.innerHTML = '<span class="spin" style="width:16px;height:16px;border-width:2px;margin:0"></span> Reading…';
+    const r = await callFn('ai-intake', { mode: 'new_client', text, files: prepared, app_types: APP_TYPES });
+    if (r.error) throw new Error(r.error);
+    drawNew(r, APP_TYPES);
+  }
+
+  const NC_F = [['full_name', 'Full name *'], ['email', 'Email'], ['phone', 'Phone'], ['date_of_birth', 'Date of birth', 'date'], ['citizenship', 'Citizenship'], ['language', 'Language'],
+    ['location', 'Where they are now'], ['status_in_canada', 'Status in Canada'], ['address', 'Address'], ['city', 'City'], ['province', 'Province / state'], ['postal_code', 'Postal code'], ['country', 'Country of residence']];
+  const NC_CASE = [['title', 'Case title'], ['uci', 'UCI'], ['ircc_file_number', 'Application no.'], ['visa_office', 'Visa office'], ['applicant_country', 'Applicant lives in'], ['submitted_on', 'Submitted on', 'date']];
+  const AGR = { consultation: 'Consultation agreement', retainer: 'Retainer agreement', limited_scope: 'Limited-scope agreement', doc_review: 'Document review agreement', monitoring: 'Monitoring plan',
+    amendment: 'Amendment', non_engagement: 'Non-engagement letter', termination: 'Closing letter', payer: 'Third-party payer agreement', conflict: 'Conflict consent', consent_share: 'Consent to share information' };
+
+  function drawNew(r, APP_TYPES) {
+    const c = r.contact || {}, k = r.case || {};
+    const kv = (g, [key, label, type], obj) => `<div class="ai-kv"><span>${label}</span><input class="input" data-nc="${g}" data-k="${key}" type="${type || 'text'}" value="${esc(obj[key] || '')}"></div>`;
+    $('#out').innerHTML = `<div class="ai-res card"><div class="card-b">
+        <div class="ai-sum"><span class="badge b-gold">New client</span><p>${esc(r.summary || '')}</p></div><div id="ncConf" class="dk-muted" style="font-size:12.5px">Checking for conflicts…</div></div></div>
+      <div class="grid g-2" style="align-items:start;margin-top:12px">
+        <div class="card"><div class="card-h"><h3>${icon('user')} Client profile</h3></div><div class="card-b">${NC_F.map((f) => kv('contact', f, c)).join('')}
+          <div class="ai-kv"><span>Source</span><select class="input" data-nc="contact" data-k="source">${['other', 'phone', 'walk-in', 'referral', 'whatsapp', 'social', 'website', 'email'].map((x) => `<option ${x === (c.source || 'other') ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div></div>
+        <div class="card"><div class="card-h"><h3>${icon('briefcase')} Case</h3><label style="font-size:13px"><input type="checkbox" id="ncCase" ${k.needed ? 'checked' : ''}> Open a case</label></div><div class="card-b" id="ncCaseB">
+          <div class="ai-kv"><span>Application type</span><select class="input" data-nc="case" data-k="application_type"><option value="">Choose…</option>${APP_TYPES.map((t) => `<option ${t === k.application_type ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
+          ${NC_CASE.map((f) => kv('case', f, k)).join('')}
+          <div class="field" style="margin-top:6px"><label>What the case is about</label><textarea class="input" rows="3" data-nc="case" data-k="description">${esc(k.description || '')}</textarea></div></div></div></div>
+      <div class="card" style="margin-top:12px"><div class="card-b">
+        ${(r.deadlines || []).length ? `<h4 style="margin:0 0 6px">${icon('clock')} Deadlines</h4>${r.deadlines.map((d, i) => `<label class="check"><input type="checkbox" data-dl="${i}" checked><span><b>${esc(d.text)}</b> · ${esc(fmtDate(d.date))} <small class="dk-muted">(${d.owner === 'client' ? 'client acts' : d.owner === 'ircc' ? 'waiting for IRCC' : 'we act'}) ${esc(d.why || '')}</small></span></label>`).join('')}` : ''}
+        ${(r.documents || []).length ? `<h4 style="margin:12px 0 6px">${icon('folder')} Save to the client's folder</h4>${r.documents.map((d, i) => `<label class="check"><input type="checkbox" data-doc="${i}" checked><span><b>${esc(d.doc_name || d.doc_type)}</b> <small class="dk-muted">${esc(CAT[d.doc_category] || '')} · from ${esc(files[d.file - 1]?.file.name || 'file ' + d.file)}</small></span></label>`).join('')}` : ''}
+        <div class="field" style="margin-top:12px"><label>Note for the file</label><textarea class="input" rows="4" id="ncNote">${esc([r.note, (r.others || []).length ? 'Other people: ' + r.others.join('; ') : ''].filter(Boolean).join('\n\n'))}</textarea></div>
+        <h4 style="margin:12px 0 6px">${icon('checksq')} Still to do <small class="dk-muted" style="font-weight:400">ticked items become tasks for you</small></h4>
+        ${(r.todo || []).map((t, i) => `<label class="check"><input type="checkbox" data-todo="${i}" checked><span>${esc(t)}</span></label>`).join('') || '<small class="dk-muted">Nothing listed.</small>'}
+        ${r.agreement?.type ? `<p style="margin:10px 0 0;font-size:13px"><b>Suggested agreement:</b> ${esc(AGR[r.agreement.type] || r.agreement.type)}. <span class="dk-muted">${esc(r.agreement.why || '')}</span></p>` : ''}
+        <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn btn-gold" id="ncGo">${icon('check')} Create the client file</button></div>
+        <p class="dk-muted" style="font-size:12px;margin:6px 0 0">Check every value against the documents first. Nothing is saved until you press Create.</p></div></div>`;
+    const val = (g, key) => el.querySelector(`[data-nc="${g}"][data-k="${key}"]`)?.value.trim() || '';
+    const caseB = $('#ncCaseB'); const tog = () => { caseB.style.opacity = $('#ncCase').checked ? 1 : 0.45; }; $('#ncCase').onchange = tog; tog();
+    // Conflict check (CICC Code), as in New client: same name, email or phone already in the dashboard, or a flagged person
+    let conflicts = 'none';
+    (async () => {
+      const name = val('contact', 'full_name'), email = val('contact', 'email'), phone = val('contact', 'phone').replace(/\D/g, '').slice(-10);
+      const parts = name.split(/\s+/).filter((x) => x.length > 2), ors = [...parts.map((x) => `full_name.ilike.%${x.replace(/[%_,()]/g, '')}%`), ...(email ? [`email.ilike.${email.replace(/[%_,()]/g, '')}`] : []), ...(phone.length >= 7 ? [`phone.ilike.%${phone.slice(-7)}%`] : [])];
+      const [{ data: cs }, fl] = await Promise.all([ors.length ? db.from('contacts').select('id, full_name, email, phone').or(ors.join(',')).limit(8) : { data: [] },
+        import('../flags.js').then(async (f) => f.matchFlags(await f.loadFlags(), { name, phone, email })).catch(() => [])]);
+      const hits = [...(cs || []).map((x) => `<a href="#/contacts/${x.id}" target="_blank">${esc(x.full_name)}</a> <small>(${esc(x.email || x.phone || 'client')})</small>`), ...(fl || []).map((f) => `<b style="color:#B42318">⚑ ${esc(f.name)}</b> <small>(flagged)</small>`)];
+      conflicts = hits.length ? hits.map((h) => h.replace(/<[^>]+>/g, '')).join('; ') : 'none';
+      $('#ncConf').innerHTML = hits.length ? `<div class="alert info" style="margin:6px 0 0"><b>Conflict check:</b> already in the dashboard: ${hits.join(' · ')}. If this is the same person, don't create a second file: use <b>Propose actions</b> with that client instead.</div>` : '✓ Conflict check: no one with this name, email or phone in the dashboard.';
+    })().catch(() => { $('#ncConf').textContent = ''; });
+
+    $('#ncGo').onclick = async (e) => {
+      const btn = e.currentTarget, me = state.profile.id, done = []; let ct = null;
+      const row = Object.fromEntries(NC_F.map(([key]) => [key, val('contact', key) || null]));
+      if (!row.full_name) return fail(new Error('Enter the client’s full name.'));
+      row.email = row.email?.toLowerCase() || null;
+      const withCase = $('#ncCase').checked, kc = Object.fromEntries([['application_type'], ...NC_CASE, ['description']].map(([key]) => [key, val('case', key) || null]));
+      if (withCase) {
+        if (!kc.application_type) return fail(new Error('Choose the application type, or untick "Open a case".'));
+        const u = checkUci(kc.uci || ''), an = checkAppNo(kc.ircc_file_number || '', kc.application_type);
+        if (!u.ok) return fail(new Error(u.msg)); if (!an.ok) return fail(new Error(an.msg));
+        kc.uci = u.value || null; kc.ircc_file_number = an.value || null;
+      }
+      btn.disabled = true; btn.innerHTML = '<span class="spin" style="width:16px;height:16px;border-width:2px;margin:0"></span> Creating…';
+      try {
+        const { data: made, error } = await db.from('contacts').insert({ ...row, source: val('contact', 'source') || 'other', stage: 'new', assigned_to: me, created_by: me }).select('id, full_name, email, phone').single();
+        if (error) throw new Error(error.code === '23505' ? 'A client with this email already exists. Open that client and use Propose actions instead.' : error.message);
+        ct = made;
+        done.push('Client profile');
+        await db.from('activities').insert({ type: 'note', contact_id: ct.id, author_id: me, body: `Conflict check when the file was opened (AI Intake): ${conflicts !== 'none' ? 'possible matches reviewed: ' + conflicts : 'no matches in the dashboard'}.` });
+        const note = $('#ncNote').value.trim();
+        if (note) { await db.from('notes').insert({ contact_id: ct.id, author_id: me, body: note }); done.push('File note'); }
+        let kid = null;
+        if (withCase) {
+          const { data: kr, error: ke } = await db.from('cases').insert({ ...kc, title: kc.title || kc.application_type, status: r.case?.status || 'open', contact_id: ct.id, assigned_to: me, created_by: me }).select('id, case_number').single();
+          if (ke) throw ke; kid = kr.id; done.push(`Case ${kr.case_number}`);
+        }
+        for (const cb of el.querySelectorAll('[data-dl]:checked')) {
+          const d = r.deadlines[+cb.dataset.dl]; if (!d.date) continue;
+          const { error: de } = await db.from('deadlines').insert({ contact_id: ct.id, case_id: kid, title: d.text, due_on: d.date, kind: d.kind || 'other', owner: d.owner || 'us', assigned_to: me, source: 'AI Intake', created_by: me });
+          if (!de) done.push(`Deadline: ${d.text}`);
+        }
+        const todos = [...el.querySelectorAll('[data-todo]:checked')].map((cb) => r.todo[+cb.dataset.todo]);
+        if (todos.length) { const { error: te } = await db.from('tasks').insert(todos.map((t) => ({ contact_id: ct.id, title: t.slice(0, 300), priority: 'normal', assigned_to: me, created_by: me }))); if (!te) done.push(`${todos.length} task${todos.length === 1 ? '' : 's'}`); }
+        const { uploadFile } = await import('../files.js');
+        let saved = 0, notSaved = [];
+        for (const cb of el.querySelectorAll('[data-doc]:checked')) {
+          const d = r.documents[+cb.dataset.doc], src = files[d.file - 1]?.file; if (!src) continue;
+          const ext = (src.name.match(/\.[A-Za-z0-9]{1,6}$/) || [''])[0], nm = (d.doc_name || src.name).replace(/[\\/:*?"<>|]+/g, ' ').trim() || src.name;
+          try { await uploadFile(new File([src], /\.[A-Za-z0-9]{1,6}$/.test(nm) ? nm : nm + ext, { type: src.type }), { contactId: ct.id, category: d.doc_category || 'documents', docType: d.doc_type || null, caseId: kid }); saved++; }
+          catch (er) { notSaved.push(`${src.name} (${er.message})`); }
+        }
+        if (saved) done.push(`${saved} file${saved === 1 ? '' : 's'} saved`);
+        window.dispatchEvent(new Event('refresh-counts'));
+        const agr = r.agreement?.type;
+        $('#out').innerHTML = `<div class="card ai-res"><div class="card-b">
+          <h3 style="margin:0 0 6px">${icon('check')} ${esc(ct.full_name)}: client file created</h3>
+          <p style="margin:0 0 10px">${done.map(esc).join(' · ')}</p>
+          ${notSaved.length ? `<div class="alert err">Not saved: ${notSaved.map(esc).join('; ')}. Upload them on the client's Documents tab.</div>` : ''}
+          <h4 style="margin:12px 0 6px">What's left for you</h4>
+          <ol style="margin:0 0 12px 18px;line-height:1.7">${(todos.length ? todos : r.todo || []).map((t) => `<li>${esc(t)}</li>`).join('')}</ol>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <button class="btn btn-gold" id="ncAgr">${icon('file')} Generate ${esc(AGR[agr] || 'agreement')}</button>
+            <button class="btn" id="ncInv">${icon('dollar')} New invoice</button>
+            <button class="btn" id="ncBook">${icon('calendar')} Book consultation</button>
+            <a class="btn btn-primary" href="#/contacts/${ct.id}">${icon('user')} Open the client file</a></div>
+          <p class="dk-muted" style="font-size:12px;margin:10px 0 0">The client file's <b>Journey</b> keeps track of each step (agreement, payment, case, forms, letter, submission) as you do it.</p></div></div>`;
+        $('#ncAgr').onclick = async () => (await import('./agreements.js')).newAgreement({ contactId: ct.id, caseId: kid || undefined, type: agr && AGR[agr] ? agr : 'retainer' }).catch(fail);
+        $('#ncInv').onclick = async () => (await import('../fin.js')).newInvoice(ct.id).catch(fail);
+        $('#ncBook').onclick = async () => (await import('../staff-booking.js')).bookConsultation({ contact: ct }).catch(fail);
+        files = []; showFiles(); $('#t').value = '';
+        toast('Client file created');
+      } catch (er) {
+        fail(er);
+        if (!ct) { btn.disabled = false; btn.innerHTML = `${icon('check')} Create the client file`; return; }
+        // the client exists now: never create it twice
+        btn.outerHTML = `<a class="btn btn-primary" href="#/contacts/${ct.id}">${icon('user')} Open the client file to finish</a>`;
+        toast(`Partly created: ${done.join(', ')}. Open the client to finish the rest.`);
+      }
+    };
+  }
+
   // New IRCC emails (the "IRCC" folder in your mailbox): load one into the box to read it with the assistant.
   async function irccList() {
     const box = $('#irccBox');
@@ -139,6 +267,11 @@ export async function render(el) {
     if (mode === 'check') {
       b.disabled = true; $('#out').innerHTML = '';
       try { await checkDocs(b); } catch (err) { fail(err); }
+      b.disabled = false; b.innerHTML = `${icon('sparkle')} Read it`; return;
+    }
+    if (mode === 'new') {
+      b.disabled = true; $('#out').innerHTML = '';
+      try { await newClient(b, text); } catch (err) { fail(err); }
       b.disabled = false; b.innerHTML = `${icon('sparkle')} Read it`; return;
     }
     if (!files.length && !text) return fail(new Error('Add a file or paste an email first.'));
