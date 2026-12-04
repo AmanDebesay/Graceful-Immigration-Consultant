@@ -34,6 +34,7 @@ const CSS = `<style>
 .as-in{border-top:1px solid #EEF0F3;padding:10px 14px;display:flex;flex-direction:column;gap:8px}
 .as-in textarea{width:100%;min-height:70px;resize:vertical}.as-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .as-chip{background:#EEF2F8;border-radius:999px;padding:2px 8px;font-size:12px;display:inline-flex;gap:4px;align-items:center}.as-chip button{border:0;background:none;cursor:pointer;padding:0}
+.as-main.as-drop{outline:3px dashed #C9A24A;outline-offset:-6px;background:#FFFCF4}
 .as-dec{margin:10px 14px 0;padding:10px 12px;border-radius:10px;background:#ECFDF3;border:1px solid #ABEFC6;font-size:14px}
 </style>`;
 
@@ -67,8 +68,8 @@ export async function assessPanel(host, c) {
         <div class="as-msgs" id="asMsgs">${msgs.length ? msgs.map(msgHtml).join('') : `<div><p class="dk-muted" style="margin-top:0">Ask anything about this case. The AI has read what is in the dashboard for ${esc(first)}: the profile and What we know, intake and pathway assessments, cases, deadlines, agreements, notes, calls and emails, and the list of documents. You can attach letters or documents too. It checks current rules on canada.ca when it needs to.</p>
           <div class="as-start">${STARTERS.map(([t], i) => `<button data-st="${i}">${esc(t)}</button>`).join('')}</div></div>`}</div>
         <div class="as-in">
-          <textarea class="input" id="asQ" placeholder="Ask about this case, add facts the file doesn't have, or paste a refusal letter… (Ctrl+Enter to send)"></textarea>
-          <div class="as-row"><label class="btn btn-ghost btn-sm" style="cursor:pointer">${icon('upload')} Attach<input type="file" id="asF" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.docx,.txt,.eml,.xlsx,.csv"></label>
+          <textarea class="input" id="asQ" placeholder="Ask about this case, add facts the file doesn't have, paste text or a screenshot (Ctrl+V), or drop files here… (Ctrl+Enter to send)"></textarea>
+          <div class="as-row"><label class="btn btn-ghost btn-sm" style="cursor:pointer">${icon('upload')} Attach<input type="file" id="asF" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.heic,.bmp,.tif,.tiff,.docx,.txt,.eml,.msg,.html,.xlsx,.xls,.csv"></label>
             <span id="asFl">${files.map((f, i) => `<span class="as-chip">${esc(f.name)}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' ')}</span>
             <label class="check" style="margin:0;font-size:13px"><input type="checkbox" id="asWeb" checked><span>Check current rules online</span></label>
             <div style="flex:1"></div>
@@ -172,14 +173,35 @@ export async function assessPanel(host, c) {
     }
   });
   body.addEventListener('keydown', (e) => { if (e.target.id === 'asQ' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(e.target.value); } });
-  body.addEventListener('change', async (e) => {
-    if (e.target.id !== 'asF') return;
+  // files from Attach, pasted (screenshots, copied pictures or files) or dropped on the chat
+  async function addFiles(list) {
     const { prepare } = await import('./intake.js');
-    for (const f of [...e.target.files].slice(0, 10 - files.length)) {
+    let n = files.length;
+    for (const f0 of [...list]) {
+      if (files.length >= 10) { toast('At most 10 files at a time', true); break; }
+      // pasted pictures arrive as "image.png": give them a clear name
+      const f = /^image\.(png|jpe?g|gif|webp)$/i.test(f0.name || '') || !f0.name ? new File([f0], `Pasted picture ${++n}.${(f0.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f0.type }) : f0;
       try { files.push(await prepare(f)); } catch (err) { fail(err); }
     }
+    const fl = body.querySelector('#asFl');
+    if (fl) fl.innerHTML = files.map((f, i) => `<span class="as-chip">${esc(f.name)}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' ');
+  }
+  body.addEventListener('change', async (e) => {
+    if (e.target.id !== 'asF') return;
+    await addFiles(e.target.files);
     e.target.value = '';
-    body.querySelector('#asFl').innerHTML = files.map((f, i) => `<span class="as-chip">${esc(f.name)}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' ');
   });
+  body.addEventListener('paste', (e) => {
+    const fs = [...(e.clipboardData?.files || [])];
+    if (!fs.length) return;   // plain text pastes into the box as usual
+    e.preventDefault();
+    addFiles(fs);
+    const text = e.clipboardData.getData('text/plain');
+    const q = body.querySelector('#asQ');
+    if (text && q && !/^\s*$/.test(text) && !fs.some((f) => f.name === text.trim())) q.setRangeText(text, q.selectionStart, q.selectionEnd, 'end');
+  });
+  body.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); body.querySelector('.as-main')?.classList.add('as-drop'); } });
+  body.addEventListener('dragleave', (e) => { if (!body.contains(e.relatedTarget)) body.querySelector('.as-main')?.classList.remove('as-drop'); });
+  body.addEventListener('drop', (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); body.querySelector('.as-main')?.classList.remove('as-drop'); addFiles(e.dataTransfer.files); });
   draw();
 }
