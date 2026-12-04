@@ -37,6 +37,8 @@ const CSS = `<style>
 .as-main.as-drop{outline:3px dashed #C9A24A;outline-offset:-6px;background:#FFFCF4}
 .as-lh{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#98A2B3;margin:12px 8px 4px;display:flex;gap:4px;align-items:center}.as-lh svg{width:12px;height:12px}
 .sm-ai{background:#FBF8F1;border:1px solid #EFE6D2;border-radius:10px;padding:10px;margin-top:10px}.sm-ai .as-start button{font-weight:600;padding:6px 10px;font-size:13px}
+.sm-tp{border:1px solid #E4DAC6;border-top:3px solid #C9A24A;border-radius:10px;padding:10px 12px;margin-bottom:12px;background:#fff}
+.sm-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.sm-grid .field{margin-bottom:8px}@media(max-width:700px){.sm-grid{grid-template-columns:1fr}}
 .sm-note{background:#FFFAEB;border:1px solid #FEDF89;border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:10px;white-space:pre-wrap}
 .as-dec{margin:10px 14px 0;padding:10px 12px;border-radius:10px;background:#ECFDF3;border:1px solid #ABEFC6;font-size:14px}
 </style>`;
@@ -147,6 +149,11 @@ export async function assessPanel(host, c) {
       rec.body = (at >= 0 ? plain.slice(at) : plain).trim();
     }
     const lang = (c.language || '').trim();
+    // company letterhead: the practice's details and the client's file number
+    const [{ data: org }, { data: cs }] = await Promise.all([db.from('org_settings').select('*').eq('id', 1).single(),
+      db.from('cases').select('case_number').eq('contact_id', c.id).order('created_at', { ascending: false }).limit(1)]);
+    const { summaryEmailHtml } = await import('../summary-template.js');
+    const H0 = { title: 'Assessment summary', date: new Date().toLocaleDateString('en-CA'), to: c.full_name || '', re: rec.subject || '', file: cs?.[0]?.case_number || '', ...(rec.header || {}) };
     const CHIPS = [['Simpler English', 'Make it simpler and easier to read for someone whose first language is not English.'], ['Shorter', 'Make it shorter, keeping the recommendation, dates and next steps.'],
       ['More on next steps', 'Explain the next steps and the documents we need in more detail, as a clear list.'], ['Warmer', 'Make the tone warmer and more reassuring, without promising any outcome.'],
       ['Remove brackets', 'Remove every [bracketed] placeholder: fill it from the file or leave the sentence out, and tell me in the notes what you removed.']];
@@ -154,8 +161,12 @@ export async function assessPanel(host, c) {
     const sent = rec.status === 'sent';
     const { el: m, close } = modal({ title: sent ? 'Summary sent to the client' : 'Summary to the client', wide: true,
       body: `${sent ? `<div class="alert info">Sent ${fmtDate(rec.sent_at)}${rec.sent_to ? ` to ${esc(rec.sent_to)}` : ''}. You can copy it or send it again.</div>` : ''}
+        <div class="sm-tp"><div class="as-row" style="margin-bottom:6px"><b>${icon('file')} Company letter template</b><span class="dk-muted" style="font-size:12px">The email goes out on the letterhead (logo, ${esc(org?.business_name || 'company name')}, these lines, and the practice’s details at the foot). Edit any line.</span><div style="flex:1"></div><button type="button" class="btn btn-sm" id="smPrev">${icon('eye')} Preview</button></div>
+          <div class="sm-grid"><div class="field"><label>Title</label><input class="input" id="hT" value="${esc(H0.title)}"></div><div class="field"><label>Date</label><input class="input" type="date" id="hD" value="${esc(H0.date)}"></div>
+            <div class="field"><label>To</label><input class="input" id="hTo" value="${esc(H0.to)}"></div><div class="field"><label>Our file no.</label><input class="input" id="hF" value="${esc(H0.file)}"></div>
+            <div class="field" style="grid-column:1/-1"><label>Re</label><input class="input" id="hR" value="${esc(H0.re)}" placeholder="e.g. Refused Group of Five sponsorship: our assessment and next steps"></div></div></div>
         <div id="smNote"></div>
-        <div class="field"><label>Subject</label><input class="input" id="smS" value="${esc(rec.subject)}"></div>
+        <div class="field"><label>Email subject</label><input class="input" id="smS" value="${esc(rec.subject)}"></div>
         <div class="field"><label>Letter</label><textarea class="input" id="smB" rows="16" placeholder="Press “Draft with AI” and the AI writes the summary from ${esc(first)}’s file${cur ? ' and this assessment' : ''}.">${esc(rec.body)}</textarea></div>
         <div class="sm-ai"><div class="as-row" style="margin-bottom:8px"><b>${icon('sparkle')} AI</b><span class="dk-muted" style="font-size:12px">knows ${esc(first)}’s whole file${cur ? ` and the assessment “${esc(cur.title)}”${cur.decision ? ' and your decision' : ''}` : ''}</span><div style="flex:1"></div>
           <button class="btn btn-sm btn-primary" id="smDraft">${icon('sparkle')} ${rec.body ? 'Redraft from scratch' : 'Draft with AI'}</button></div>
@@ -166,7 +177,8 @@ export async function assessPanel(host, c) {
         { label: 'Review and send to client', cls: 'btn-gold', onClick: async (mm) => {
           await keep(mm);
           const { composeEmail } = await import('../crm.js');
-          composeEmail({ contact: c, subject: rec.subject, body: rec.body, onSent: async (r) => {
+          const hdr = rec.header;
+          composeEmail({ contact: c, subject: rec.subject, body: rec.body, html: (t) => summaryEmailHtml(org || {}, hdr, t), onSent: async (r) => {
             rec.status = 'sent'; rec.sent_at = new Date().toISOString(); rec.sent_to = r?.to || c.email || null;
             await db.from('client_summaries').update({ status: 'sent', sent_at: rec.sent_at, sent_to: rec.sent_to, subject: rec.subject, body: rec.body, updated_at: rec.sent_at }).eq('id', rec.id);
             if (cur?.id) await saveNote(`Assessment summary sent to the client (${fmtDate(new Date())}): ${rec.subject}`, false).catch(() => {});
@@ -176,15 +188,19 @@ export async function assessPanel(host, c) {
           return false;
         } }] });
     const $ = (q) => m.querySelector(q);
+    const hdrOf = (mm) => ({ title: mm.querySelector('#hT').value.trim(), date: mm.querySelector('#hD').value, to: mm.querySelector('#hTo').value.trim(), re: mm.querySelector('#hR').value.trim(), file: mm.querySelector('#hF').value.trim() });
+    $('#smPrev').onclick = () => modal({ title: 'Preview: how the client sees the email', wide: true,
+      body: `<iframe id="pvF" style="width:100%;height:68vh;border:1px solid #E4E7EC;border-radius:8px;background:#fff"></iframe>`,
+      onOpen: (pm) => { const d = pm.querySelector('#pvF').contentDocument; d.open(); d.write(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;padding:20px;background:#fff">${summaryEmailHtml(org || {}, hdrOf(m), $('#smB').value)}<p style="font:12px Arial;color:#98A2B3;margin-top:18px">(Your email signature from My profile is added below when it is sent.)</p></body></html>`); d.close(); } });
     async function keep(mm) {
-      rec.subject = mm.querySelector('#smS').value.trim(); rec.body = mm.querySelector('#smB').value.trim();
+      rec.subject = mm.querySelector('#smS').value.trim(); rec.body = mm.querySelector('#smB').value.trim(); rec.header = hdrOf(mm);
       if (!rec.body) throw new Error('The letter is empty. Press “Draft with AI” or write it.');
       const now = new Date().toISOString();
       if (rec.id) {
-        const { error } = await db.from('client_summaries').update({ subject: rec.subject, body: rec.body, updated_at: now }).eq('id', rec.id);
+        const { error } = await db.from('client_summaries').update({ subject: rec.subject, body: rec.body, header: rec.header, updated_at: now }).eq('id', rec.id);
         if (error) throw error;
       } else {
-        const { data, error } = await db.from('client_summaries').insert({ contact_id: c.id, assessment_id: cur?.id || null, subject: rec.subject, body: rec.body, created_by: state.profile.id }).select().single();
+        const { data, error } = await db.from('client_summaries').insert({ contact_id: c.id, assessment_id: cur?.id || null, subject: rec.subject, body: rec.body, header: rec.header, created_by: state.profile.id }).select().single();
         if (error) throw error;
         rec = { ...rec, ...data };
       }
@@ -199,7 +215,7 @@ export async function assessPanel(host, c) {
       try {
         const r = await callFn('ai-intake', { mode: 'summary', contact_id: c.id, assessment_id: cur?.id || rec.assessment_id || null,
           draft: opts.fresh ? null : { subject: $('#smS').value, body: old }, instruction, language: opts.language || '' });
-        if (r.subject) $('#smS').value = r.subject;
+        if (r.subject) { const re = $('#hR'); if (!re.value.trim() || re.value.trim() === $('#smS').value.trim()) re.value = r.subject; $('#smS').value = r.subject; }
         B.value = r.body || old;
         notes = (r.notes || '').trim();
         $('#smNote').innerHTML = notes ? `<div class="sm-note"><b>Check before sending:</b> ${esc(notes)}</div>` : '';
