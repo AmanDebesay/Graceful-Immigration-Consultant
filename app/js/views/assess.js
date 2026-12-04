@@ -2,8 +2,8 @@
 // The AI reads the client's file on the server (profile, intake, assessments, cases, notes, history, documents list) and can
 // check current rules on canada.ca. Conversations are kept per client and only the owner can see them. Answers can be
 // saved to the file notes, and the direction chosen can be recorded.
-import { db, state, esc, icon, fmtDate, toast, fail, modal, confirmBox, callFn } from '../core.js';
-import { md, streamFn } from './assistant.js';
+import { db, state, esc, icon, fmtDate, toast, fail, modal, confirmBox, callFn, FN_URL, SUPABASE_KEY } from '../core.js';
+import { md } from './assistant.js';
 
 const MARK = '⁣';   // the server sends this when the AI starts checking an official website
 const STARTERS = [
@@ -40,6 +40,12 @@ const CSS = `<style>
 .sm-tp{border:1px solid #E4DAC6;border-top:3px solid #C9A24A;border-radius:10px;padding:10px 12px;margin-bottom:12px;background:#fff}
 .sm-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.sm-grid .field{margin-bottom:8px}@media(max-width:700px){.sm-grid{grid-template-columns:1fr}}
 .sm-note{background:#FFFAEB;border:1px solid #FEDF89;border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:10px;white-space:pre-wrap}
+.as-quick{display:flex;gap:6px;flex-wrap:wrap}.as-quick button{border:1px solid #E4DAC6;background:#FFFCF4;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;color:#0B2A5C;cursor:pointer}
+.as-quick button:disabled,.as-acts button:disabled{opacity:.5;cursor:default}
+.as-fbar{margin:8px 14px 0;padding:6px 10px;border:1px dashed #D0D5DD;border-radius:10px;font-size:12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.as-fbar .as-chip.off{text-decoration:line-through;opacity:.55}
+.as-chip.up{background:#FFF6DB}.as-ul{font-size:11px;color:#667085}
+.as-u .as-edit{display:block;margin-top:6px;background:none;border:0;color:#E9D8AE;font-size:12px;cursor:pointer;padding:0;text-align:right;width:100%}
 .as-dec{margin:10px 14px 0;padding:10px 12px;border-radius:10px;background:#ECFDF3;border:1px solid #ABEFC6;font-size:14px}
 </style>`;
 
@@ -60,11 +66,17 @@ export async function assessPanel(host, c) {
 
   const first = (c.full_name || 'the client').split(/\s+/)[0];
   const msgHtml = (m, i) => m.role === 'user'
-    ? `<div class="as-m as-u">${esc(m.content)}${m.files?.length ? `<div class="as-files">${icon('file')} ${m.files.map(esc).join(', ')}</div>` : ''}</div>`
-    : `<div class="as-m as-a">${md(m.content)}<div class="as-acts"><button data-copy="${i}">${icon('clipboard')} Copy</button><button data-note="${i}">${icon('note')} Save as file note</button><button data-dec="${i}">${icon('check')} Record as decision</button><button data-sum="${i}">${icon('mail')} Use for client summary</button><button data-save="${i}">${icon('folder')} Save to client files</button></div></div>`;
+    ? `<div class="as-m as-u">${esc(m.content)}${m.files?.length ? `<div class="as-files">${icon('file')} ${m.files.map((f) => esc(typeof f === 'string' ? f : f.name)).join(', ')}</div>` : ''}${i === lastUser() && !busy ? `<button class="as-edit" data-edit="${i}">${icon('edit')} Edit and send again</button>` : ''}</div>`
+    : `<div class="as-m as-a">${md(m.content)}<div class="as-acts"><button data-copy="${i}">${icon('clipboard')} Copy</button><button data-note="${i}">${icon('note')} Save as file note</button><button data-dec="${i}">${icon('check')} Record as decision</button><button data-sum="${i}">${icon('mail')} Use for client summary</button><button data-save="${i}">${icon('folder')} Save to client files</button>${i === (cur?.messages || []).length - 1 && !busy ? `<button data-retry="${i}">${icon('history')} Answer again</button>` : ''}</div></div>`;
+  const lastUser = () => { const ms = cur?.messages || []; for (let k = ms.length - 1; k >= 0; k--) if (ms[k].role === 'user') return k; return -1; };
+  // every file the AI reads in this assessment (kept in storage, read again on each turn)
+  const allFiles = () => (cur?.messages || []).flatMap((m, mi) => (m.files || []).filter((f) => typeof f === 'object' && f.path).map((f, fi) => ({ ...f, mi, fi })));
+  const chips = () => files.map((f, i) => `<span class="as-chip ${f.path ? '' : 'up'}">${esc(f.name)}${f.path ? '' : ' <span class="as-ul">uploading…</span>'}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' ');
 
   function draw() {
     const msgs = cur?.messages || [];
+    const typed = body.querySelector('#asQ')?.value || '';
+    const af = allFiles();
     body.innerHTML = `${CSS}<div class="as">
       <div class="as-list"><button class="btn btn-sm btn-primary" id="asNew" style="width:100%;margin-bottom:6px">${icon('plus')} New assessment</button>
         ${list.map((a) => `<button class="as-it ${cur?.id === a.id ? 'on' : ''}" data-id="${a.id}">${esc(a.title)}<small>${fmtDate(a.updated_at)} · ${((n) => `${n} question${n === 1 ? '' : 's'}`)((a.messages || []).filter((m) => m.role === 'user').length)}${a.decision ? ' · decided' : ''}</small></button>`).join('') || '<div class="dk-muted" style="font-size:13px;padding:6px">No assessments yet.</div>'}
@@ -73,20 +85,23 @@ export async function assessPanel(host, c) {
         <div class="as-top"><b>${icon('sparkle')} Assess ${esc(first)}’s case</b>${cur ? `<button class="btn btn-ghost btn-sm" id="asRen" title="Rename">${icon('edit')}</button><button class="btn btn-ghost btn-sm" id="asDel" title="Delete this assessment">${icon('trash')}</button><button class="btn btn-sm" id="asSave" title="Save this assessment as a draft document in the client's files">${icon('folder')} Save to client files</button>` : ''}
           <div class="grow" style="flex:1"></div><span class="as-priv">${icon('lock')} Internal · only you · the AI reads this client’s file (no contact details or ID numbers)</span></div>
         ${cur?.decision ? `<div class="as-dec"><b>Decision:</b> ${esc(cur.decision)}</div>` : ''}
+        ${af.length ? `<div class="as-fbar"><b>${icon('file')} The AI reads these files on every question:</b> ${af.map((f) => `<span class="as-chip ${f.off ? 'off' : ''}">${esc(f.name)}<button data-foff="${f.mi}:${f.fi}" title="${f.off ? 'Use it again' : 'Stop using this file'}">${icon(f.off ? 'plus' : 'x')}</button></span>`).join(' ')}</div>` : ''}
         <div class="as-msgs" id="asMsgs">${msgs.length ? msgs.map(msgHtml).join('') : `<div><p class="dk-muted" style="margin-top:0">Ask anything about this case. The AI has read what is in the dashboard for ${esc(first)}: the profile and What we know, intake and pathway assessments, cases, deadlines, agreements, notes, calls and emails, and the list of documents. You can attach letters or documents too. It checks current rules on canada.ca when it needs to.</p>
           <div class="as-start">${STARTERS.map(([t], i) => `<button data-st="${i}">${esc(t)}</button>`).join('')}</div></div>`}</div>
         <div class="as-in">
+          <div class="as-quick">${STARTERS.map(([t], i) => `<button data-st="${i}" ${busy ? 'disabled' : ''} title="Sends this question, with anything you typed and attached">${esc(t)}</button>`).join('')}</div>
           <textarea class="input" id="asQ" placeholder="Ask about this case, add facts the file doesn't have, paste text or a screenshot (Ctrl+V), or drop files here… (Ctrl+Enter to send)"></textarea>
           <div class="as-row"><label class="btn btn-ghost btn-sm" style="cursor:pointer">${icon('upload')} Attach<input type="file" id="asF" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.heic,.bmp,.tif,.tiff,.docx,.txt,.eml,.msg,.html,.xlsx,.xls,.csv"></label>
-            <span id="asFl">${files.map((f, i) => `<span class="as-chip">${esc(f.name)}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' ')}</span>
+            <span id="asFl">${chips()}</span>
             <label class="check" style="margin:0;font-size:13px"><input type="checkbox" id="asWeb" checked><span>Check current rules online</span></label>
             <div style="flex:1"></div>
             <button class="btn btn-sm btn-gold" id="asSum" title="Draft the assessment summary letter to the client, then edit and send it">${icon('mail')} Draft summary to client</button>
             ${msgs.length ? `<button class="btn btn-sm" id="asMemo" title="A short decision memo from this conversation">${icon('note')} Write decision memo</button>` : ''}
-            <button class="btn btn-primary btn-sm" id="asSend">${icon('send')} Send</button></div>
+            ${busy ? `<button class="btn btn-sm btn-danger" id="asStop">${icon('x')} Stop</button>` : `<button class="btn btn-primary btn-sm" id="asSend">${icon('send')} Send</button>`}</div>
         </div>
       </div></div>`;
     const box = body.querySelector('#asMsgs'); box.scrollTop = box.scrollHeight;
+    const q = body.querySelector('#asQ'); q.value = typed;
   }
 
   async function persist() {
@@ -102,38 +117,65 @@ export async function assessPanel(host, c) {
     cur.updated_at = now;
   }
 
-  async function send(text) {
+  let ctrl = null;
+  /** Streams the AI's answer; Stop aborts it. */
+  async function stream(payload, onText, signal) {
+    const { data: { session } } = await db.auth.getSession();
+    const res = await fetch(`${FN_URL}/ai-intake`, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: `Bearer ${session?.access_token}` }, body: JSON.stringify(payload) });
+    if (!res.ok || !res.body) { const t = await res.text(); let m = t; try { m = JSON.parse(t).error || t; } catch { /* text */ } throw new Error(m || 'The AI could not answer.'); }
+    const rd = res.body.getReader(), dec = new TextDecoder(); let text = '';
+    for (;;) { const { done, value } = await rd.read(); if (done) break; text += dec.decode(value, { stream: true }); onText(text); }
+    return text;
+  }
+
+  async function send(text, { retry = false } = {}) {
     text = (text || '').trim();
-    if (busy || !text) return;
+    if (busy) return;
+    if (files.some((f) => !f.path)) return toast('Wait a moment: a file is still uploading.', true);
+    if (!retry && !text && !files.length) return toast('Type a question, or attach a file.', true);
+    if (!text) text = 'Please read the attached file(s) and tell me what they mean for this case.';
     busy = true;
     if (!cur) cur = { title: text.replace(/\s+/g, ' ').slice(0, 60), messages: [] };
     const sent = files; files = [];
-    cur.messages.push({ role: 'user', content: text, at: new Date().toISOString(), ...(sent.length ? { files: sent.map((f) => f.name) } : {}) });
+    if (!retry) cur.messages.push({ role: 'user', content: text, at: new Date().toISOString(), ...(sent.length ? { files: sent.map(({ name, path, mime, kind, size }) => ({ name, path, mime, kind, size })) } : {}) });
+    const q = body.querySelector('#asQ'); if (q && !retry) q.value = '';
     const web = body.querySelector('#asWeb')?.checked !== false;
     draw();
     const box = body.querySelector('#asMsgs');
     const out = document.createElement('div'); out.className = 'as-m as-a';
-    out.innerHTML = `<div class="as-wait"><div class="spin" style="width:16px;height:16px"></div> Reading ${esc(first)}’s file and thinking…</div>`;
     box.appendChild(out); box.scrollTop = box.scrollHeight;
-    body.querySelector('#asSend').disabled = true;
-    let answer = '';
+    const t0 = Date.now(); let got = '', searching = false;
+    const wait = () => `<div class="as-wait"><div class="spin" style="width:16px;height:16px"></div> ${searching ? 'Checking official sources (canada.ca)' : allFiles().some((f) => !f.off) ? `Reading ${esc(first)}’s file and the attached documents` : `Reading ${esc(first)}’s file and thinking`}… ${Math.round((Date.now() - t0) / 1000)}s</div>`;
+    out.innerHTML = wait();
+    const tick = setInterval(() => { if (!got) out.innerHTML = wait(); }, 1000);
+    ctrl = new AbortController();
+    let answer = '', stopped = false;
     try {
-      answer = await streamFn('ai-intake', { mode: 'assess', contact_id: c.id, web, files: sent, messages: cur.messages.map(({ role, content }) => ({ role, content })) }, (t) => {
-        const clean = t.split(MARK).join('').trim();
-        out.innerHTML = clean ? md(clean) : `<div class="as-wait"><div class="spin" style="width:16px;height:16px"></div> ${t.includes(MARK) ? 'Checking official sources (canada.ca)…' : `Reading ${esc(first)}’s file and thinking…`}</div>`;
+      answer = await stream({ mode: 'assess', contact_id: c.id, web, messages: cur.messages.map(({ role, content, files: fs }) => ({ role, content, ...(Array.isArray(fs) ? { files: fs.filter((f) => typeof f === 'object') } : {}) })) }, (t) => {
+        searching = t.includes(MARK);
+        got = t.split(MARK).join('').trim();
+        out.innerHTML = got ? md(got) : wait();
         if (box.scrollHeight - box.scrollTop - box.clientHeight < 140) box.scrollTop = box.scrollHeight;
-      });
-      answer = answer.split(MARK).join('').trim();
-      if (!answer) throw new Error('The AI gave no answer. Try again.');
-      cur.messages.push({ role: 'assistant', content: answer, at: new Date().toISOString() });
-      await persist();
+      }, ctrl.signal);
     } catch (e) {
-      cur.messages.pop();
-      if (sent.length) files = sent;
-      busy = false; draw();
-      body.querySelector('#asQ').value = text;
-      return fail(e);
+      if (e.name === 'AbortError') { stopped = true; answer = got; }
+      else {
+        clearInterval(tick); ctrl = null;
+        if (!retry) { const m = cur.messages.pop(); files = sent; busy = false; draw(); body.querySelector('#asQ').value = m.content; }
+        else { busy = false; draw(); }
+        return fail(e);
+      }
     }
+    clearInterval(tick); ctrl = null;
+    answer = answer.split(MARK).join('').trim();
+    if (stopped && !answer) {
+      // stopped before any answer: put the question back to change it
+      if (!retry) { const m = cur.messages.pop(); files = sent; busy = false; draw(); body.querySelector('#asQ').value = m.content; } else { busy = false; draw(); }
+      return toast('Stopped');
+    }
+    if (!answer) { busy = false; if (!retry) { const m = cur.messages.pop(); files = sent; draw(); body.querySelector('#asQ').value = m.content; } else draw(); return fail(new Error('The AI gave no answer. Try again.')); }
+    cur.messages.push({ role: 'assistant', content: stopped ? `${answer}\n\n_(Stopped)_` : answer, at: new Date().toISOString() });
+    try { await persist(); } catch (e) { fail(e); }
     busy = false; draw();
   }
 
@@ -288,9 +330,26 @@ export async function assessPanel(host, c) {
 
   body.addEventListener('click', async (e) => {
     const t = e.target.closest('button'); if (!t) return;
+    if ((t.id === 'asNew' || t.dataset.id) && busy) return toast('Wait for the answer, or press Stop.', true);
     if (t.id === 'asNew') { cur = null; files = []; return draw(); }
     if (t.dataset.id) { cur = list.find((a) => a.id === t.dataset.id); files = []; return draw(); }
-    if (t.dataset.st !== undefined) return send(STARTERS[+t.dataset.st][1]);
+    if (t.dataset.st !== undefined) { const typed = body.querySelector('#asQ').value.trim(); return send(`${STARTERS[+t.dataset.st][1]}${typed ? `\n\n${typed}` : ''}`); }
+    if (t.id === 'asStop') { ctrl?.abort(); return; }
+    if (t.dataset.edit !== undefined) {
+      // take the last question back into the box (with its files) and remove it and its answer
+      const k = +t.dataset.edit, m = cur.messages[k];
+      cur.messages.splice(k);
+      files = (m.files || []).filter((f) => typeof f === 'object');
+      draw(); body.querySelector('#asQ').value = m.content; body.querySelector('#asQ').focus();
+      if (cur.id) persist().catch(fail);
+      return;
+    }
+    if (t.dataset.retry !== undefined) { cur.messages.pop(); return send('', { retry: true }); }
+    if (t.dataset.foff) {
+      const [mi, fi] = t.dataset.foff.split(':').map(Number), f = cur.messages[mi].files[fi];
+      f.off = !f.off; draw(); persist().catch(fail);
+      return toast(f.off ? `The AI no longer reads ${f.name}` : `The AI reads ${f.name} again`);
+    }
     if (t.id === 'asSend') return send(body.querySelector('#asQ').value);
     if (t.id === 'asSave') return saveToFiles(null);
     if (t.dataset.save !== undefined) return saveToFiles(+t.dataset.save);
@@ -298,7 +357,7 @@ export async function assessPanel(host, c) {
     if (t.dataset.sid) return summary(sums.find((x) => x.id === t.dataset.sid));
     if (t.dataset.sum !== undefined) return summary(null, (cur?.messages || [])[+t.dataset.sum]?.content);
     if (t.id === 'asMemo') return send('Write a short internal decision memo from this conversation for the client file: the client’s goal; the recommended direction and why; other options considered and why not; main risks and how we will address them; urgent dates; information and documents still needed; next steps. Plain text with short headings, no more than one page.');
-    if (t.dataset.rmf !== undefined) { files.splice(+t.dataset.rmf, 1); body.querySelector('#asFl').innerHTML = files.map((f, i) => `<span class="as-chip">${esc(f.name)}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' '); return; }
+    if (t.dataset.rmf !== undefined) { const [f] = files.splice(+t.dataset.rmf, 1); if (f?.path) db.storage.from('assessments').remove([f.path]).catch(() => {}); body.querySelector('#asFl').innerHTML = chips(); return; }
     const msgs = cur?.messages || [];
     if (t.dataset.copy !== undefined) { await navigator.clipboard.writeText(msgs[+t.dataset.copy].content).catch(() => {}); return toast('Copied'); }
     if (t.dataset.note !== undefined) {
@@ -327,6 +386,8 @@ export async function assessPanel(host, c) {
       if (!(await confirmBox('Delete this assessment?', 'The conversation is deleted for good. Notes you saved to the file stay.', 'Delete', true))) return;
       const { error } = await db.from('case_assessments').delete().eq('id', cur.id);
       if (error) return fail(error);
+      const paths = allFiles().map((f) => f.path);
+      if (paths.length) db.storage.from('assessments').remove(paths).catch(() => {});
       list = list.filter((a) => a.id !== cur.id); cur = list[0] || null; draw(); toast('Deleted');
     }
   });
@@ -339,11 +400,21 @@ export async function assessPanel(host, c) {
       if (files.length >= 10) { toast('At most 10 files at a time', true); break; }
       // pasted pictures arrive as "image.png": give them a clear name
       const f = /^image\.(png|jpe?g|gif|webp)$/i.test(f0.name || '') || !f0.name ? new File([f0], `Pasted picture ${++n}.${(f0.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f0.type }) : f0;
-      try { files.push(await prepare(f)); } catch (err) { fail(err); }
+      const ref = { name: f.name };
+      files.push(ref); refreshChips();
+      try {
+        const pf = await prepare(f);
+        const kind = typeof pf.text === 'string' ? 'text' : pf.mime === 'application/pdf' ? 'pdf' : 'image';
+        const blob = kind === 'text' ? new Blob([pf.text], { type: 'text/plain' }) : new Blob([Uint8Array.from(atob(pf.data), (ch) => ch.charCodeAt(0))], { type: pf.mime });
+        const path = `${c.id}/${crypto.randomUUID()}-${f.name.replace(/[^\w.-]+/g, '_').slice(-80)}${kind === 'text' && !/\.txt$/i.test(f.name) ? '.txt' : ''}`;
+        const { error } = await db.storage.from('assessments').upload(path, blob, { contentType: blob.type });
+        if (error) throw error;
+        Object.assign(ref, { path, mime: blob.type, kind, size: blob.size });
+      } catch (err) { files = files.filter((x) => x !== ref); fail(err); }
+      refreshChips();
     }
-    const fl = body.querySelector('#asFl');
-    if (fl) fl.innerHTML = files.map((f, i) => `<span class="as-chip">${esc(f.name)}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' ');
   }
+  function refreshChips() { const fl = body.querySelector('#asFl'); if (fl) fl.innerHTML = chips(); }
   body.addEventListener('change', async (e) => {
     if (e.target.id !== 'asF') return;
     await addFiles(e.target.files);

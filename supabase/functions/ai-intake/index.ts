@@ -9,6 +9,7 @@
 // the owner's notes, and says if another agreement type fits better. The legal wording stays the template's.
 import Anthropic from "npm:@anthropic-ai/sdk";
 import { adminClient, callerProfile, corsHeaders, json } from "../_shared/common.ts";
+import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 
 const MODEL = Deno.env.get("AI_STAFF_MODEL") ?? "claude-opus-5-5";
 const MAX = 20 * 1024 * 1024, MAX_FILES = 10;   // all files together (the browser shrinks large photos first)
@@ -439,13 +440,13 @@ updated documents instead of a reconsideration request, and say so.`;
   if (body.mode === "assess") {
     const cid = String(body.contact_id ?? "");
     if (!/^[0-9a-f-]{36}$/i.test(cid)) return json(req, { error: "Open a client first." }, 400);
-    const turns = (Array.isArray(body.messages) ? body.messages : []).slice(-40)
+    // the whole conversation; files attached to a question are kept in storage and read again on every turn
+    const turns = (Array.isArray(body.messages) ? body.messages : []).slice(-80)
       .filter((m: any) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
-      .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 30000) }));
+      .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 30000),
+        files: m.role === "user" && Array.isArray(m.files) ? m.files.filter((f: any) => f && typeof f.path === "string" && f.path.startsWith(`${cid}/`) && !f.off).slice(0, 20) : [] }));
     while (turns.length && turns[0].role !== "user") turns.shift();
     if (!turns.length || turns[turns.length - 1].role !== "user") return json(req, { error: "Type a question." }, 400);
-    const docs = (Array.isArray(body.files) ? body.files : []).slice(0, MAX_FILES) as { name?: string; mime?: string; data?: string; text?: string }[];
-    if (docs.reduce((t, f) => t + String(f.data ?? "").length * 0.75 + String(f.text ?? "").length, 0) > MAX) return json(req, { error: "The files are too large together (20 MB at most). Send fewer at a time." }, 400);
 
     const cf = await clientFile(admin, cid);
     if (!cf) return json(req, { error: "This client could not be found." }, 404);
@@ -477,16 +478,36 @@ How to work:
 
 ${file}`;
 
-    const content: any[] = [];
-    for (const [n, f] of docs.entries()) {
-      const mime = String(f.mime || ""), label = `Attached ${n + 1}: ${String(f.name || "unnamed").slice(0, 120)}`;
-      if (typeof f.text === "string") content.push({ type: "document", source: { type: "text", media_type: "text/plain", data: f.text.slice(0, 200000) }, title: label });
-      else if (mime === "application/pdf") content.push({ type: "document", source: { type: "base64", media_type: mime, data: f.data }, title: label });
-      else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) content.push({ type: "text", text: label }, { type: "image", source: { type: "base64", media_type: mime, data: f.data } });
-      else return json(req, { error: `${f.name || "A file"}: save it as PDF or JPG and try again.` }, 400);
+    // newest files first, up to about 30 MB in all; older ones beyond that are named but not read
+    let room = 30 * 1024 * 1024, skipped: string[] = [];
+    const blocks = new Map<any, any[]>();
+    for (const t of [...turns].reverse()) {
+      if (!t.files.length) continue;
+      const out: any[] = [];
+      for (const f of t.files) {
+        const name = String(f.name || "file").slice(0, 120);
+        try {
+          const { data: blob, error } = await admin.storage.from("assessments").download(f.path);
+          if (error || !blob) throw error || new Error("missing");
+          if (blob.size > room) { skipped.push(name); continue; }
+          room -= blob.size;
+          const mime = String(f.mime || blob.type || "");
+          if (f.kind === "text" || mime.startsWith("text/")) out.push({ type: "document", source: { type: "text", media_type: "text/plain", data: (await blob.text()).slice(0, 200000) }, title: name });
+          else if (mime === "application/pdf") out.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: encodeBase64(new Uint8Array(await blob.arrayBuffer())) }, title: name });
+          else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) out.push({ type: "text", text: `Picture: ${name}` }, { type: "image", source: { type: "base64", media_type: mime, data: encodeBase64(new Uint8Array(await blob.arrayBuffer())) } });
+        } catch (e) { console.error("assess file", f.path, e); skipped.push(name); }
+      }
+      blocks.set(t, out);
     }
-    const last = turns.pop()!;
-    const messages: any[] = [...turns, { role: "user", content: content.length ? [...content, { type: "text", text: last.content }] : last.content }];
+    const messages: any[] = turns.map((t) => {
+      const b = blocks.get(t) || [];
+      return { role: t.role, content: b.length ? [...b, { type: "text", text: t.content }] : t.content };
+    });
+    if (skipped.length) {
+      const last = messages[messages.length - 1];
+      const note = `(Not read this time, too large or missing: ${skipped.join(", ")}.)`;
+      last.content = typeof last.content === "string" ? `${last.content}\n\n${note}` : [...last.content, { type: "text", text: note }];
+    }
     const tools: any[] = body.web === false ? [] : [{ type: "web_search_20260209", name: "web_search", max_uses: 5,
       allowed_domains: ["canada.ca", "laws-lois.justice.gc.ca", "irb-cisr.gc.ca", "decisions.fct-cf.gc.ca", "canlii.org", "alberta.ca", "welcomebc.ca", "ontario.ca", "saskatchewan.ca", "immigratemanitoba.com", "college-ic.ca"] }];
 
@@ -499,7 +520,7 @@ ${file}`;
           for (let round = 0; round < 4; round++) {
             const st = new Anthropic().beta.messages.stream({
               model: MODEL, max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
-              thinking: { type: "adaptive" }, output_config: { effort: "high" }, system, messages, tools,
+              thinking: { type: "adaptive" }, output_config: { effort: "medium" }, cache_control: { type: "ephemeral" }, system, messages, tools,
             } as any);
             for await (const ev of st as any) {
               if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") { sentText = true; ctl.enqueue(enc.encode(ev.delta.text)); }
