@@ -1,0 +1,185 @@
+// Assess case (owner only): an internal chat with the AI about which direction a client's case should take.
+// The AI reads the client's file on the server (profile, intake, assessments, cases, notes, history, documents list) and can
+// check current rules on canada.ca. Conversations are kept per client and only the owner can see them. Answers can be
+// saved to the file notes, and the direction chosen can be recorded.
+import { db, state, esc, icon, fmtDate, toast, fail, modal, confirmBox } from '../core.js';
+import { md, streamFn } from './assistant.js';
+
+const MARK = '⁣';   // the server sends this when the AI starts checking an official website
+const STARTERS = [
+  ['Full assessment: which direction?', 'Assess this case. Which realistic options does the client have, ranked? For each: the eligibility test and whether the facts meet it, the main risks and time limits. Then tell me which direction you recommend and the next steps.'],
+  ['Compare the options', 'Compare the two or three best options for this client side by side: eligibility, chances, cost and time, risks, and what happens if it is refused.'],
+  ['Refusal risks', 'What are the main refusal risks in this case and how can we address each one (evidence, explanations, letters)?'],
+  ['What is missing?', 'What information and documents are still missing to decide the direction, and what questions should I ask the client at the next meeting?'],
+  ['After a refusal', 'Given the refusal, compare reconsideration, judicial review, an appeal (if available) and a new application: time limits, chances and what each would need.'],
+  ['Urgent dates', 'Are there any urgent dates or status problems in this file (status expiry, maintained status, appeal or JR windows, hearings, IRCC letters)?'],
+];
+const CSS = `<style>
+.as{display:grid;grid-template-columns:220px 1fr;gap:14px;align-items:start}@media(max-width:900px){.as{grid-template-columns:1fr}}
+.as-list{border:1px solid var(--line,#E4E7EC);border-radius:12px;background:#fff;padding:8px}
+.as-list button.as-it{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 10px;border-radius:8px;cursor:pointer;font:inherit}
+.as-list button.as-it:hover{background:#F7F3EA}.as-list button.as-it.on{background:#0B2A5C;color:#fff}.as-list button.as-it small{display:block;opacity:.7;font-size:11px}
+.as-main{border:1px solid var(--line,#E4E7EC);border-radius:12px;background:#fff;display:flex;flex-direction:column;min-height:520px}
+.as-top{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #EEF0F3;flex-wrap:wrap}.as-top b{font-size:15px}
+.as-priv{font-size:12px;color:#667085;display:flex;gap:4px;align-items:center}.as-priv svg{width:13px;height:13px}
+.as-msgs{flex:1;overflow:auto;padding:14px;max-height:62vh;display:flex;flex-direction:column;gap:12px}
+.as-m{max-width:92%;border-radius:12px;padding:10px 14px;line-height:1.5;font-size:14px}.as-m p{margin:0 0 8px}.as-m p:last-child{margin:0}
+.as-m h4{margin:10px 0 4px;font-size:14px;color:#0B2A5C}.as-m ul,.as-m ol{margin:4px 0 8px;padding-left:20px}
+.as-u{align-self:flex-end;background:#0B2A5C;color:#fff;white-space:pre-wrap}.as-a{align-self:flex-start;background:#FBF8F1;border:1px solid #EFE6D2}
+.as-files{font-size:12px;opacity:.85;margin-top:6px}.as-acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.as-acts button{border:1px solid #E4DAC6;background:#fff;border-radius:999px;padding:2px 10px;font-size:12px;cursor:pointer}
+.as-wait{color:#667085;font-style:italic;display:flex;gap:8px;align-items:center}
+.as-start{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.as-start button{text-align:left;border:1px solid #E4DAC6;background:#FFFCF4;border-radius:10px;padding:10px;cursor:pointer;font:inherit;font-weight:600;color:#0B2A5C}
+.as-in{border-top:1px solid #EEF0F3;padding:10px 14px;display:flex;flex-direction:column;gap:8px}
+.as-in textarea{width:100%;min-height:70px;resize:vertical}.as-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.as-chip{background:#EEF2F8;border-radius:999px;padding:2px 8px;font-size:12px;display:inline-flex;gap:4px;align-items:center}.as-chip button{border:0;background:none;cursor:pointer;padding:0}
+.as-dec{margin:10px 14px 0;padding:10px 12px;border-radius:10px;background:#ECFDF3;border:1px solid #ABEFC6;font-size:14px}
+</style>`;
+
+export async function assessPanel(host, c) {
+  if (state.profile?.role !== 'owner') { host.innerHTML = '<div class="empty">Only the owner can use Assess case.</div>'; return; }
+  let list = [], cur = null, files = [], busy = false;
+  const load = async () => {
+    const { data, error } = await db.from('case_assessments').select('*').eq('contact_id', c.id).order('updated_at', { ascending: false });
+    if (error) throw error;
+    list = data || [];
+  };
+  try { await load(); } catch (e) { host.innerHTML = `<div class="empty">Could not load the assessments: ${esc(e.message)}</div>`; return; }
+  // its own box: the tab area is shared with the other tabs, so the handlers must not sit on it
+  host.innerHTML = ''; const body = document.createElement('div'); host.appendChild(body);
+  cur = list[0] || null;
+
+  const first = (c.full_name || 'the client').split(/\s+/)[0];
+  const msgHtml = (m, i) => m.role === 'user'
+    ? `<div class="as-m as-u">${esc(m.content)}${m.files?.length ? `<div class="as-files">${icon('file')} ${m.files.map(esc).join(', ')}</div>` : ''}</div>`
+    : `<div class="as-m as-a">${md(m.content)}<div class="as-acts"><button data-copy="${i}">${icon('clipboard')} Copy</button><button data-note="${i}">${icon('note')} Save as file note</button><button data-dec="${i}">${icon('check')} Record as decision</button></div></div>`;
+
+  function draw() {
+    const msgs = cur?.messages || [];
+    body.innerHTML = `${CSS}<div class="as">
+      <div class="as-list"><button class="btn btn-sm btn-primary" id="asNew" style="width:100%;margin-bottom:6px">${icon('plus')} New assessment</button>
+        ${list.map((a) => `<button class="as-it ${cur?.id === a.id ? 'on' : ''}" data-id="${a.id}">${esc(a.title)}<small>${fmtDate(a.updated_at)} · ${((n) => `${n} question${n === 1 ? '' : 's'}`)((a.messages || []).filter((m) => m.role === 'user').length)}${a.decision ? ' · decided' : ''}</small></button>`).join('') || '<div class="dk-muted" style="font-size:13px;padding:6px">No assessments yet.</div>'}</div>
+      <div class="as-main">
+        <div class="as-top"><b>${icon('sparkle')} Assess ${esc(first)}’s case</b>${cur ? `<button class="btn btn-ghost btn-sm" id="asRen" title="Rename">${icon('edit')}</button><button class="btn btn-ghost btn-sm" id="asDel" title="Delete this assessment">${icon('trash')}</button>` : ''}
+          <div class="grow" style="flex:1"></div><span class="as-priv">${icon('lock')} Internal · only you · the AI reads this client’s file (no contact details or ID numbers)</span></div>
+        ${cur?.decision ? `<div class="as-dec"><b>Decision:</b> ${esc(cur.decision)}</div>` : ''}
+        <div class="as-msgs" id="asMsgs">${msgs.length ? msgs.map(msgHtml).join('') : `<div><p class="dk-muted" style="margin-top:0">Ask anything about this case. The AI has read what is in the dashboard for ${esc(first)}: the profile and What we know, intake and pathway assessments, cases, deadlines, agreements, notes, calls and emails, and the list of documents. You can attach letters or documents too. It checks current rules on canada.ca when it needs to.</p>
+          <div class="as-start">${STARTERS.map(([t], i) => `<button data-st="${i}">${esc(t)}</button>`).join('')}</div></div>`}</div>
+        <div class="as-in">
+          <textarea class="input" id="asQ" placeholder="Ask about this case, add facts the file doesn't have, or paste a refusal letter… (Ctrl+Enter to send)"></textarea>
+          <div class="as-row"><label class="btn btn-ghost btn-sm" style="cursor:pointer">${icon('upload')} Attach<input type="file" id="asF" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.docx,.txt,.eml,.xlsx,.csv"></label>
+            <span id="asFl">${files.map((f, i) => `<span class="as-chip">${esc(f.name)}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' ')}</span>
+            <label class="check" style="margin:0;font-size:13px"><input type="checkbox" id="asWeb" checked><span>Check current rules online</span></label>
+            <div style="flex:1"></div>
+            ${msgs.length ? `<button class="btn btn-sm" id="asMemo" title="A short decision memo from this conversation">${icon('note')} Write decision memo</button>` : ''}
+            <button class="btn btn-primary btn-sm" id="asSend">${icon('send')} Send</button></div>
+        </div>
+      </div></div>`;
+    const box = body.querySelector('#asMsgs'); box.scrollTop = box.scrollHeight;
+  }
+
+  async function persist() {
+    const now = new Date().toISOString();
+    if (cur.id) {
+      const { error } = await db.from('case_assessments').update({ messages: cur.messages, title: cur.title, decision: cur.decision ?? null, updated_at: now }).eq('id', cur.id);
+      if (error) throw error;
+    } else {
+      const { data, error } = await db.from('case_assessments').insert({ contact_id: c.id, title: cur.title, messages: cur.messages, created_by: state.profile.id }).select().single();
+      if (error) throw error;
+      Object.assign(cur, data); list.unshift(cur);
+    }
+    cur.updated_at = now;
+  }
+
+  async function send(text) {
+    text = (text || '').trim();
+    if (busy || !text) return;
+    busy = true;
+    if (!cur) cur = { title: text.replace(/\s+/g, ' ').slice(0, 60), messages: [] };
+    const sent = files; files = [];
+    cur.messages.push({ role: 'user', content: text, at: new Date().toISOString(), ...(sent.length ? { files: sent.map((f) => f.name) } : {}) });
+    const web = body.querySelector('#asWeb')?.checked !== false;
+    draw();
+    const box = body.querySelector('#asMsgs');
+    const out = document.createElement('div'); out.className = 'as-m as-a';
+    out.innerHTML = `<div class="as-wait"><div class="spin" style="width:16px;height:16px"></div> Reading ${esc(first)}’s file and thinking…</div>`;
+    box.appendChild(out); box.scrollTop = box.scrollHeight;
+    body.querySelector('#asSend').disabled = true;
+    let answer = '';
+    try {
+      answer = await streamFn('ai-intake', { mode: 'assess', contact_id: c.id, web, files: sent, messages: cur.messages.map(({ role, content }) => ({ role, content })) }, (t) => {
+        const clean = t.split(MARK).join('').trim();
+        out.innerHTML = clean ? md(clean) : `<div class="as-wait"><div class="spin" style="width:16px;height:16px"></div> ${t.includes(MARK) ? 'Checking official sources (canada.ca)…' : `Reading ${esc(first)}’s file and thinking…`}</div>`;
+        if (box.scrollHeight - box.scrollTop - box.clientHeight < 140) box.scrollTop = box.scrollHeight;
+      });
+      answer = answer.split(MARK).join('').trim();
+      if (!answer) throw new Error('The AI gave no answer. Try again.');
+      cur.messages.push({ role: 'assistant', content: answer, at: new Date().toISOString() });
+      await persist();
+    } catch (e) {
+      cur.messages.pop();
+      if (sent.length) files = sent;
+      busy = false; draw();
+      body.querySelector('#asQ').value = text;
+      return fail(e);
+    }
+    busy = false; draw();
+  }
+
+  async function saveNote(text, pinned) {
+    const { error } = await db.from('notes').insert({ contact_id: c.id, author_id: state.profile.id, body: text.slice(0, 20000), pinned });
+    if (error) throw error;
+  }
+
+  body.addEventListener('click', async (e) => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.id === 'asNew') { cur = null; files = []; return draw(); }
+    if (t.dataset.id) { cur = list.find((a) => a.id === t.dataset.id); files = []; return draw(); }
+    if (t.dataset.st !== undefined) return send(STARTERS[+t.dataset.st][1]);
+    if (t.id === 'asSend') return send(body.querySelector('#asQ').value);
+    if (t.id === 'asMemo') return send('Write a short internal decision memo from this conversation for the client file: the client’s goal; the recommended direction and why; other options considered and why not; main risks and how we will address them; urgent dates; information and documents still needed; next steps. Plain text with short headings, no more than one page.');
+    if (t.dataset.rmf !== undefined) { files.splice(+t.dataset.rmf, 1); body.querySelector('#asFl').innerHTML = files.map((f, i) => `<span class="as-chip">${esc(f.name)}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' '); return; }
+    const msgs = cur?.messages || [];
+    if (t.dataset.copy !== undefined) { await navigator.clipboard.writeText(msgs[+t.dataset.copy].content).catch(() => {}); return toast('Copied'); }
+    if (t.dataset.note !== undefined) {
+      const text = msgs[+t.dataset.note].content;
+      return modal({ title: 'Save as file note', body: `<p class="dk-muted" style="margin-top:0">The note is added to ${esc(first)}’s file, where staff who can see the file can read it. Edit it first if you like.</p>
+          <textarea class="input" id="nt" rows="14">${esc(`Case assessment (${fmtDate(new Date())}):\n\n${text}`)}</textarea><label class="check"><input type="checkbox" id="np"><span>Pin it to the top of the notes</span></label>`, wide: true,
+        actions: [{ label: 'Cancel' }, { label: 'Save note', cls: 'btn-primary', onClick: async (m) => { await saveNote(m.querySelector('#nt').value.trim(), m.querySelector('#np').checked); toast('Saved to the file notes'); } }] });
+    }
+    if (t.dataset.dec !== undefined) {
+      const text = msgs[+t.dataset.dec].content;
+      const guess = (text.match(/recommend[^\n]*\n?([^\n]{10,300})/i)?.[0] || text.split('\n').find((l) => l.trim().length > 20) || '').replace(/[#*]/g, '').trim().slice(0, 300);
+      return modal({ title: 'Record the decision', body: `<div class="field"><label>Direction chosen</label><textarea class="input" id="dc" rows="3" placeholder="e.g. Apply for a spousal open work permit now, then inland spousal sponsorship">${esc(cur.decision || guess)}</textarea></div>
+          <label class="check"><input type="checkbox" id="dn" checked><span>Also add it to the file notes (pinned)</span></label>`,
+        actions: [{ label: 'Cancel' }, { label: 'Save decision', cls: 'btn-primary', onClick: async (m) => {
+          const d = m.querySelector('#dc').value.trim(); if (!d) throw new Error('Write the direction chosen.');
+          cur.decision = d; await persist();
+          if (m.querySelector('#dn').checked) await saveNote(`Case direction decided (${fmtDate(new Date())}): ${d}`, true);
+          toast('Decision recorded'); draw();
+        } }] });
+    }
+    if (t.id === 'asRen') {
+      return modal({ title: 'Rename', body: `<input class="input" id="rn" value="${esc(cur.title)}" maxlength="200">`,
+        actions: [{ label: 'Cancel' }, { label: 'Save', cls: 'btn-primary', onClick: async (m) => { cur.title = m.querySelector('#rn').value.trim() || cur.title; await persist(); draw(); } }] });
+    }
+    if (t.id === 'asDel') {
+      if (!(await confirmBox('Delete this assessment?', 'The conversation is deleted for good. Notes you saved to the file stay.', 'Delete', true))) return;
+      const { error } = await db.from('case_assessments').delete().eq('id', cur.id);
+      if (error) return fail(error);
+      list = list.filter((a) => a.id !== cur.id); cur = list[0] || null; draw(); toast('Deleted');
+    }
+  });
+  body.addEventListener('keydown', (e) => { if (e.target.id === 'asQ' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(e.target.value); } });
+  body.addEventListener('change', async (e) => {
+    if (e.target.id !== 'asF') return;
+    const { prepare } = await import('./intake.js');
+    for (const f of [...e.target.files].slice(0, 10 - files.length)) {
+      try { files.push(await prepare(f)); } catch (err) { fail(err); }
+    }
+    e.target.value = '';
+    body.querySelector('#asFl').innerHTML = files.map((f, i) => `<span class="as-chip">${esc(f.name)}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' ');
+  });
+  draw();
+}

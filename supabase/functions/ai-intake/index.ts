@@ -379,6 +379,149 @@ updated documents instead of a reconsideration request, and say so.`;
     return new Response(stream, { headers: { ...corsHeaders(req), "Content-Type": "application/json" } });
   }
 
+  // Assess the client's case (owner only): a chat with the RCIC about which direction to take. The client's file is read
+  // here from the database (profile, intake, assessments, cases, notes, history, documents list); contact details and ID
+  // numbers are left out because the analysis doesn't need them. Current IRCC rules can be checked on canada.ca and other
+  // official sites. The reply streams back as plain text; the conversation is kept by the dashboard (owner only).
+  if (body.mode === "assess") {
+    const cid = String(body.contact_id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(cid)) return json(req, { error: "Open a client first." }, 400);
+    const turns = (Array.isArray(body.messages) ? body.messages : []).slice(-40)
+      .filter((m: any) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
+      .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 30000) }));
+    while (turns.length && turns[0].role !== "user") turns.shift();
+    if (!turns.length || turns[turns.length - 1].role !== "user") return json(req, { error: "Type a question." }, 400);
+    const docs = (Array.isArray(body.files) ? body.files : []).slice(0, MAX_FILES) as { name?: string; mime?: string; data?: string; text?: string }[];
+    if (docs.reduce((t, f) => t + String(f.data ?? "").length * 0.75 + String(f.text ?? "").length, 0) > MAX) return json(req, { error: "The files are too large together (20 MB at most). Send fewer at a time." }, 400);
+
+    const one = async (p: PromiseLike<any>) => { try { const r = await p; return r.data ?? null; } catch { return null; } };
+    const [ct, cases, notes, acts, dls, intakes, pas, agrs, cdocs, cfile] = await Promise.all([
+      one(admin.from("contacts").select("*").eq("id", cid).maybeSingle()),
+      one(admin.from("cases").select("case_number, title, application_type, status, visa_office, submitted_on, decision_on, next_action, next_action_on, description, created_at").eq("contact_id", cid).order("created_at")),
+      one(admin.from("notes").select("body, pinned, created_at").eq("contact_id", cid).order("created_at", { ascending: false }).limit(60)),
+      one(admin.from("activities").select("type, direction, subject, body, outcome, occurred_at").eq("contact_id", cid).order("occurred_at", { ascending: false }).limit(80)),
+      one(admin.from("deadlines").select("title, due_on, owner, kind, done").eq("contact_id", cid).eq("done", false).order("due_on").limit(30)),
+      one(admin.from("intake_submissions").select("rows, triage_level, triage, created_at").eq("contact_id", cid).order("created_at", { ascending: false }).limit(3)),
+      one(admin.from("pathway_assessments").select("number, status, top_route, result, answers, updated_at").eq("contact_id", cid).order("updated_at", { ascending: false }).limit(2)),
+      one(admin.from("agreements").select("number, type, title, status, created_at").eq("contact_id", cid).order("created_at")),
+      one(admin.from("client_documents").select("name, category, created_at").eq("contact_id", cid).order("created_at", { ascending: false }).limit(200)),
+      one(admin.from("client_files").select("aliases, interpreter_needed, interpreter_language, related").eq("contact_id", cid).maybeSingle()),
+    ]);
+    if (!ct) return json(req, { error: "This client could not be found." }, 404);
+    const pr = (ct.profile ?? {}) as Record<string, any>;
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" });
+    const age = ct.date_of_birth ? Math.floor((Date.parse(today) - Date.parse(ct.date_of_birth)) / 31557600000) : null;
+    const cut = (x: unknown, n: number) => String(x ?? "").replace(/\s+\n/g, "\n").slice(0, n);
+    const line = (k: string, v: unknown) => (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length) ? "" : `- ${k}: ${Array.isArray(v) ? v.join(", ") : v}\n`);
+    const first = String(ct.full_name ?? "").trim().split(/\s+/)[0] || "the client";
+    let file = `CLIENT FILE (as recorded by the practice, ${today})\n## Applicant\n`
+      + line("First name", first) + line("Age", age) + line("Date of birth", ct.date_of_birth) + line("Gender", pr.gender) + line("Place of birth", pr.place_of_birth)
+      + line("Citizenship", ct.citizenship) + line("Marital status", pr.marital_status) + line("Where now", ct.location === "in" ? "In Canada" : ct.location === "out" ? "Outside Canada" : "")
+      + line("Status in Canada", ct.status_in_canada) + line("Country of residence", ct.country) + line("Province", ct.province) + line("Language", ct.language)
+      + line("Interpreter", cfile?.interpreter_needed ? cfile.interpreter_language || "yes" : "") + line("Passport expiry", pr.passport_expiry)
+      + line("Services asked for", ct.services) + line("Who pays", pr.payer_relationship)
+      + (pr.history ? `## Immigration history\n${cut(pr.history, 4000)}\n` : "") + (pr.refusals ? `## Refusals\n${cut(pr.refusals, 4000)}\n` : "")
+      + (pr.people ? `## Family and people\n${cut(pr.people, 3000)}\n` : "") + (cfile?.related ? `## Related files\n${cut(JSON.stringify(cfile.related), 1500)}\n` : "")
+      + (ct.notes ? `## Contact notes\n${cut(ct.notes, 3000)}\n` : "");
+    if (cases?.length) file += `## Cases\n${cases.map((x: any) => `- ${x.application_type || x.title || "case"} · ${x.status}${x.visa_office ? ` · office ${x.visa_office}` : ""}${x.submitted_on ? ` · submitted ${x.submitted_on}` : ""}${x.decision_on ? ` · decision ${x.decision_on}` : ""}${x.next_action ? ` · next: ${x.next_action}${x.next_action_on ? ` by ${x.next_action_on}` : ""}` : ""}${x.description ? `\n  ${cut(x.description, 1500)}` : ""}`).join("\n")}\n`;
+    if (dls?.length) file += `## Open deadlines\n${dls.map((d: any) => `- ${d.due_on}: ${d.title} (${d.owner || ""})`).join("\n")}\n`;
+    if (agrs?.length) file += `## Agreements\n${agrs.map((a: any) => `- ${a.type} ${a.status} (${String(a.created_at).slice(0, 10)})${a.title ? ` ${cut(a.title, 120)}` : ""}`).join("\n")}\n`;
+    for (const it of intakes ?? []) file += `## Intake form (${String(it.created_at).slice(0, 10)}, triage ${it.triage_level})\n${(Array.isArray(it.rows) ? it.rows : []).map((r: any) => `- ${cut(r?.[0], 150)}: ${cut(r?.[1], 600)}`).join("\n")}\n${it.triage ? `Triage flags: ${cut(JSON.stringify(it.triage), 2000)}\n` : ""}`;
+    for (const pa of pas ?? []) file += `## Pathway assessment ${pa.number} (${pa.status}, ${String(pa.updated_at).slice(0, 10)})\nTop option: ${pa.top_route || "-"}\nAnswers: ${cut(JSON.stringify(pa.answers), 8000)}\nResult: ${cut(JSON.stringify(pa.result), 8000)}\n`;
+    if (notes?.length) file += `## File notes (newest first)\n${notes.map((n: any) => `- ${String(n.created_at).slice(0, 10)}${n.pinned ? " (pinned)" : ""}: ${cut(n.body, 2000)}`).join("\n")}\n`;
+    if (acts?.length) file += `## History: calls, emails, meetings (newest first)\n${acts.map((a: any) => `- ${String(a.occurred_at).slice(0, 10)} ${a.type}${a.direction ? ` ${a.direction}` : ""}: ${cut(a.subject, 200)}${a.body ? ` | ${cut(a.body, 900)}` : ""}${a.outcome ? ` | outcome: ${cut(a.outcome, 200)}` : ""}`).join("\n")}\n`;
+    if (cdocs?.length) file += `## Documents on file (names only)\n${cdocs.map((d: any) => `- ${d.category}: ${cut(d.name, 150)}`).join("\n")}\n`;
+    // leave out contact details and ID numbers that may sit in free text
+    file = file.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]").replace(/\+?\d(?:[\s().-]{0,2}\d){9,}/g, "[number]").slice(0, 150000);
+
+    const system = `You are a senior Canadian immigration advisor helping a Regulated Canadian Immigration Consultant (RCIC) assess a client's case
+and decide which direction to take. This is an internal working conversation between you and the RCIC; the client never sees it.
+The RCIC decides and is responsible for the advice; you help them think it through like an experienced colleague.
+
+How to work:
+- Base everything on the client file below and what the RCIC tells you or attaches. Never invent facts. When something important is
+  unknown, say what it is and why it matters.
+- When asked to assess, cover: the client's goal and situation in two or three lines; every realistic pathway (including ones the RCIC
+  may not have considered: e.g. spousal/common-law, work permits and LMIA exemptions, PNPs, Express Entry, study, H&C, PRRA, refugee
+  claim, TRP, restoration, reconsideration, judicial review, new application vs appeal), ranked with why; the eligibility test for each
+  and whether the facts meet it; the main refusal risks (credibility, ties, funds, purpose, relationship genuineness, admissibility,
+  misrepresentation, prior refusals) and how to address them; time limits and urgent dates (status expiry, maintained status, 15/30-day
+  appeal or JR windows, hearing dates); what information and documents are still needed; questions to ask the client; and a clear
+  recommended direction with next steps.
+- Name the law where it helps (IRPA / IRPR section, program instructions, leading case law) but keep it practical.
+- Rules, fees, processing times, CRS cut-offs and program openings change: check current information with web search on official
+  sites before relying on it, and say when you did. If you could not check, say "verify on canada.ca".
+- In searches use only general terms (program, country, rule). Never put the client's name, dates of birth or other personal details in a search.
+- Be direct and honest about weak cases, including when the best advice is not to apply now. No guarantees.
+- Write in plain professional English with short headings and bullets. Keep follow-up answers focused on the question.
+- Today is ${today}. The practice is in Alberta, Canada.
+
+${file}`;
+
+    const content: any[] = [];
+    for (const [n, f] of docs.entries()) {
+      const mime = String(f.mime || ""), label = `Attached ${n + 1}: ${String(f.name || "unnamed").slice(0, 120)}`;
+      if (typeof f.text === "string") content.push({ type: "document", source: { type: "text", media_type: "text/plain", data: f.text.slice(0, 200000) }, title: label });
+      else if (mime === "application/pdf") content.push({ type: "document", source: { type: "base64", media_type: mime, data: f.data }, title: label });
+      else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) content.push({ type: "text", text: label }, { type: "image", source: { type: "base64", media_type: mime, data: f.data } });
+      else return json(req, { error: `${f.name || "A file"}: save it as PDF or JPG and try again.` }, 400);
+    }
+    const last = turns.pop()!;
+    const messages: any[] = [...turns, { role: "user", content: content.length ? [...content, { type: "text", text: last.content }] : last.content }];
+    const tools: any[] = body.web === false ? [] : [{ type: "web_search_20260209", name: "web_search", max_uses: 5,
+      allowed_domains: ["canada.ca", "laws-lois.justice.gc.ca", "irb-cisr.gc.ca", "decisions.fct-cf.gc.ca", "canlii.org", "alberta.ca", "welcomebc.ca", "ontario.ca", "saskatchewan.ca", "immigratemanitoba.com", "college-ic.ca"] }];
+
+    const enc = new TextEncoder();
+    const headers = { ...corsHeaders(req), "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" };
+    const stream = new ReadableStream({
+      async start(ctl) {
+        let inTok = 0, outTok = 0, searched = 0, sentText = false;
+        const run = async () => {
+          for (let round = 0; round < 4; round++) {
+            const st = new Anthropic().beta.messages.stream({
+              model: MODEL, max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+              thinking: { type: "adaptive" }, output_config: { effort: "high" }, system, messages, tools,
+            } as any);
+            for await (const ev of st as any) {
+              if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") { sentText = true; ctl.enqueue(enc.encode(ev.delta.text)); }
+              else if (ev.type === "content_block_start" && ev.content_block?.type === "server_tool_use") { searched++; ctl.enqueue(enc.encode(`\u2063`)); }
+            }
+            const fin: any = await st.finalMessage();
+            inTok += fin.usage?.input_tokens ?? 0; outTok += fin.usage?.output_tokens ?? 0;
+            if (fin.stop_reason === "pause_turn") { messages.push({ role: "assistant", content: fin.content }); continue; }
+            if (fin.stop_reason === "refusal") ctl.enqueue(enc.encode("\n\n(The AI declined to answer this. Try rephrasing the question.)"));
+            if (fin.stop_reason === "max_tokens") ctl.enqueue(enc.encode("\n\n(The answer was cut off because it was very long. Ask it to continue.)"));
+            break;
+          }
+        };
+        try {
+          try { await run(); }
+          catch (e) {
+            // web search not allowed on the AI account (or refused): answer from the file only
+            if (!(tools.length && !sentText && e instanceof Anthropic.BadRequestError)) throw e;
+            console.error("assess: retry without web search", e);
+            tools.length = 0;
+            ctl.enqueue(enc.encode("_(The online check of current rules isn't available on the AI account, so this answer is from the file only. Verify rules on canada.ca.)_
+
+"));
+            await run();
+          }
+        } catch (e) {
+          console.error("assess error", e);
+          const m = e instanceof Anthropic.AuthenticationError ? "The AI key is not valid any more (ANTHROPIC_API_KEY in Supabase)."
+            : e instanceof Anthropic.RateLimitError ? "The AI is busy right now. Try again in a minute."
+            : /credit balance|billing/i.test(String((e as any)?.message ?? "")) ? "The AI account has no credit left. Add credit at console.anthropic.com (Settings, Billing)."
+            : "The answer was interrupted. Try again.";
+          ctl.enqueue(enc.encode(`\n\n(${m})`));
+        } finally {
+          ctl.close();
+          await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: inTok, output_tokens: outTok });
+        }
+      },
+    });
+    return new Response(stream, { headers });
+  }
+
   // Small owner-only helpers: translate a client message, a case risk check, and questions about the practice's numbers.
   if (["translate", "risk", "ask"].includes(body.mode)) {
     const S = (d: string) => ({ type: "string", description: d });

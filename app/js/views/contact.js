@@ -18,13 +18,13 @@ export async function render(el, [id], { setTitle }) {
   const billed = (invs?.data || []).filter((i) => i.status !== 'void' && i.status !== 'draft').reduce((s, i) => s + +i.total, 0);
 
   // In the order of the client's journey: overview | before the retainer | the case | keeping in touch (null = a divider)
-  const TABS = [['activity', 'Activity', 'pulse'], ['known', 'What we<br>know', 'idcard'], null,
+  const TABS = [['activity', 'Activity', 'pulse'], ['known', 'What we<br>know', 'idcard'], ...(state.profile.role === 'owner' ? [['assess', 'Assess<br>case', 'sparkle']] : []), null,
     ...(can('intake.view') || can('pathway.view') ? [['assessments', 'Intake &<br>assessments', 'bars']] : []), ['agreements', 'Agreements', 'pen'], ...(fin ? [['billing', 'Billing', 'coins']] : []), null,
     ['cases', 'Cases', 'briefcase'], ['file', 'File', 'folder'], ['forms', 'Forms', 'note'], ...(can('documents.view') ? [['documents', 'Documents', 'file']] : []),
     ...(can('letters.view') ? [['letters', 'Letters', 'mail']] : []), ['deadlines', 'Deadlines<br>& IRCC', 'calendar'], null,
     ['emails', 'Emails', 'mail'], ['tasks', 'Tasks', 'checksq'], ['portal', 'Portal', 'monitor'], ['deals', 'Deals', 'handshake']];
   // Always shown; the rest appear when this client's service needs them or they have records, or under More
-  const CORE = ['activity', 'known', 'agreements', 'billing', 'documents', 'emails'];
+  const CORE = ['activity', 'known', 'assess', 'agreements', 'billing', 'documents', 'emails'];
   const kv = (ic, k, v) => `<div class="cx-kv">${icon(ic)}<span>${k}</span><b>${v}</b></div>`;
   const tile = (ic, label, val, red) => `<div class="cx-tile">${icon(ic)}<div><small>${label}</small><b ${red ? 'style="color:var(--red)"' : ''}>${val}</b></div></div>`;
   el.innerHTML = `
@@ -180,6 +180,7 @@ export async function render(el, [id], { setTitle }) {
     ({ file: async () => (await import('./file.js')).filePanel(body, c), deadlines: async () => (await import('./file.js')).deadlinesPanel(body, c), forms: async () => (await import('./file.js')).formsPanel(body, c),
       emails: emailsTab, documents: documentsTab, agreements: agreementsTab, letters: async () => (await import('./letters.js')).lettersPanel(body, id), activity: activityTab, deals: dealsTab, cases: casesTab, billing: billingTab, tasks: tasksTab, assessments: assessmentsTab,
       portal: async () => (await import('./portal-inbox.js')).portalPanel(body, c),
+      assess: async () => (await import('./assess.js')).assessPanel(body, c),
       known: async () => (await import('./known.js')).knownPanel(body, c, { billed, owing, trust, money, openEdit: () => el.querySelector('#editBtn')?.click() }) })[tab]();
   }
 
