@@ -75,7 +75,10 @@ export async function render5670(el, d, { setTitle, reload } = {}) {
   setTitle?.(`IMM 5670 · ${d.contacts?.full_name || ''}`);
   const v = shape(structuredClone(d.values || {})), done = d.status === 'approved', edit = can('documents.upload') && d.status === 'review';
   const owner = state.profile?.role === 'owner';
-  let changed = new Set(), aiFiles = [], aiOut = null;
+  let changed = new Set(), aiFiles = [], aiOut = v._ai || null, savedAt = '', timer = null;
+  // every change is saved by itself a moment later (and right after the AI fills the answers)
+  const autosave = () => { if (!edit) return; clearTimeout(timer); const s1 = el.querySelector('#saved'); if (s1) s1.textContent = 'Saving…';
+    timer = setTimeout(() => save().catch((e) => { const s2 = el.querySelector('#saved'); if (s2) s2.textContent = 'Not saved'; fail(e); }), 1200); };
 
   const dis = edit ? '' : 'disabled';
   const hl = (p) => (changed.has(p) ? ' ai-chg' : '');
@@ -93,7 +96,7 @@ export async function render5670(el, d, { setTitle, reload } = {}) {
     const t = totals(v);
     el.innerHTML = `${CSS}<div class="toolbar"><a class="btn btn-sm" href="#/contacts/${d.contact_id}">${icon('arrowL')} ${esc(d.contacts?.full_name || 'Client')}</a>
         ${d.cases ? `<a class="btn btn-sm" href="#/cases/${d.case_id}">${esc(d.cases.case_number)}</a>` : ''}<div class="grow"></div>
-        ${edit ? `<button class="btn btn-ghost" id="no">Not needed</button><button class="btn" id="sv">Save</button><button class="btn btn-gold" id="ok">${icon('check')} Approve &amp; create form</button>` : ''}</div>
+        ${edit ? `<span class="dk-muted" id="saved" style="font-size:12.5px;color:#E9D8AE">${savedAt ? `Saved ${savedAt}` : ''}</span><button class="btn btn-ghost" id="no">Not needed</button><button class="btn" id="sv">Save</button><button class="btn btn-gold" id="ok">${icon('check')} Approve &amp; create form</button>` : ''}</div>
       <div class="if-head"><div><span class="if-code">IMM 5670</span><h2>Sponsorship Undertaking and Settlement Plan · Groups of Five</h2><p>${esc(d.contacts?.full_name || '')}${d.edition ? ` · edition ${esc(d.edition)}` : ''}</p></div>
         <span class="badge ${done ? 'b-GREEN' : d.status === 'dismissed' ? '' : 'b-gold'}">${done ? 'Approved and saved' : d.status === 'dismissed' ? 'Not needed' : 'Waiting for your review'}</span></div>
       ${done ? `<div class="alert ok">${icon('check')} Saved in the client's OneDrive (Forms &amp; submissions) as <b>${esc(d.file_name || '')}</b>${d.approved_at ? ` · approved by ${esc(staffName(d.approved_by))} ${esc(fmtDateTime(d.approved_at))}` : ''}.
@@ -157,7 +160,7 @@ export async function render5670(el, d, { setTitle, reload } = {}) {
   }
 
   function aiResult() {
-    return `<div class="ai-res"><b>${icon('check')} ${aiOut.n} answer${aiOut.n === 1 ? '' : 's'} filled or changed</b> (marked in yellow). ${esc(aiOut.summary || '')}
+    return `<div class="ai-res"><b>${icon('check')} ${aiOut.n} answer${aiOut.n === 1 ? '' : 's'} filled or changed${aiOut.at ? ` on ${esc(fmtDateTime(aiOut.at))}` : ''}</b>${changed.size ? ' (marked in yellow)' : ''}. ${esc(aiOut.summary || '')}
       ${aiOut.missing?.length ? `<div style="margin-top:6px"><b>Still missing:</b><ul style="margin:4px 0 0;padding-left:18px">${aiOut.missing.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</div>`;
   }
 
@@ -165,16 +168,16 @@ export async function render5670(el, d, { setTitle, reload } = {}) {
   function wire() {
     el.querySelectorAll('[data-p]').forEach((i) => {
       i.addEventListener(i.type === 'checkbox' || i.tagName === 'SELECT' ? 'change' : 'input', () => {
-        setP(v, i.dataset.p, i.type === 'checkbox' ? i.checked : i.value.trim());
+        setP(v, i.dataset.p, i.type === 'checkbox' ? i.checked : i.value.trim()); autosave();
         // redraw when the layout depends on the answer (tick, relationship); otherwise just the totals
         if (i.type === 'checkbox' || /\.rel$/.test(i.dataset.p)) { keepScroll(draw); return; }
         if (/^(start|monthly|inkind|trust|members\.\d+\.amount|pa\.family|fam\.\d+\.family)/.test(i.dataset.p)) updateSums();
         read();
       });
     });
-    el.querySelectorAll('[data-add]').forEach((b) => (b.onclick = () => { v[b.dataset.add].push(b.dataset.add === 'fam' ? { acc: 'yes' } : {}); keepScroll(draw); }));
-    el.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => { const [k, i] = b.dataset.del.split('.'); v[k].splice(+i, 1); changed = new Set(); keepScroll(draw); }));
-    el.querySelector('#tickAll')?.addEventListener('click', () => { v.needs.forEach((n) => (n.on = true)); keepScroll(draw); });
+    el.querySelectorAll('[data-add]').forEach((b) => (b.onclick = () => { v[b.dataset.add].push(b.dataset.add === 'fam' ? { acc: 'yes' } : {}); keepScroll(draw); autosave(); }));
+    el.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => { const [k, i] = b.dataset.del.split('.'); v[k].splice(+i, 1); changed = new Set(); keepScroll(draw); autosave(); }));
+    el.querySelector('#tickAll')?.addEventListener('click', () => { v.needs.forEach((n) => (n.on = true)); keepScroll(draw); autosave(); });
     el.querySelector('#sv')?.addEventListener('click', async () => { try { await save(); toast('Saved'); } catch (e) { fail(e); } });
     el.querySelector('#no')?.addEventListener('click', async () => {
       if (!(await confirmBox('Not needed', 'Mark this IMM 5670 as not needed? You can prepare a new one later.', 'Not needed'))) return;
@@ -229,12 +232,13 @@ export async function render5670(el, d, { setTitle, reload } = {}) {
       Object.assign(v, next);
       const after = flat(v);
       changed = new Set(Object.keys(after).filter((k) => after[k] !== (before[k] ?? '') && after[k] !== ''));
-      aiOut = { n: changed.size, summary: r.summary, missing: r.missing };
-      keepScroll(draw); toast(`${changed.size} answers filled or changed: check the yellow ones`);
+      aiOut = { n: changed.size, summary: r.summary, missing: r.missing, at: new Date().toISOString() }; v._ai = aiOut;
+      await save(); keepScroll(draw); toast(`${changed.size} answers filled or changed and saved: check the yellow ones`);
     } catch (e) { fail(e); } finally { clearInterval(tick); const s2 = el.querySelector('#aiState'); if (s2) s2.textContent = ''; const g2 = el.querySelector('#aiGo'); if (g2) g2.disabled = false; }
   }
 
-  const save = async () => { const { error: e } = await db.from('ircc_form_drafts').update({ values: v }).eq('id', d.id); if (e) throw e; };
+  const save = async () => { clearTimeout(timer); const { error: e } = await db.from('ircc_form_drafts').update({ values: v }).eq('id', d.id); if (e) throw e;
+    savedAt = new Date().toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }); const s3 = el.querySelector('#saved'); if (s3) s3.textContent = `Saved ${savedAt}`; };
   async function approve(e) {
     const b = e.currentTarget, old = b.innerHTML;
     const miss = [];
