@@ -18,7 +18,7 @@ export async function render(el, [id], { setTitle }) {
   const billed = (invs?.data || []).filter((i) => i.status !== 'void' && i.status !== 'draft').reduce((s, i) => s + +i.total, 0);
 
   // In the order of the client's journey: overview | before the retainer | the case | keeping in touch (null = a divider)
-  const TABS = [['activity', 'Activity', 'pulse'], null,
+  const TABS = [['activity', 'Activity', 'pulse'], ['known', 'What we<br>know', 'idcard'], null,
     ...(can('intake.view') || can('pathway.view') ? [['assessments', 'Intake &<br>assessments', 'bars']] : []), ['agreements', 'Agreements', 'pen'], ...(fin ? [['billing', 'Billing', 'coins']] : []), null,
     ['cases', 'Cases', 'briefcase'], ['file', 'File', 'folder'], ['forms', 'Forms', 'note'], ...(can('documents.view') ? [['documents', 'Documents', 'file']] : []),
     ...(can('letters.view') ? [['letters', 'Letters', 'mail']] : []), ['deadlines', 'Deadlines<br>& IRCC', 'calendar'], null,
@@ -170,7 +170,8 @@ export async function render(el, [id], { setTitle }) {
     body.innerHTML = '<div class="loading" style="min-height:120px"><div class="spin"></div></div>';
     ({ file: async () => (await import('./file.js')).filePanel(body, c), deadlines: async () => (await import('./file.js')).deadlinesPanel(body, c), forms: async () => (await import('./file.js')).formsPanel(body, c),
       emails: emailsTab, documents: documentsTab, agreements: agreementsTab, letters: async () => (await import('./letters.js')).lettersPanel(body, id), activity: activityTab, deals: dealsTab, cases: casesTab, billing: billingTab, tasks: tasksTab, assessments: assessmentsTab,
-      portal: async () => (await import('./portal-inbox.js')).portalPanel(body, c) })[tab]();
+      portal: async () => (await import('./portal-inbox.js')).portalPanel(body, c),
+      known: async () => (await import('./known.js')).knownPanel(body, c, { billed, owing, trust, money, openEdit: () => el.querySelector('#editBtn')?.click() }) })[tab]();
   }
 
   async function activityTab() {
