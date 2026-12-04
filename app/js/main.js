@@ -142,7 +142,7 @@ const ROUTES = [
   [/^\/scripts\/([\w-]+)$/, 'scripts', 'Video script'],
   [/^\/cases$/, 'cases', 'Cases'],
   [/^\/cases\/([\w-]+)$/, 'case', 'Case'],
-  [/^\/ircc-fill\/([\w-]+)$/, 'ircc-fill', 'IMM 5476 review'],
+  [/^\/ircc-fill\/([\w-]+)$/, 'ircc-fill', 'IRCC form review'],
   [/^\/letters$/, 'letters', 'Submission Letters'],
   [/^\/letters\/([\w-]+)$/, 'letter', 'Submission letter'],
   [/^\/documents$/, 'documents', 'Client documents'],

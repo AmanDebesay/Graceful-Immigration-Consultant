@@ -560,6 +560,83 @@ ${file}`;
     return new Response(stream, { headers });
   }
 
+  // IMM 5670 (G5 sponsorship undertaking and settlement plan), owner only: proposes the form's answers from the client
+  // file, the people joined to it, and the documents and text the RCIC adds. Nothing is saved here: the RCIC reviews the
+  // answers on the form page. Returns { values, summary, missing }.
+  if (body.mode === "imm5670") {
+    const cid = String(body.contact_id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(cid)) return json(req, { error: "Open a client first." }, 400);
+    const cf = await clientFile(admin, cid);
+    if (!cf) return json(req, { error: "This client could not be found." }, 404);
+    const files = (Array.isArray(body.files) ? body.files : []).slice(0, 20) as { name?: string; mime?: string; data?: string; text?: string }[];
+    if (files.reduce((t, f) => t + String(f.data ?? "").length * 0.75 + String(f.text ?? "").length, 0) > MAX) return json(req, { error: "The files are too large together (20 MB at most). Send fewer at a time." }, 400);
+    // the form needs the people's contact details, so they are given here (owner only, by the owner's choice)
+    const { data: ppl } = await admin.from("contacts").select("full_name, file_role, date_of_birth, citizenship, email, phone, address, city, province, postal_code, country, profile")
+      .or(`id.eq.${cid},file_of.eq.${cid}`);
+    const people = (ppl ?? []).map((x: any) => `- ${x.full_name} (${x.file_role || "main client"}): born ${x.date_of_birth || "?"}, citizenship ${x.citizenship || "?"}, gender ${x.profile?.gender || "?"}, place of birth ${x.profile?.place_of_birth || "?"}, marital ${x.profile?.marital_status || "?"}, address ${[x.address, x.city, x.province, x.postal_code, x.country].filter(Boolean).join(", ") || "?"}, phone ${x.phone || "?"}, email ${x.email || "?"}`).join("\n");
+    const content: any[] = [];
+    for (const [n, f] of files.entries()) {
+      const mime = String(f.mime || ""), label = `Document ${n + 1}: ${String(f.name || "unnamed").slice(0, 120)}`;
+      content.push({ type: "text", text: label });
+      if (typeof f.text === "string") content.push({ type: "document", source: { type: "text", media_type: "text/plain", data: f.text.slice(0, 200000) }, title: label });
+      else if (mime === "application/pdf") content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: f.data }, title: label });
+      else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) content.push({ type: "image", source: { type: "base64", media_type: mime, data: f.data } });
+      else return json(req, { error: `${f.name || "A file"}: this kind of file can't be read. Save it as PDF or JPG and try again.` }, 400);
+    }
+    const needs = (Array.isArray(body.needs) ? body.needs : []).slice(0, 40).map((x: any, i: number) => `${i}: ${String(x).slice(0, 120)}`).join("\n");
+    const text = String(body.text ?? "").slice(0, 100000).trim(), ask = String(body.instruction ?? "").slice(0, 4000).trim();
+    content.push({ type: "text", text: `${cf.file}\n\nPEOPLE ON THIS FILE (with contact details for the form)\n${people}\n\nSETTLEMENT NEEDS (section D, by index)\n${needs}\n\nCURRENT ANSWERS (JSON)\n${JSON.stringify(body.values ?? {}).slice(0, 60000)}\n${text ? `\nTEXT THE RCIC PASTED\n"""\n${text}\n"""\n` : ""}${ask ? `\nTHE RCIC ASKS: ${ask}\n` : ""}\nReturn the complete set of answers for IMM 5670.` });
+    const s = (d: string) => ({ type: "string", description: d });
+    const person = { family: s("Family name, as on the passport"), given: s("Given name(s)"), dob: s("YYYY-MM-DD or empty"), sex: { type: "string", enum: ["F", "M", "X", ""] },
+      birthplace: s("Place and country of birth, e.g. 'Asmara, Eritrea'"), marital: { type: "string", enum: ["Annulled Marriage", "Common-Law", "Divorced", "Legally Separated", "Married", "Single", "Widowed", ""] },
+      cit: s("Citizenship: country name in English"), cit2: s("Other citizenship or empty") };
+    const obj = (props: Record<string, any>) => ({ type: "object", additionalProperties: false, required: Object.keys(props), properties: props });
+    const nums = (keys: string[]) => obj(Object.fromEntries(keys.map((k) => [k, s("Whole dollars, digits only, or empty")])));
+    const schema = obj({
+      summary: s("Two or three sentences for the RCIC: what you used and anything to check"),
+      missing: { type: "array", items: { type: "string" }, description: "Important answers still missing (at most 10)" },
+      values: obj({
+        members: { type: "array", description: "Group of Five members (at least 5 needed by IRCC; only real people from the file or documents)", items: obj({ family: s("Family name"), given: s("Given name(s)"), dob: s("YYYY-MM-DD or empty"),
+          uci: s("UCI if known"), rel: s("Relationship to the principal applicant, if any"), address: s("Number and street"), apt: s("Apt/unit"), city: s("City"), province: s("Province, e.g. AB"),
+          postal: s("Postal code"), home: s("Home phone"), cell: s("Business or cell phone"), email: s("Email"), amount: s("Personal income contribution to the sponsorship, whole dollars, or empty") }) },
+        pa: obj(person),
+        fam: { type: "array", description: "Family members of the principal applicant (accompanying or not)", items: obj({ ...person,
+          rel: { type: "string", enum: ["1", "2", "3", "4", ""], description: "1 spouse or common-law partner, 2 child under 22, 3 child 22 or older, 4 grandchild" },
+          acc: { type: "string", enum: ["yes", "no"], description: "yes accompanying, no non-accompanying" }, why: s("For a child 22 or older: why included as a dependant; else empty") }) },
+        linked: { type: "array", description: "Linked sponsorship applications that must travel together", items: obj({ name: s("Family and given names of the other principal applicant"), dob: s("YYYY-MM-DD or empty"), app_no: s("Application number or empty") }) },
+        needs: { type: "array", description: "One entry per settlement need, in index order", items: obj({ on: { type: "boolean", description: "The group will provide it" }, who: s("Group member(s) responsible and short details"), why_not: s("If not provided: why it does not apply; else empty") }) },
+        start: nums(["household", "furniture", "linens", "food", "clothing", "utility", "school"]),
+        monthly: nums(["basic", "shelter", "transit", "comms"]),
+        inkind: nums(["shelter", "furniture", "clothing", "household", "linens", "school", "food"]),
+        trust: s("Funds held in trust, whole dollars, or empty"), trust_expl: s("How the trust funds were obtained, or empty"),
+      }),
+    });
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: 16000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        system: `You help a Regulated Canadian Immigration Consultant (RCIC) prepare IRCC form IMM 5670, the Sponsorship Undertaking and Settlement
+Plan for a Group of Five (G5) privately sponsoring refugees. You return the complete set of answers; the RCIC reviews every answer before the form is filled.
+Rules:
+- Use only facts in the client file, the people on the file, the documents and the RCIC's text. Never invent names, dates, amounts or addresses.
+- Keep each current answer unless the sources give a better or more complete one; fill blanks the sources answer; leave the rest empty and list important gaps in "missing".
+- The principal applicant is the refugee being sponsored (usually the main client); group members are the sponsors in Canada. Do not put the refugee among the members.
+- Names exactly as on identity documents; family names in capitals. Dates YYYY-MM-DD. Phones as digits. Amounts as whole dollars, digits only.
+- Settlement needs: return exactly one entry per index given. Mark a need as provided when the plan or the RCIC says so, with the responsible member(s) in "who";
+  keep current ticks unless told otherwise. Never claim a support is arranged when the sources don't say so.
+- Costs: only amounts the sources give. Do not estimate.
+Canadian English.`,
+        messages: [{ role: "user", content }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not prepare the answers. Try again."); }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    if ((msg as any).stop_reason === "refusal") return json(req, { error: "The AI declined this request. Try again with different wording." }, 502);
+    if ((msg as any).stop_reason === "max_tokens") return json(req, { error: "The answer was too long. Try again with fewer documents." }, 502);
+    try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
+    catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+  }
+
   // Client summary (owner only): drafts or redrafts the assessment summary letter the client receives, from the client's
   // whole file and the RCIC's Assess case conversation and decision. Returns { subject, body, notes }; nothing is sent here.
   if (body.mode === "summary") {

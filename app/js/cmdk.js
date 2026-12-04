@@ -48,6 +48,7 @@ const ACTIONS = () => [
   [canDraftAgreements(), 'Generate agreement', 'pen', async (c) => (await import('./views/agreements.js')).newAgreement({ contactId: c?.id }), 'retainer consultation', true],
   [can('pathway.edit'), 'Pathway assessment', 'route', async (c) => (await import('./views/pathways.js')).startPathway(c ? { contactId: c.id } : {}), 'assess', true],
   [can('crm.edit'), 'IMM 5476 (use of representative)', 'file', async (c) => { if (!c) return (location.hash = '#/forms'); (await import('./views/ircc-fill.js')).startImm5476(c.id); }, 'form 5476 representative', true],
+  [can('documents.upload'), 'IMM 5670 (G5 sponsorship undertaking and settlement plan)', 'file', async (c) => { if (!c) return (location.hash = '#/forms'); (await import('./views/ircc-fill.js')).startForm(c.id, null, 'IMM5670'); }, 'form 5670 g5 group of five refugee sponsorship settlement plan', true],
   [can('crm.edit'), 'Call', 'phone', (c) => { if (c?.phone) location.href = `tel:${c.phone}`; else location.hash = '#/calls'; }, 'phone ring', true],
   [can('crm.edit'), 'Email', 'mail', async (c) => (c ? (await import('./crm.js')).composeEmail({ contact: c }) : (location.hash = '#/email')), 'message write', true],
   [can('crm.edit'), 'Log a call or note', 'phone', async (c) => (await import('./crm.js')).logActivity({ contactId: c?.id }), 'activity note', true],

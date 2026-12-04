@@ -24,6 +24,7 @@ export async function render(el, [id], { setTitle }) {
   el.innerHTML = `<div class="toolbar"><a class="btn btn-sm" href="#/cases">← Cases</a><span id="viewing"></span><div class="grow"></div>
       ${state.profile.role === 'owner' ? `<button class="btn" id="risk" title="The AI reviews this file for common refusal reasons and what is missing">${icon('shield')} AI risk check</button>` : ''}
       ${can('documents.upload') ? `<button class="btn" id="f5476" title="Fill IRCC's Use of a Representative form from this file">${icon('file')} IMM 5476</button>` : ''}
+      ${can('documents.upload') && /refugee|g5|group of five|5670|private sponsor/i.test(`${c.application_type || ''} ${c.title || ''}`) ? `<button class="btn" id="f5670" title="Fill IRCC's G5 Sponsorship Undertaking and Settlement Plan from this file">${icon('file')} IMM 5670</button>` : ''}
       ${can('letters.edit') ? `<button class="btn" id="letter">${icon('note')} Submission letter</button>` : ''}
       ${canDraftAgreements() ? `<button class="btn" id="agr">${icon('file')} Retainer agreement</button>` : ''}
       ${can('finance.manage') ? `<button class="btn" id="inv">${icon('dollar')} Invoice this case</button>` : ''}
@@ -114,6 +115,7 @@ export async function render(el, [id], { setTitle }) {
   if (el.querySelector('#docs')) import('../files.js').then(({ documentsPanel }) => documentsPanel(el.querySelector('#docs'), { contactId: c.contact_id, caseId: id }));
   el.querySelector('#startCl')?.addEventListener('click', () => startChecklist({ id, case_number: c.case_number, title: c.title, application_type: c.application_type, contacts: c.contacts }));
   el.querySelector('#f5476')?.addEventListener('click', async () => (await import('./ircc-fill.js')).startImm5476(c.contact_id, id));
+  el.querySelector('#f5670')?.addEventListener('click', async () => (await import('./ircc-fill.js')).startForm(c.contact_id, id, 'IMM5670'));
   el.querySelector('#letter')?.addEventListener('click', async () => (await import('./letters.js')).newLetter({ contactId: c.contact_id, caseId: c.id }));
   el.querySelector('#agr')?.addEventListener('click', async () => (await import('./agreements.js')).newAgreement({ contactId: c.contact_id, caseId: id, type: 'retainer' }));
   el.querySelector('#inv')?.addEventListener('click', async () => {

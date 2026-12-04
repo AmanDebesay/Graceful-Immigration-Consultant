@@ -16,9 +16,10 @@ import { graphConfigured } from "../_shared/m365.ts";
 import { cleanName, clientFolder, deleteItem, driveConfig, getItem, replaceSession, rootFolder, saveAgreementToDrive, SUBFOLDER, updateItem, uploadSession, uploadSessionReplace } from "../_shared/drive.ts";
 import { fillXfa } from "../_shared/xfa.js";
 import * as IMM5476 from "../_shared/forms/imm5476.js";
+import * as IMM5670 from "../_shared/forms/imm5670.js";
 import { DOMParser, XMLSerializer } from "npm:@xmldom/xmldom@0.8.10";
 
-const FILLABLE: Record<string, any> = { IMM5476 };
+const FILLABLE: Record<string, any> = { IMM5476, IMM5670 };
 // IRCC's current official PDF of a form (from the forms library, canada.ca only)
 async function officialPdf(admin: any, code: string) {
   const { data: form } = await admin.from("ircc_forms").select("code, title, edition, pdf_url").eq("code", code).maybeSingle();
@@ -127,11 +128,16 @@ Deno.serve(async (req) => {
         if (!dr) return json(req, { error: "This form was not found." }, 404);
         if (dr.status === "approved") return json(req, { error: "This form is already approved and saved." }, 400);
         const mod = FILLABLE[dr.code]; if (!mod) return json(req, { error: "This form can't be filled automatically yet." }, 400);
-        // The reviewed answers: short plain strings only
-        const v: Record<string, string> = {};
-        for (const [k, x] of Object.entries(body.values ?? dr.values ?? {})) if (/^[a-z_]{2,20}$/.test(k) && x != null) v[k] = String(x).trim().slice(0, 200);
-        if (!v.a_family || !v.r_family || !v.r_cicc) return json(req, { error: "The applicant's family name, your name and your CICC number are required." }, 400);
-        if (v.a_dob && !/^\d{4}-\d{2}-\d{2}$/.test(v.a_dob)) return json(req, { error: "Write the date of birth as YYYY-MM-DD." }, 400);
+        // The reviewed answers: a form with its own clean/check (nested answers), or short plain strings only
+        let v: Record<string, any> = {};
+        if (mod.clean) {
+          v = mod.clean(body.values ?? dr.values ?? {});
+          const why = mod.check?.(v); if (why) return json(req, { error: why }, 400);
+        } else {
+          for (const [k, x] of Object.entries(body.values ?? dr.values ?? {})) if (/^[a-z_]{2,20}$/.test(k) && x != null) v[k] = String(x).trim().slice(0, 200);
+          if (!v.a_family || !v.r_family || !v.r_cicc) return json(req, { error: "The applicant's family name, your name and your CICC number are required." }, 400);
+          if (v.a_dob && !/^\d{4}-\d{2}-\d{2}$/.test(v.a_dob)) return json(req, { error: "Write the date of birth as YYYY-MM-DD." }, 400);
+        }
         const { form, bytes } = await officialPdf(admin, dr.code);
         const filled = await fillXfa(bytes, (doc: any) => mod.fill(doc, v), { DOMParser, XMLSerializer });
         const name = mod.fileName(v);
@@ -148,10 +154,12 @@ Deno.serve(async (req) => {
         if (error) throw error;
         await admin.from("ircc_form_drafts").update({ status: "approved", values: v, document_id: doc.id, file_name: item.name, edition: form.edition, approved_by: caller.id, approved_at: new Date().toISOString() }).eq("id", dr.id);
         if (dr.task_id) await admin.from("tasks").update({ done: true, done_at: new Date().toISOString() }).eq("id", dr.task_id);
-        // Remember the representative's address parts for the next form
-        const rep: Record<string, string> = {};
-        for (const k of ["unit", "street_no", "street", "city", "province", "postal", "country", "phone_cc", "fax", "fax_cc"]) if (v[`r_${k}`]) rep[k] = v[`r_${k}`];
-        await admin.from("org_settings").update({ ircc_rep: rep }).eq("id", 1);
+        // Remember the representative's address parts for the next form (IMM 5476 only)
+        if (dr.code === "IMM5476") {
+          const rep: Record<string, string> = {};
+          for (const k of ["unit", "street_no", "street", "city", "province", "postal", "country", "phone_cc", "fax", "fax_cc"]) if (v[`r_${k}`]) rep[k] = v[`r_${k}`];
+          await admin.from("org_settings").update({ ircc_rep: rep }).eq("id", 1);
+        }
         await admin.from("audit_log").insert({ actor_id: caller.id, action: "ircc_form_filled", entity: "contact", entity_id: dr.contact_id, details: { code: dr.code, edition: form.edition, file: item.name } });
         return json(req, { document: doc, web_url: item.webUrl, name: item.name, edition: form.edition });
       }
