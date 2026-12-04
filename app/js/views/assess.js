@@ -61,7 +61,7 @@ export async function assessPanel(host, c) {
   const first = (c.full_name || 'the client').split(/\s+/)[0];
   const msgHtml = (m, i) => m.role === 'user'
     ? `<div class="as-m as-u">${esc(m.content)}${m.files?.length ? `<div class="as-files">${icon('file')} ${m.files.map(esc).join(', ')}</div>` : ''}</div>`
-    : `<div class="as-m as-a">${md(m.content)}<div class="as-acts"><button data-copy="${i}">${icon('clipboard')} Copy</button><button data-note="${i}">${icon('note')} Save as file note</button><button data-dec="${i}">${icon('check')} Record as decision</button><button data-sum="${i}">${icon('mail')} Use for client summary</button></div></div>`;
+    : `<div class="as-m as-a">${md(m.content)}<div class="as-acts"><button data-copy="${i}">${icon('clipboard')} Copy</button><button data-note="${i}">${icon('note')} Save as file note</button><button data-dec="${i}">${icon('check')} Record as decision</button><button data-sum="${i}">${icon('mail')} Use for client summary</button><button data-save="${i}">${icon('folder')} Save to client files</button></div></div>`;
 
   function draw() {
     const msgs = cur?.messages || [];
@@ -70,7 +70,7 @@ export async function assessPanel(host, c) {
         ${list.map((a) => `<button class="as-it ${cur?.id === a.id ? 'on' : ''}" data-id="${a.id}">${esc(a.title)}<small>${fmtDate(a.updated_at)} · ${((n) => `${n} question${n === 1 ? '' : 's'}`)((a.messages || []).filter((m) => m.role === 'user').length)}${a.decision ? ' · decided' : ''}</small></button>`).join('') || '<div class="dk-muted" style="font-size:13px;padding:6px">No assessments yet.</div>'}
         ${sums.length ? `<div class="as-lh">${icon('mail')} Summaries to the client</div>${sums.map((x) => `<button class="as-it" data-sid="${x.id}">${esc(x.subject || 'Summary')}<small>${x.status === 'sent' ? `Sent ${fmtDate(x.sent_at)}` : `Draft · ${fmtDate(x.updated_at)}`}</small></button>`).join('')}` : ''}</div>
       <div class="as-main">
-        <div class="as-top"><b>${icon('sparkle')} Assess ${esc(first)}’s case</b>${cur ? `<button class="btn btn-ghost btn-sm" id="asRen" title="Rename">${icon('edit')}</button><button class="btn btn-ghost btn-sm" id="asDel" title="Delete this assessment">${icon('trash')}</button>` : ''}
+        <div class="as-top"><b>${icon('sparkle')} Assess ${esc(first)}’s case</b>${cur ? `<button class="btn btn-ghost btn-sm" id="asRen" title="Rename">${icon('edit')}</button><button class="btn btn-ghost btn-sm" id="asDel" title="Delete this assessment">${icon('trash')}</button><button class="btn btn-sm" id="asSave" title="Save this assessment as a draft document in the client's files">${icon('folder')} Save to client files</button>` : ''}
           <div class="grow" style="flex:1"></div><span class="as-priv">${icon('lock')} Internal · only you · the AI reads this client’s file (no contact details or ID numbers)</span></div>
         ${cur?.decision ? `<div class="as-dec"><b>Decision:</b> ${esc(cur.decision)}</div>` : ''}
         <div class="as-msgs" id="asMsgs">${msgs.length ? msgs.map(msgHtml).join('') : `<div><p class="dk-muted" style="margin-top:0">Ask anything about this case. The AI has read what is in the dashboard for ${esc(first)}: the profile and What we know, intake and pathway assessments, cases, deadlines, agreements, notes, calls and emails, and the list of documents. You can attach letters or documents too. It checks current rules on canada.ca when it needs to.</p>
@@ -231,6 +231,56 @@ export async function assessPanel(host, c) {
     if (!row && !fromAnswer) ai('', { fresh: true });
   }
 
+  /** Saves the assessment (all of it, or one answer) as a draft PDF or Word document in the client's files (Documents). */
+  function saveToFiles(only) {
+    const msgs = cur?.messages || [];
+    if (!msgs.some((m) => m.role === 'assistant')) return toast('Ask the AI first: there is nothing to save yet.', true);
+    const day = new Date().toLocaleDateString('en-CA');
+    const clean = (x) => x.replace(/[\\/:*?"<>|#%]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
+    modal({ title: 'Save to client files', body: `<p class="dk-muted" style="margin-top:0">Saved in ${esc(first)}’s Documents (and OneDrive folder) as an internal draft. Staff who can see this client’s documents can open it.</p>
+        <div class="field"><label>What to save</label>
+          <label class="check"><input type="radio" name="wh" value="all" ${only === null ? 'checked' : ''}><span>The whole assessment: questions and answers${cur.decision ? ', and the decision' : ''}</span></label>
+          ${only !== null ? '<label class="check"><input type="radio" name="wh" value="one" checked><span>Only this answer</span></label>' : ''}</div>
+        <div class="field"><label>Format</label>
+          <label class="check"><input type="radio" name="fm" value="pdf" checked><span>PDF</span></label>
+          <label class="check"><input type="radio" name="fm" value="doc"><span>Word (you can edit it)</span></label></div>
+        <div class="field"><label>File name</label><input class="input" id="fnm" value="${esc(clean(`Case assessment DRAFT - ${cur.title} - ${day}`))}"></div>`,
+      actions: [{ label: 'Cancel' }, { label: 'Save to files', cls: 'btn-primary', onClick: async (m) => {
+        const all = m.querySelector('[name=wh]:checked').value === 'all', fmt = m.querySelector('[name=fm]:checked').value;
+        const name = clean(m.querySelector('#fnm').value) || clean(`Case assessment DRAFT - ${day}`);
+        const { data: org } = await db.from('org_settings').select('business_name, rcic_name').eq('id', 1).single();
+        const items = all ? msgs : [msgs[only]];
+        const css = 'font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#1C2333';
+        const html = `<div class="gr" style="${css};width:720px;padding:0 48px;box-sizing:content-box">
+          <table width="100%" style="border-collapse:collapse"><tr><td><img src="${location.origin}/public/img/logo-full.png" width="70" style="display:block"></td>
+            <td style="text-align:right"><div style="font-family:Georgia,serif;font-size:17px;color:#0B2A5C;font-weight:bold">${esc(org?.business_name || '')}</div><div style="font-size:12px;color:#B42318;font-weight:bold;letter-spacing:1px">INTERNAL DRAFT · NOT FOR THE CLIENT</div></td></tr></table>
+          <div style="border-top:2.5px solid #C9A24A;border-bottom:1px solid #0B2A5C;height:2px;margin:8px 0 14px"></div>
+          <div style="font-family:Georgia,serif;font-size:20px;color:#0B2A5C;font-weight:bold">Case assessment</div>
+          <table style="margin:6px 0 14px;font-size:12.5px"><tr><td style="color:#6B7385;padding-right:12px">Client</td><td><b>${esc(c.full_name || '')}</b></td></tr>
+            <tr><td style="color:#6B7385;padding-right:12px">Topic</td><td><b>${esc(cur.title)}</b></td></tr>
+            <tr><td style="color:#6B7385;padding-right:12px">Date</td><td><b>${fmtDate(new Date())}</b></td></tr>
+            <tr><td style="color:#6B7385;padding-right:12px">Prepared by</td><td><b>${esc(org?.rcic_name || state.profile.full_name || '')}, with AI assistance</b></td></tr></table>
+          ${cur.decision ? `<div style="background:#ECFDF3;border:1px solid #ABEFC6;border-radius:6px;padding:8px 10px;margin-bottom:14px"><b>Decision:</b> ${esc(cur.decision)}</div>` : ''}
+          ${items.map((x) => x.role === 'user'
+            ? `<div style="margin:14px 0 6px;padding:8px 10px;background:#EEF2F8;border-left:3px solid #0B2A5C"><b>Question:</b> ${esc(x.content).replace(/\n/g, '<br>')}${x.files?.length ? `<br><i style="color:#6B7385">Attached: ${x.files.map(esc).join(', ')}</i>` : ''}</div>`
+            : `<div class="ans">${md(x.content)}</div>`).join('')}
+          <p style="margin-top:20px;font-size:11px;color:#6B7385;border-top:1px solid #E3DCCD;padding-top:8px">Internal working draft prepared with AI assistance and reviewed by the RCIC. Verify current rules on canada.ca before relying on it. Not legal advice to the client until confirmed in writing.</p></div>`;
+        const style = `<style>.ans h4{font-family:Georgia,serif;color:#0B2A5C;font-size:15px;margin:12px 0 4px}.ans p{margin:0 0 8px}.ans ul,.ans ol{margin:4px 0 8px;padding-left:20px}.md-t{border-collapse:collapse;width:100%;margin:6px 0 10px;font-size:12px}.md-t th,.md-t td{border:1px solid #D0D5DD;padding:5px 7px;vertical-align:top;text-align:left}.md-t th{background:#F2F4F7}</style>`;
+        let file;
+        if (fmt === 'pdf') {
+          const { receiptPdf } = await import('../receipt-template.js');
+          const pdf = await receiptPdf(style + html, { pad: 40, breaks: true });
+          file = new File([pdf.blob], `${name}.pdf`, { type: 'application/pdf' });
+        } else {
+          const doc = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${esc(name)}</title>${style}</head><body>${html.replace('width:720px;padding:0 48px;box-sizing:content-box', '')}</body></html>`;
+          file = new File(['\ufeff' + doc], `${name}.doc`, { type: 'application/msword' });
+        }
+        const { uploadFile } = await import('../files.js');
+        await uploadFile(file, { contactId: c.id, category: 'documents', docType: 'Case assessment (draft)' });
+        toast(`Saved to ${first}’s files: ${file.name}`);
+      } }] });
+  }
+
   async function saveNote(text, pinned) {
     const { error } = await db.from('notes').insert({ contact_id: c.id, author_id: state.profile.id, body: text.slice(0, 20000), pinned });
     if (error) throw error;
@@ -242,6 +292,8 @@ export async function assessPanel(host, c) {
     if (t.dataset.id) { cur = list.find((a) => a.id === t.dataset.id); files = []; return draw(); }
     if (t.dataset.st !== undefined) return send(STARTERS[+t.dataset.st][1]);
     if (t.id === 'asSend') return send(body.querySelector('#asQ').value);
+    if (t.id === 'asSave') return saveToFiles(null);
+    if (t.dataset.save !== undefined) return saveToFiles(+t.dataset.save);
     if (t.id === 'asSum') return summary(null);
     if (t.dataset.sid) return summary(sums.find((x) => x.id === t.dataset.sid));
     if (t.dataset.sum !== undefined) return summary(null, (cur?.messages || [])[+t.dataset.sum]?.content);

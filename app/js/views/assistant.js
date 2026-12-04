@@ -15,9 +15,23 @@ export function md(text) {
     .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>')
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
     .replace(/(^|[\s(])(https?:\/\/[^\s)<]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
-  const out = []; let list = null;
+  const out = []; let list = null, table = null;
+  const cells = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((x) => x.trim());
+  const endTable = () => {
+    if (!table) return;
+    const [head, ...rows] = table; table = null;
+    out.push(`<div class="md-tw"><table class="md-t"><thead><tr>${head.map((h) => `<th>${inline(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${head.map((_, i) => `<td>${inline(r[i] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+  };
   for (const raw of esc(text).split('\n')) {
     const line = raw.trimEnd();
+    // Markdown tables: | a | b |, with a |---|---| row under the header
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      if (list) { out.push(`</${list}>`); list = null; }
+      if (/^\s*\|?[\s:|-]+\|?\s*$/.test(line) && line.includes('-')) continue;
+      (table = table || []).push(cells(line));
+      continue;
+    }
+    endTable();
     const li = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
     if (li) { const type = /^\s*\d/.test(line) ? 'ol' : 'ul'; if (list !== type) { if (list) out.push(`</${list}>`); out.push(`<${type}>`); list = type; } out.push(`<li>${inline(li[1])}</li>`); continue; }
     if (list) { out.push(`</${list}>`); list = null; }
@@ -26,6 +40,7 @@ export function md(text) {
     else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
   }
   if (list) out.push(`</${list}>`);
+  endTable();
   return out.join('');
 }
 
