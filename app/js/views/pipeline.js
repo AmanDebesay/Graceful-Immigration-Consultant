@@ -1,7 +1,7 @@
 import { db, can, esc, icon, STAGES, triageBadge, staffName, timeAgo, toast, fail } from '../core.js';
 
 export async function render(el) {
-  const { data, error } = await db.from('contacts').select('id, full_name, email, stage, priority, assigned_to, services, updated_at').order('updated_at', { ascending: false }).limit(500);
+  const { data, error } = await db.from('contacts').select('id, full_name, email, stage, priority, assigned_to, services, updated_at').is('file_of', null).order('updated_at', { ascending: false }).limit(500);
   if (error) { el.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
   const editable = can('crm.edit');
 

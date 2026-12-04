@@ -38,6 +38,7 @@ export async function render(el, [id], { setTitle }) {
       ${canDraftAgreements() ? `<button class="cx-btn gold" id="genAgr">${icon('file')} Generate agreement</button>` : ''}
       <div style="position:relative"><button class="cx-btn blue" id="moreNew">${icon('plus')} New ${icon('down')}</button></div>
       ${edit ? `<button class="cx-btn" id="editBtn">${icon('edit')} Edit</button>` : ''}
+      ${state.profile.role === 'owner' && !c.file_of ? `<button class="cx-btn" id="joinBtn" title="Join a sponsor, payer, family member or duplicate record into this file">${icon('users')} Join file</button>` : ''}
       ${can('crm.delete') ? `<button class="cx-btn" id="delBtn" aria-label="Delete">${icon('trash')}</button>` : ''}
     </div>
     <div class="detail">
@@ -58,7 +59,9 @@ export async function render(el, [id], { setTitle }) {
           ${fin ? tile('file', 'Total billed', money(billed)) + tile('wallet', 'Balance owing', money(owing), owing > 0) + tile('shield', 'Held in trust', money(trust)) : ''}</div>
       </div>
       <div class="cx-main">
+        ${c.file_of ? `<div class="alert info" id="partOf" style="margin-bottom:10px">${icon('users')} This person is part of another client’s file. <a href="#/contacts/${c.file_of}">Open the main file →</a></div>` : ''}
         <div id="journey"></div>
+        <div id="fstages"></div>
         <div class="cx-tabs" id="tabs">${TABS.filter(Boolean).map((t) => `<button data-k="${t[0]}" ${CORE.includes(t[0]) ? '' : 'class="opt" hidden'}>${icon(t[2])}<span>${t[1]}</span></button>`).join('')}
           <button data-more class="cx-moreb" title="Show every tab">${icon('down')}<span>More</span></button></div>
         <div class="card-b" id="tabBody"></div>
@@ -124,6 +127,40 @@ export async function render(el, [id], { setTitle }) {
     if (er) return fail(er);
     toast(msg); window.dispatchEvent(new Event('refresh-counts'));
   }
+  el.querySelector('#joinBtn')?.addEventListener('click', async () => {
+    const { data: people } = await db.from('contacts').select('id, full_name, email, phone, stage, file_of').neq('id', id).is('file_of', null).order('full_name').limit(3000);
+    const digits = (x) => String(x || '').replace(/\D/g, '').slice(-9), last = (x) => String(x || '').trim().split(/\s+/).slice(1).map((w) => w.toLowerCase());
+    const myLast = last(c.full_name);
+    const score = (p) => (c.phone && digits(p.phone) && digits(p.phone) === digits(c.phone) ? 3 : 0) + (c.email && p.email && p.email.toLowerCase() === c.email.toLowerCase() ? 3 : 0) + (last(p.full_name).some((w) => w.length > 2 && myLast.includes(w)) ? 1 : 0);
+    const sugg = (people || []).filter((p) => score(p) > 0).sort((a, b) => score(b) - score(a)).slice(0, 6);
+    modal({ title: `Join into ${c.full_name}’s file`, wide: true,
+      body: `<p class="dk-muted" style="margin-top:0">Everything recorded under the other person (agreements, invoices, payments, trust, notes, calls, emails, documents, cases, deadlines, assessments) moves to <b>${esc(c.full_name)}</b>’s file. The person stays on this file (in Family &amp; people, and as Sponsor or Payer if you choose), so receipts and emails can still go to them, but they no longer show as a separate client. This can’t be split again automatically.</p>
+        ${sugg.length ? `<div class="field"><label>Likely the same family (same phone, email or last name)</label><div class="row" style="gap:6px;flex-wrap:wrap">${sugg.map((p) => `<button type="button" class="btn btn-sm" data-pick="${p.id}">${esc(p.full_name)}${p.phone ? ` · ${esc(p.phone)}` : ''}</button>`).join('')}</div></div>` : ''}
+        <div class="field"><label>Person to join into this file</label><select class="input" id="jo"><option value="">Choose…</option>${(people || []).map((p) => `<option value="${p.id}">${esc(p.full_name)}${p.email ? ` (${esc(p.email)})` : p.phone ? ` (${esc(p.phone)})` : ''}</option>`).join('')}</select></div>
+        <div class="field"><label>They are</label><select class="input" id="jr"><option value="sponsor">The sponsor</option><option value="payer">The payer (pays for this file)</option><option value="family">A family member on the application</option><option value="duplicate">The same person (a duplicate record)</option><option value="other">Someone else on the file</option></select></div>
+        <div id="jpv"></div>`,
+      onOpen: (m) => {
+        const pv = async () => {
+          const oid = m.querySelector('#jo').value, box = m.querySelector('#jpv');
+          if (!oid) { box.innerHTML = ''; return; }
+          box.innerHTML = '<div class="dk-muted">Counting…</div>';
+          const T = [['agreements', 'agreements'], ['invoices', 'invoices'], ['payments', 'payments'], ['trust_transactions', 'trust entries'], ['notes', 'notes'], ['activities', 'calls, emails and activity'], ['client_documents', 'documents'], ['cases', 'cases'], ['deadlines', 'deadlines']];
+          const counts = await Promise.all(T.map(([t]) => db.from(t).select('id', { count: 'exact', head: true }).eq('contact_id', oid).then((r) => r.count || 0).catch(() => 0)));
+          const parts = T.map(([, l], i) => (counts[i] ? `${counts[i]} ${l}` : '')).filter(Boolean);
+          box.innerHTML = `<div class="alert info">Will move: ${parts.join(', ') || 'no records (only the person is joined)'}.</div>`;
+        };
+        m.querySelector('#jo').onchange = pv;
+        m.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => { m.querySelector('#jo').value = b.dataset.pick; pv(); }));
+      },
+      actions: [{ label: 'Cancel' }, { label: 'Join into this file', cls: 'btn-primary', onClick: async (m) => {
+        const oid = m.querySelector('#jo').value, role = m.querySelector('#jr').value;
+        if (!oid) throw new Error('Choose the person to join.');
+        const other = people.find((p) => p.id === oid);
+        if (!(await confirmBox('Join these files?', `${other.full_name}’s records move to ${c.full_name}’s file. This can’t be split again automatically.`, 'Join'))) return false;
+        await rpc('join_contact_into', { p_main: id, p_other: oid, p_role: role });
+        toast(`${other.full_name} joined into this file`); window.dispatchEvent(new Event('crm-changed'));
+      } }] });
+  });
   el.querySelector('#editBtn')?.addEventListener('click', async () => {
     const { data: companies } = await db.from('companies').select('id, name').order('name');
     modal({
@@ -191,6 +228,81 @@ export async function render(el, [id], { setTitle }) {
     onTabs: (set) => { set.forEach((k) => needed.add(k)); fitTabs(tabs.querySelector('[data-more]').classList.contains('on')); },
     openTab: (k) => { if (!tabs.querySelector(`[data-k="${k}"]`)) return; tab = k; sessionStorage.setItem('gi_contact_tab', tab); fitTabs(false); showTab(); tabs.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } })).catch((e) => console.warn('journey', e));
 
+  // ── File stages: one file divided into Stage 1, 2, … by dates ──
+  let stages = [], view = sessionStorage.getItem(`gi_stage_${id}`) || 'all';
+  const day = (d) => (d ? String(d).length === 10 ? d : new Date(d).toLocaleDateString('en-CA') : '');
+  const addDay = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('en-CA'); };
+  const win = () => { const st = stages.find((x) => String(x.number) === view); return st ? { from: st.number === 1 ? '' : st.started_on, to: st.closed_on || '' } : null; };
+  const inWin = (d) => { const w = win(); if (!w) return true; const x = day(d); return (!w.from || x >= w.from) && (!w.to || x <= w.to); };
+  const stageNote = () => { const w = win(); const st = stages.find((x) => String(x.number) === view); return w ? `<div class="alert info" style="margin-bottom:10px">${icon('layers')} Showing <b>Stage ${st.number}${st.name ? `: ${esc(st.name)}` : ''}</b> only (${w.from ? fmtDate(w.from) : 'from the start'} – ${w.to ? fmtDate(w.to) : 'now'}). <a href="#" data-allst>Show all stages</a></div>` : ''; };
+  async function drawStages() {
+    const box = el.querySelector('#fstages'); if (!box) return;
+    const { data } = await db.from('file_stages').select('*').eq('contact_id', id).order('number');
+    stages = data || [];
+    if (!stages.some((x) => String(x.number) === view)) view = 'all';
+    const curSt = stages[stages.length - 1];
+    box.innerHTML = `<div class="fs-bar">${icon('layers')}<b>File stages</b>
+      ${stages.length ? `<button data-st="all" class="${view === 'all' ? 'on' : ''}">All</button>${stages.map((x) => `<button data-st="${x.number}" class="${view === String(x.number) ? 'on' : ''}" title="${esc(x.note || '')}">Stage ${x.number}${x.name ? `: ${esc(x.name)}` : ''}<small>${fmtDate(x.number === 1 ? (x.started_on) : x.started_on)} – ${x.closed_on ? fmtDate(x.closed_on) : 'now'}</small></button>`).join('')}`
+        : '<span class="dk-muted">Stage 1 (the whole file so far)</span>'}
+      <div style="flex:1"></div>
+      ${edit ? `<button class="btn btn-sm" data-close>${icon('check')} Close stage ${curSt ? curSt.number : 1} and open stage ${curSt ? curSt.number + 1 : 2}</button>${stages.length ? `<button class="btn btn-ghost btn-sm" data-edst title="Rename stages or change dates">${icon('edit')}</button>` : ''}` : ''}</div>
+      <style>.fs-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 10px;padding:8px 12px;border:1px solid #E4DAC6;border-radius:12px;background:#FFFCF4;font-size:13px}.fs-bar>svg{width:15px;height:15px;color:#C9A24A}
+      .fs-bar button[data-st]{border:1px solid #E4DAC6;background:#fff;border-radius:999px;padding:3px 12px;font:inherit;font-size:12.5px;font-weight:700;color:#0B2A5C;cursor:pointer}.fs-bar button[data-st] small{font-weight:500;color:#98A2B3;margin-left:6px}
+      .fs-bar button[data-st].on{background:#0B2A5C;color:#fff;border-color:#0B2A5C}.fs-bar button[data-st].on small{color:#E9D8AE}</style>`;
+  }
+  el.querySelector('#fstages')?.addEventListener('click', async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.st) { view = b.dataset.st; sessionStorage.setItem(`gi_stage_${id}`, view); drawStages(); return showTab(); }
+    if (b.hasAttribute('data-close')) return closeStage();
+    if (b.hasAttribute('data-edst')) return editStages();
+  });
+  el.addEventListener('click', (e) => { if (e.target.closest('[data-allst]')) { e.preventDefault(); view = 'all'; sessionStorage.setItem(`gi_stage_${id}`, view); drawStages(); showTab(); } });
+  function closeStage() {
+    const curSt = stages[stages.length - 1], n = curSt ? curSt.number : 1;
+    modal({ title: `Close stage ${n} and open stage ${n + 1}`, body: `<p class="dk-muted" style="margin-top:0">Everything dated up to the close date (agreements, invoices, payments, trust, cases, notes and activity) belongs to stage ${n}; everything after it to stage ${n + 1}. Nothing is deleted, and each tab can show one stage or all of them.</p>
+        <div class="row-2"><div class="field"><label>Close stage ${n} on</label><input class="input" type="date" id="fsD" value="${new Date().toLocaleDateString('en-CA')}"></div>
+          <div class="field"><label>Name of stage ${n} <span class="dk-muted">(optional)</span></label><input class="input" id="fsN1" value="${esc(curSt?.name || '')}" placeholder="e.g. Consultation and refusal review"></div></div>
+        <div class="field"><label>Name of stage ${n + 1} <span class="dk-muted">(optional)</span></label><input class="input" id="fsN2" placeholder="e.g. Reconsideration request"></div>
+        <div class="field"><label>Note <span class="dk-muted">(optional)</span></label><textarea class="input" id="fsNote" rows="2" placeholder="What was done in this stage, what was paid, why the next stage starts"></textarea></div>`,
+      actions: [{ label: 'Cancel' }, { label: `Close stage ${n}`, cls: 'btn-primary', onClick: async (m) => {
+        const d = m.querySelector('#fsD').value; if (!d) throw new Error('Choose the close date.');
+        const n1 = m.querySelector('#fsN1').value.trim() || null, n2 = m.querySelector('#fsN2').value.trim() || null, note = m.querySelector('#fsNote').value.trim() || null;
+        if (curSt) {
+          if (d < (curSt.started_on || '')) throw new Error(`Stage ${n} started on ${fmtDate(curSt.started_on)}: close it on or after that date.`);
+          const { error: er } = await db.from('file_stages').update({ closed_on: d, name: n1, note: note || curSt.note }).eq('id', curSt.id); if (er) throw er;
+        } else {
+          const { error: er } = await db.from('file_stages').insert({ contact_id: id, number: 1, name: n1, started_on: day(c.created_at), closed_on: d, note }); if (er) throw er;
+        }
+        const { error: e2 } = await db.from('file_stages').insert({ contact_id: id, number: n + 1, name: n2, started_on: addDay(d, 1) }); if (e2) throw e2;
+        await db.from('notes').insert({ contact_id: id, author_id: state.profile.id, body: `Stage ${n}${n1 ? ` (${n1})` : ''} closed on ${d}; stage ${n + 1}${n2 ? ` (${n2})` : ''} opened.${note ? ` ${note}` : ''}` });
+        view = String(n + 1); sessionStorage.setItem(`gi_stage_${id}`, view);
+        toast(`Stage ${n} closed. Stage ${n + 1} is open.`); await drawStages(); showTab();
+      } }] });
+  }
+  function editStages() {
+    modal({ title: 'File stages', wide: true, body: `<p class="dk-muted" style="margin-top:0">Rename a stage or change its dates. A stage ends on its close date; the next one starts the day after.</p>
+        ${stages.map((x) => `<div class="row-2" data-row="${x.id}" style="align-items:end"><div class="field"><label>Stage ${x.number} name</label><input class="input" data-k="name" value="${esc(x.name || '')}"></div>
+          <div class="field"><label>Closed on ${x.closed_on ? '' : '<span class="dk-muted">(still open)</span>'}</label><input class="input" type="date" data-k="closed_on" value="${esc(x.closed_on || '')}" ${x.closed_on ? '' : 'disabled'}></div></div>`).join('')}
+        ${stages.length > 1 ? `<button class="btn btn-sm btn-ghost" id="fsUndo" type="button">${icon('history')} Reopen stage ${stages[stages.length - 2].number} (remove stage ${stages[stages.length - 1].number})</button>` : ''}`,
+      onOpen: (m) => m.querySelector('#fsUndo')?.addEventListener('click', async () => {
+        const last = stages[stages.length - 1], prev = stages[stages.length - 2];
+        if (!(await confirmBox(`Reopen stage ${prev.number}?`, `Stage ${last.number} is removed and its records go back into stage ${prev.number}. Nothing else is deleted.`, 'Reopen'))) return;
+        await db.from('file_stages').delete().eq('id', last.id);
+        if (prev.number === 1 && stages.length === 2) await db.from('file_stages').delete().eq('id', prev.id);
+        else await db.from('file_stages').update({ closed_on: null }).eq('id', prev.id);
+        m.closest('.overlay')?.remove(); view = 'all'; sessionStorage.setItem(`gi_stage_${id}`, view); toast(`Stage ${prev.number} reopened`); await drawStages(); showTab();
+      }),
+      actions: [{ label: 'Cancel' }, { label: 'Save', cls: 'btn-primary', onClick: async (m) => {
+        for (const [i, x] of stages.entries()) {
+          const row = m.querySelector(`[data-row="${x.id}"]`), name = row.querySelector('[data-k=name]').value.trim() || null, cl = row.querySelector('[data-k=closed_on]').value || null;
+          const { error: er } = await db.from('file_stages').update({ name, ...(x.closed_on ? { closed_on: cl } : {}) }).eq('id', x.id); if (er) throw er;
+          const nx = stages[i + 1]; if (nx && cl) await db.from('file_stages').update({ started_on: addDay(cl, 1) }).eq('id', nx.id);
+        }
+        toast('Stages saved'); await drawStages(); showTab();
+      } }] });
+  }
+  drawStages();
+
   async function showTab() {
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === tab));
     body.innerHTML = '<div class="loading" style="min-height:120px"><div class="spin"></div></div>';
@@ -212,8 +324,8 @@ export async function render(el, [id], { setTitle }) {
         ${a.subject ? `<b>${esc(a.subject)}</b>` : ''}${a.body ? `<div class="text" style="margin-top:4px">${esc(a.body)}</div>` : ''}` })),
       ...(notes.data || []).map((n) => ({ at: n.created_at, ico: 'note', html: `<div class="meta">Note · ${esc(staffName(n.author_id))} · ${timeAgo(n.created_at)}</div><div class="text">${esc(n.body)}</div>` })),
       ...(subs.data || []).map((s) => ({ at: s.created_at, ico: 'clipboard', html: `<div class="meta">${timeAgo(s.created_at)}</div>Assessment submitted ${s.source === 'staff' ? 'by staff' : 'on the website'} ${triageBadge(s.triage_level)} · <a href="#/assessments/${s.id}">Open</a>` })),
-    ].sort((a, b) => new Date(b.at) - new Date(a.at));
-    body.innerHTML = `${edit ? `<div style="margin-bottom:18px"><textarea class="input" id="nb" placeholder="Quick note… (call summary, advice given, next steps)"></textarea>
+    ].filter((i) => inWin(i.at)).sort((a, b) => new Date(b.at) - new Date(a.at));
+    body.innerHTML = `${stageNote()}${edit ? `<div style="margin-bottom:18px"><textarea class="input" id="nb" placeholder="Quick note… (call summary, advice given, next steps)"></textarea>
       <div class="row" style="justify-content:flex-end;margin-top:8px"><button class="btn btn-sm" id="fullLog">${icon('phone')} Log call / meeting</button><button class="btn btn-primary btn-sm" id="saveNote">Save note</button></div></div>` : ''}
       <div class="timeline">${items.map((i) => `<div class="tl"><div class="tl-dot">${icon(i.ico)}</div><div class="tl-body">${i.html}</div></div>`).join('') || '<div class="empty">No activity yet.</div>'}</div>`;
     body.querySelector('#fullLog')?.addEventListener('click', () => logActivity({ contactId: id, companyId: c.company_id }));
@@ -250,8 +362,9 @@ export async function render(el, [id], { setTitle }) {
   }
   async function agreementsTab() {
     const { agrBadge, AGR_TYPE, newAgreement } = await import('./agreements.js');
-    const { data } = await db.from('agreements').select('id, number, type, status, created_at, client_signed_at').eq('contact_id', id).order('created_at', { ascending: false });
-    body.innerHTML = `${canDraftAgreements() ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="btn btn-primary btn-sm" id="na">${icon('plus')} Generate agreement</button></div>` : ''}
+    const { data: all } = await db.from('agreements').select('id, number, type, status, created_at, client_signed_at').eq('contact_id', id).order('created_at', { ascending: false });
+    const data = (all || []).filter((g) => inWin(g.client_signed_at || g.created_at));
+    body.innerHTML = `${stageNote()}${canDraftAgreements() ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="btn btn-primary btn-sm" id="na">${icon('plus')} Generate agreement</button></div>` : ''}
       ${(data || []).length ? `<table class="t"><tbody>${data.map((g) => `<tr class="click" onclick="location.hash='#/agreements/${g.id}'"><td><b>${esc(g.number)}</b><br><small style="color:var(--muted)">${esc(AGR_TYPE[g.type])}</small></td>
         <td>${agrBadge(g.status)}</td><td>${g.client_signed_at ? 'Signed ' + fmtDate(g.client_signed_at) : fmtDate(g.created_at)}</td></tr>`).join('')}</tbody></table>`
       : '<div class="empty">No agreements yet. An Initial Consultation Agreement is required before paid advice, and a Retainer Agreement for representation.</div>'}`;
@@ -266,18 +379,26 @@ export async function render(el, [id], { setTitle }) {
     body.querySelectorAll('[data-d]').forEach((tr) => (tr.onclick = () => editDeal(data.find((d) => d.id === tr.dataset.d))));
   }
   async function casesTab() {
-    const { data } = await db.from('cases').select('*').eq('contact_id', id).order('created_at', { ascending: false });
-    body.innerHTML = `${edit ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="btn btn-primary btn-sm" id="nc">${icon('plus')} Open case</button></div>` : ''}
+    const { data: all } = await db.from('cases').select('*').eq('contact_id', id).order('created_at', { ascending: false });
+    const data = (all || []).filter((k) => inWin(k.opened_on || k.created_at));
+    body.innerHTML = `${stageNote()}${edit ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="btn btn-primary btn-sm" id="nc">${icon('plus')} Open case</button></div>` : ''}
       ${(data || []).length ? `<table class="t"><tbody>${data.map((k) => `<tr class="click" onclick="location.hash='#/cases/${k.id}'"><td><b>${esc(k.case_number)}</b><br><small style="color:var(--muted)">${esc(k.title)}</small></td>
         <td>${caseBadge(k.status)}</td><td>${k.deadline ? 'Deadline ' + fmtDate(k.deadline) : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No cases yet.</div>'}`;
     body.querySelector('#nc')?.addEventListener('click', () => editCase({}, { contactId: id }));
   }
   async function billingTab() {
-    const [{ data: iv }, { data: tr }] = await Promise.all([
+    const [{ data: iv0 }, { data: tr0 }] = await Promise.all([
       db.from('invoices').select('*').eq('contact_id', id).order('issue_date', { ascending: false }),
       db.from('trust_transactions').select('*').eq('contact_id', id).order('txn_date', { ascending: false })]);
+    const iv = (iv0 || []).filter((i) => inWin(i.issue_date)), tr = (tr0 || []).filter((t) => inWin(t.txn_date));
     const mg = can('finance.manage');
-    body.innerHTML = `${mg ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px">
+    // totals for the stage shown (or the whole file)
+    const live = iv.filter((i) => i.status !== 'void' && i.status !== 'draft');
+    const tIn = tr.filter((t) => t.type === 'deposit').reduce((a, t) => a + +t.amount, 0), tOut = tr.filter((t) => t.type !== 'deposit').reduce((a, t) => a + +t.amount, 0);
+    const totals = `<div class="fs-tot"><div><small>Billed</small><b>${money(live.reduce((a, i) => a + +i.total, 0))}</b></div><div><small>Paid</small><b>${money(live.reduce((a, i) => a + +(i.amount_paid || 0), 0))}</b></div>
+      <div><small>Balance owing</small><b>${money(live.reduce((a, i) => a + +i.balance, 0))}</b></div><div><small>Into trust</small><b>${money(tIn)}</b></div>${tOut ? `<div><small>Out of trust</small><b>${money(tOut)}</b></div>` : ''}</div>
+      <style>.fs-tot{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px}.fs-tot>div{flex:1;min-width:120px;border:1px solid #E4DAC6;border-radius:10px;padding:8px 12px;background:#fff}.fs-tot small{display:block;color:#667085;font-size:12px}.fs-tot b{font-size:16px;color:#0B2A5C}</style>`;
+    body.innerHTML = `${stageNote()}${totals}${mg ? `<div class="row" style="justify-content:flex-end;margin-bottom:10px">
         ${edit ? `<button class="btn btn-sm" id="free" title="Pro bono, free consultation or fee waived: closes the Payment step">${icon('heart')} Free / pro bono</button>` : ''}
         <button class="btn btn-sm" id="tdep">${icon('lock')} Retainer into trust</button><button class="btn btn-sm" id="rp">${icon('check')} Receive payment</button>
         <button class="btn btn-primary btn-sm" id="ni">${icon('plus')} New invoice</button></div>` : ''}

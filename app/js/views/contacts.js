@@ -2,7 +2,7 @@ import { db, state, can, esc, icon, STAGES, stageBadge, triageBadge, staffName, 
 import { clearFinCache, downloadCsv } from '../fin.js';
 
 export async function render(el) {
-  let stage = 'all', q = '', section = 'active';
+  let stage = 'all', q = '', section = 'active', prio = 'all', joined = [];
   el.innerHTML = `<div class="toolbar">
       <input class="input" id="q" placeholder="Search name, email or phone" style="max-width:300px">
       <select class="input" id="stage" style="max-width:220px"><option value="all">All stages</option>${STAGES.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
@@ -12,11 +12,15 @@ export async function render(el) {
       ${can('crm.edit') ? `<button class="btn btn-primary" id="add">${icon('plus')} New client</button>` : ''}
     </div><div class="ct-sec" id="sec"></div><div class="card"><div class="table-wrap" id="list"></div></div>
     <style>.ct-sec{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap}.ct-sec button{border:1px solid var(--line,#E4E7EC);background:#fff;border-radius:999px;padding:5px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;color:#344054}
+    .th-f{border:0;background:none;cursor:pointer;padding:0 2px;margin-left:4px;color:#98A2B3;display:inline-flex;vertical-align:middle;border-radius:4px}.th-f svg{width:13px;height:13px}.th-f.on{color:#fff;background:#C9A24A}
+    .ct-join{display:inline-flex !important;gap:4px;align-items:center;margin-top:2px;font-size:11.5px !important;color:#8A6D1F !important;background:#FFF6DB;border-radius:999px;padding:1px 8px;width:max-content}.ct-join svg{width:11px;height:11px}
     .ct-sec button.on{background:#0B2A5C;color:#fff;border-color:#0B2A5C}.ct-sec button b{margin-left:6px;font-size:12px;opacity:.75}</style>`;
 
   let rows = [];
   async function load() {
-    let query = db.from('contacts').select('*').order('created_at', { ascending: false }).limit(500);
+    let query = db.from('contacts').select('*').is('file_of', null).order('created_at', { ascending: false }).limit(500);
+    if (prio === 'none') query = query.is('priority', null); else if (prio !== 'all') query = query.eq('priority', prio);
+    if (!joined.length) joined = (await db.from('contacts').select('id, full_name, file_of, file_role').not('file_of', 'is', null)).data || [];
     if (stage !== 'all') query = query.eq('stage', stage);
     else if (section === 'active') query = query.not('stage', 'in', '(abandoned,closed_lost)');
     else if (section !== 'all') query = query.eq('stage', section);
@@ -29,9 +33,10 @@ export async function render(el) {
     if (!data.length) { box.innerHTML = `<div class="empty">${icon('users')}<div>No contacts found.</div></div>`; return; }
     const th = (ic, l) => `<th><span class="th-i">${icon(ic)}${l}</span></th>`;
     const when = (d) => `<span class="td-i">${icon('calendar')}${d}</span>`;
-    box.innerHTML = `<table class="t t-rich"><thead><tr>${th('users', 'Name')}${th('phone', 'Phone')}${th('layers', 'Stage')}${th('award', 'Priority')}${th('user', 'Owner')}${th('calendar', 'Last contacted')}${th('calendar', 'Added')}<th></th></tr></thead><tbody>
+    const fth = (ic, l, k, on) => `<th><span class="th-i">${icon(ic)}${l}<button class="th-f ${on ? 'on' : ''}" data-filt="${k}" title="Filter by ${l.toLowerCase()}">${icon('down')}</button></span></th>`;
+    box.innerHTML = `<table class="t t-rich"><thead><tr>${th('users', 'Name')}${th('phone', 'Phone')}${fth('layers', 'Stage', 'stage', stage !== 'all')}${fth('award', 'Priority', 'prio', prio !== 'all')}${th('user', 'Owner')}${th('calendar', 'Last contacted')}${th('calendar', 'Added')}<th></th></tr></thead><tbody>
       ${data.map((c) => `<tr class="click" data-id="${c.id}">
-        <td><div class="cell-name">${clientAvatar(c, 'avatar')}<div><b>${esc(c.full_name)}</b><span>${esc(c.email || '')}</span></div></div></td>
+        <td><div class="cell-name">${clientAvatar(c, 'avatar')}<div><b>${esc(c.full_name)}</b><span>${esc(c.email || '')}</span>${joined.filter((j) => j.file_of === c.id).map((j) => `<span class="ct-join">${icon('users')} ${esc(j.full_name)} · ${({ sponsor: 'sponsor', payer: 'payer', family: 'family', duplicate: 'same person', other: 'on file' })[j.file_role] || 'on file'}</span>`).join('')}</div></div></td>
         <td class="td-strong">${esc(c.phone || '—')}</td><td>${stageBadge(c.stage)}</td><td>${c.priority ? triageBadge(c.priority) : '<span class="badge plain">—</span>'}</td>
         <td><span class="td-i">${icon('user')}${c.assigned_to ? esc(staffName(c.assigned_to)) : 'Unassigned'}</span></td>
         <td>${when(c.last_activity_at ? timeAgo(c.last_activity_at) : 'Never')}</td><td>${when(timeAgo(c.created_at))}</td>
@@ -48,11 +53,25 @@ export async function render(el) {
       setTimeout(() => document.addEventListener('click', () => d.remove(), { once: true }));
     }));
     box.querySelectorAll('tr[data-id]').forEach((tr) => (tr.onclick = () => (location.hash = `#/contacts/${tr.dataset.id}`)));
+    // column filters: Stage and Priority
+    box.querySelectorAll('[data-filt]').forEach((b) => (b.onclick = (e) => {
+      e.stopPropagation(); document.querySelector('.dropdown')?.remove();
+      const k = b.dataset.filt, d = document.createElement('div'); d.className = 'dropdown';
+      const opts = k === 'stage' ? [['all', 'All stages'], ...STAGES] : [['all', 'All priorities'], ['RED', 'Red'], ['AMBER', 'Amber'], ['GREEN', 'Green'], ['none', 'No priority']];
+      const curV = k === 'stage' ? stage : prio;
+      d.innerHTML = opts.map(([v, l]) => `<button data-v="${v}">${v === curV ? icon('check') : '<span style="display:inline-block;width:16px"></span>'} ${esc(l)}</button>`).join('');
+      const r = b.getBoundingClientRect(); Object.assign(d.style, { position: 'fixed', top: `${r.bottom + 6}px`, left: `${Math.max(8, r.left - 20)}px`, right: 'auto', zIndex: 50, maxHeight: '60vh', overflow: 'auto' });
+      document.body.appendChild(d);
+      d.onclick = (ev) => { const v = ev.target.closest('[data-v]')?.dataset.v; d.remove(); if (!v) return;
+        if (k === 'stage') { stage = v; el.querySelector('#stage').value = v; } else prio = v;
+        load(); };
+      setTimeout(() => document.addEventListener('click', () => d.remove(), { once: true }));
+    }));
   }
 
   // counts for the section buttons
   async function drawSections() {
-    const n = async (f) => (await f(db.from('contacts').select('id', { count: 'exact', head: true }))).count ?? 0;
+    const n = async (f) => (await f(db.from('contacts').select('id', { count: 'exact', head: true }).is('file_of', null))).count ?? 0;
     const [act, ab, lost] = await Promise.all([n((x) => x.not('stage', 'in', '(abandoned,closed_lost)')), n((x) => x.eq('stage', 'abandoned')), n((x) => x.eq('stage', 'closed_lost'))]);
     const S = [['active', 'Active', act], ['abandoned', 'Abandoned by client', ab], ['closed_lost', 'Closed / lost', lost], ['all', 'All', act + ab + lost]];
     el.querySelector('#sec').innerHTML = S.map(([k, l, c]) => `<button data-sec="${k}" class="${section === k && stage === 'all' ? 'on' : ''}">${l}<b>${c}</b></button>`).join('');
