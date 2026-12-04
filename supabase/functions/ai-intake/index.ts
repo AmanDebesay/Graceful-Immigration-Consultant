@@ -22,6 +22,7 @@ function aiFail(req: Request, e: unknown, fallback: string) {
   if (e instanceof Anthropic.AuthenticationError) return json(req, { error: "The AI key is not valid any more. A new key must be created at console.anthropic.com and saved in Supabase (ANTHROPIC_API_KEY)." }, 503);
   if (e instanceof Anthropic.RateLimitError) return json(req, { error: "The AI is busy right now. Try again in a minute." }, 429);
   if (/credit balance|billing/i.test(String((e as any)?.message ?? ""))) return json(req, { error: "The AI account has no credit left. Add credit at console.anthropic.com (Settings, Billing)." }, 402);
+  if (e instanceof Anthropic.BadRequestError) return json(req, { error: `${fallback} (The AI service said: ${String((e as any)?.message ?? "").replace(/\s+/g, " ").slice(0, 300)})` }, 502);
   return json(req, { error: fallback }, 502);
 }
 
@@ -646,31 +647,22 @@ Never invent fees or services. Canadian English.`,
     const needs = (Array.isArray(body.needs) ? body.needs : []).slice(0, 40).map((x: any, i: number) => `${i}: ${String(x).slice(0, 120)}`).join("\n");
     const text = String(body.text ?? "").slice(0, 100000).trim(), ask = String(body.instruction ?? "").slice(0, 4000).trim();
     content.push({ type: "text", text: `${cf.file}\n\nPEOPLE ON THIS FILE (with contact details for the form)\n${people}\n\nSETTLEMENT NEEDS (section D, by index)\n${needs}\n\nCURRENT ANSWERS (JSON)\n${JSON.stringify(body.values ?? {}).slice(0, 60000)}\n${text ? `\nTEXT THE RCIC PASTED\n"""\n${text}\n"""\n` : ""}${ask ? `\nTHE RCIC ASKS: ${ask}\n` : ""}\nReturn the complete set of answers for IMM 5670.` });
-    const s = (d: string) => ({ type: "string", description: d });
-    const person = { family: s("Family name, as on the passport"), given: s("Given name(s)"), dob: s("YYYY-MM-DD or empty"), sex: { type: "string", enum: ["F", "M", "X", ""] },
-      birthplace: s("Place and country of birth, e.g. 'Asmara, Eritrea'"), marital: { type: "string", enum: ["Annulled Marriage", "Common-Law", "Divorced", "Legally Separated", "Married", "Single", "Widowed", ""] },
-      cit: s("Citizenship: country name in English"), cit2: s("Other citizenship or empty") };
-    const obj = (props: Record<string, any>) => ({ type: "object", additionalProperties: false, required: Object.keys(props), properties: props });
-    const nums = (keys: string[]) => obj(Object.fromEntries(keys.map((k) => [k, s("Whole dollars, digits only, or empty")])));
-    const schema = obj({
-      summary: s("Two or three sentences for the RCIC: what you used and anything to check"),
+    // the answers' shape, shown to the AI as a template (a nested schema this large is too complex for strict structured output)
+    const SHAPE = `{
+  "members": [ { "family": "", "given": "", "dob": "YYYY-MM-DD", "uci": "", "rel": "relationship to the principal applicant, if any", "address": "number and street", "apt": "", "city": "", "province": "AB", "postal": "", "home": "home phone digits", "cell": "business or cell phone digits", "email": "", "amount": "personal income contribution, whole dollars" } ],
+  "pa": { "family": "", "given": "", "dob": "YYYY-MM-DD", "sex": "F | M | X", "birthplace": "City, Country", "marital": "Annulled Marriage | Common-Law | Divorced | Legally Separated | Married | Single | Widowed", "cit": "country", "cit2": "other citizenship or empty" },
+  "fam": [ { same fields as "pa", plus "rel": "1 spouse or common-law partner | 2 child under 22 | 3 child 22 or older | 4 grandchild", "acc": "yes (accompanying) | no", "why": "for a child 22 or older: why included as a dependant" } ],
+  "linked": [ { "name": "other principal applicant's family and given names", "dob": "YYYY-MM-DD", "app_no": "" } ],
+  "needs": [ { "on": true, "who": "member(s) responsible and short details", "why_not": "if not provided: why it does not apply" } ],
+  "start": { "household": "", "furniture": "", "linens": "", "food": "", "clothing": "", "utility": "", "school": "" },
+  "monthly": { "basic": "", "shelter": "", "transit": "", "comms": "" },
+  "inkind": { "shelter": "", "furniture": "", "clothing": "", "household": "", "linens": "", "school": "", "food": "" },
+  "trust": "funds held in trust, whole dollars", "trust_expl": "how the trust funds were obtained"
+}`;
+    const schema = { type: "object", additionalProperties: false, required: ["summary", "missing", "values_json"], properties: {
+      summary: { type: "string", description: "Two or three sentences for the RCIC: what you used and anything to check" },
       missing: { type: "array", items: { type: "string" }, description: "Important answers still missing (at most 10)" },
-      values: obj({
-        members: { type: "array", description: "Group of Five members (at least 5 needed by IRCC; only real people from the file or documents)", items: obj({ family: s("Family name"), given: s("Given name(s)"), dob: s("YYYY-MM-DD or empty"),
-          uci: s("UCI if known"), rel: s("Relationship to the principal applicant, if any"), address: s("Number and street"), apt: s("Apt/unit"), city: s("City"), province: s("Province, e.g. AB"),
-          postal: s("Postal code"), home: s("Home phone"), cell: s("Business or cell phone"), email: s("Email"), amount: s("Personal income contribution to the sponsorship, whole dollars, or empty") }) },
-        pa: obj(person),
-        fam: { type: "array", description: "Family members of the principal applicant (accompanying or not)", items: obj({ ...person,
-          rel: { type: "string", enum: ["1", "2", "3", "4", ""], description: "1 spouse or common-law partner, 2 child under 22, 3 child 22 or older, 4 grandchild" },
-          acc: { type: "string", enum: ["yes", "no"], description: "yes accompanying, no non-accompanying" }, why: s("For a child 22 or older: why included as a dependant; else empty") }) },
-        linked: { type: "array", description: "Linked sponsorship applications that must travel together", items: obj({ name: s("Family and given names of the other principal applicant"), dob: s("YYYY-MM-DD or empty"), app_no: s("Application number or empty") }) },
-        needs: { type: "array", description: "One entry per settlement need, in index order", items: obj({ on: { type: "boolean", description: "The group will provide it" }, who: s("Group member(s) responsible and short details"), why_not: s("If not provided: why it does not apply; else empty") }) },
-        start: nums(["household", "furniture", "linens", "food", "clothing", "utility", "school"]),
-        monthly: nums(["basic", "shelter", "transit", "comms"]),
-        inkind: nums(["shelter", "furniture", "clothing", "household", "linens", "school", "food"]),
-        trust: s("Funds held in trust, whole dollars, or empty"), trust_expl: s("How the trust funds were obtained, or empty"),
-      }),
-    });
+      values_json: { type: "string", description: "The complete answers as one JSON object in exactly the shape given (empty string for unknown values)" } } };
     let msg;
     try {
       msg = await new Anthropic().beta.messages.create({
@@ -686,6 +678,8 @@ Rules:
 - Settlement needs: return exactly one entry per index given. Mark a need as provided when the plan or the RCIC says so, with the responsible member(s) in "who";
   keep current ticks unless told otherwise. Never claim a support is arranged when the sources don't say so.
 - Costs: only amounts the sources give. Do not estimate.
+- "values_json" is one JSON object in this shape (members, fam, linked and needs are lists; "needs" has exactly one entry per settlement need index):
+${SHAPE}
 Canadian English.`,
         messages: [{ role: "user", content }],
       } as any);
@@ -693,8 +687,11 @@ Canadian English.`,
     await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
     if ((msg as any).stop_reason === "refusal") return json(req, { error: "The AI declined this request. Try again with different wording." }, 502);
     if ((msg as any).stop_reason === "max_tokens") return json(req, { error: "The answer was too long. Try again with fewer documents." }, 502);
-    try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
-    catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+    try {
+      const out = JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "");
+      const values = JSON.parse(String(out.values_json ?? "").replace(/^```(?:json)?\s*|\s*```$/g, ""));
+      return json(req, { summary: out.summary, missing: out.missing, values });
+    } catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
   }
 
   // Client summary (owner only): drafts or redrafts the assessment summary letter the client receives, from the client's
