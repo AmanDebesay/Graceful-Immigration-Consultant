@@ -501,9 +501,7 @@ ${file}`;
             if (!(tools.length && !sentText && e instanceof Anthropic.BadRequestError)) throw e;
             console.error("assess: retry without web search", e);
             tools.length = 0;
-            ctl.enqueue(enc.encode("_(The online check of current rules isn't available on the AI account, so this answer is from the file only. Verify rules on canada.ca.)_
-
-"));
+            ctl.enqueue(enc.encode("_(The online check of current rules isn't available on the AI account, so this answer is from the file only. Verify rules on canada.ca.)_\n\n"));
             await run();
           }
         } catch (e) {
