@@ -66,7 +66,9 @@ const STYLE = `<style>
 export function receiptHtml(m) {
   const o = m.org || {};
   const fees = Number(m.amount) - Number(m.gst || 0);
-  const rows = m.desc?.title || m.desc?.detail
+  const rows = m.parts?.length
+    ? m.parts.map((p) => `<tr><td><b>${e(p.title)}</b><br><span style="color:#6B7385">${e(p.detail)}</span></td><td class="r">${money(p.amount)}</td></tr>`).join('')
+    : m.desc?.title || m.desc?.detail
     ? `<tr><td><b>${e(m.desc.title || '')}</b>${m.desc.detail ? `<br><span style="color:#6B7385">${e(m.desc.detail)}</span>` : ''}</td><td class="r">${money(m.amount)}</td></tr>`
     : m.kind === 'trust'
     ? `<tr><td><b>Retainer paid in advance</b><br><span style="color:#6B7385">Held in the RCIC's client (trust) account until earned${m.client ? `, for services to ${e(m.client)}` : ''}</span></td><td class="r">${money(m.amount)}</td></tr>`
@@ -78,7 +80,7 @@ export function receiptHtml(m) {
     <div class="gr-org"><b>${e(o.business_name)}</b>${e(o.address)}<br>${e(o.phone)} · ${e(o.email)}<br>www.gracefulimmigration.ca<br>${e(o.rcic_name)}, RCIC-IRB · CICC College ID ${e(o.licence_number)}${o.gst_number ? `<br>GST/HST No. ${e(o.gst_number)}` : ''}</div></div>
   <div class="gr-rule"></div>
   <div class="gr-title">OFFICIAL RECEIPT</div><div class="gr-orn">✦ ✦ ✦</div>
-  <div class="gr-meta"><span>Receipt no. <b>${e(m.number)}</b></span><span>Date received <b>${e(longDate(m.date))}</b></span><span>Paid by <b>${e(m.method)}</b>${m.reference ? ` · Ref. <b>${e(m.reference)}</b>` : ''}</span></div>
+  <div class="gr-meta"><span>Receipt no. <b>${e(m.number)}</b></span><span>Date received <b>${e(m.dateText || longDate(m.date))}</b></span><span>Paid by <b>${e(m.method)}</b>${m.reference ? ` · Ref. <b>${e(m.reference)}</b>` : ''}</span></div>
   <div class="gr-parties"><div><span class="gr-lbl">Received from</span><span class="gr-nm">${e(m.from.name)}</span>${(m.from.lines || []).filter(Boolean).map(e).join('<br>')}</div>
     <div><span class="gr-lbl">${m.client ? 'On behalf of client' : 'Client'}</span><span class="gr-nm">${e(m.client || m.from.name)}</span>${m.client ? 'Services are provided to this client.' : 'Payment made by the client.'}</div></div>
   <div class="gr-amt"><div><small>Amount received</small><b>${money(m.amount)}</b></div><div style="text-align:right;font-size:12px;color:#E8D49B">Canadian dollars<br>${m.kind === 'trust' ? 'Held in trust' : 'Applied to fees'}</div></div>
@@ -109,9 +111,10 @@ export function receiptEmailHtml(m, text) {
   <tr><td style="padding:18px 0 4px;font-size:14px;line-height:1.6;color:#1C2333">${esc2(text)}</td></tr>
   <tr><td style="padding:4px 0 6px"><table cellpadding="0" cellspacing="0" border="0" width="100%" style="border:1px solid #E3DCCD;border-radius:8px;border-collapse:separate;overflow:hidden">
     <tr><td colspan="2" style="background:#0B2A5C;color:#ffffff;padding:12px 14px"><span style="font-size:10px;letter-spacing:2px;color:#E8D49B;font-weight:bold">AMOUNT RECEIVED</span><br><span style="font-family:Georgia,'Times New Roman',serif;font-size:26px;font-weight:bold">${money(m.amount)} CAD</span></td></tr>
-    ${row('Receipt no.', e(m.number))}${row('Date received', e(longDate(m.date)))}${row('Payment method', `${e(m.method)}${m.reference ? ` · ref. ${e(m.reference)}` : ''}`)}
+    ${row('Receipt no.', e(m.number))}${row('Date received', e(m.dateText || longDate(m.date)))}${row('Payment method', `${e(m.method)}${m.reference ? ` · ref. ${e(m.reference)}` : ''}`)}
     ${row('Received from', e(m.from.name))}${m.client ? row('On behalf of client', e(m.client)) : ''}
-    ${m.kind === 'trust' ? row('For', 'Retainer held in trust until earned') : m.apps.map((a) => row(`Invoice ${e(a.number)}`, `${money(a.paid)} paid · balance ${money(a.balance)}`)).join('')}
+    ${m.parts?.length ? m.parts.map((p) => row(e(p.title), `${money(p.amount)}`)).join('') : ''}
+    ${m.kind === 'trust' ? row('For', 'Retainer held in trust until earned') : m.parts?.length ? '' : m.apps.map((a) => row(`Invoice ${e(a.number)}`, `${money(a.paid)} paid · balance ${money(a.balance)}`)).join('')}
     ${Number(m.gst) > 0 ? row('GST included', `${money(m.gst)}${o.gst_number ? ` (GST/HST No. ${e(o.gst_number)})` : ''}`) : ''}</table></td></tr>
   <tr><td style="padding:8px 0 0;font-size:12.5px;color:#4A5468">&#128206; Your official receipt <b>${e(m.number)}.pdf</b> is attached. Please keep it for your records.</td></tr></table>`;
 }

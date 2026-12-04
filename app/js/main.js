@@ -118,6 +118,7 @@ const ROUTES = [
   [/^\/receipts$/, 'receipts', 'Expense Receipts'],
   [/^\/client-receipts$/, 'client-receipts', 'Client Receipts'],
   [/^\/client-receipts\/(payment|trust)\/([\w-]+)$/, 'client-receipts', 'Receipt'],
+  [/^\/client-receipts\/(combined)\/((?:payment|trust):[\w,-]+)$/, 'client-receipts', 'Combined receipt'],
   [/^\/ircc$/, 'ircc', 'IRCC Portal'],
   [/^\/assessments$/, 'assessments', 'Assessments'],
   [/^\/assessments\/new$/, 'assessment-new', 'New assessment'],
