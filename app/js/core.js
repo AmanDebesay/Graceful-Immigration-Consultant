@@ -21,7 +21,7 @@ export const ROLE_LABEL = {
 };
 export const STAGES = [
   ['new', 'New'], ['contacted', 'Contacted'], ['consultation_booked', 'Consultation booked'],
-  ['assessed', 'Assessed'], ['retained', 'Retained'], ['closed_lost', 'Closed / lost'],
+  ['assessed', 'Assessed'], ['retained', 'Retained'], ['abandoned', 'Abandoned by client'], ['closed_lost', 'Closed / lost'],
 ];
 export const STAGE_LABEL = Object.fromEntries(STAGES);
 export const SERVICE_LABEL = {
@@ -147,7 +147,7 @@ export const icon = (name, cls = 'i') => `<svg class="${cls} svg" viewBox="0 0 2
 
 // ── Badges ──
 export const triageBadge = (lvl) => lvl ? `<span class="badge b-${lvl}">${lvl}</span>` : '<span class="badge plain">—</span>';
-const STAGE_CLS = { new: 'b-blue', contacted: 'b-navy', consultation_booked: 'b-gold', assessed: 'b-navy', retained: 'b-GREEN', closed_lost: '' };
+const STAGE_CLS = { new: 'b-blue', contacted: 'b-navy', consultation_booked: 'b-gold', assessed: 'b-navy', retained: 'b-GREEN', abandoned: 'b-AMBER', closed_lost: '' };
 export const stageBadge = (s) => `<span class="badge ${STAGE_CLS[s] || ''}">${esc(STAGE_LABEL[s] || s)}</span>`;
 export const priorityBadge = (p) => `<span class="badge b-${p}">${esc(p[0].toUpperCase() + p.slice(1))}</span>`;
 export const roleBadge = (r) => `<span class="badge plain ${r === 'owner' ? 'b-gold' : r === 'client' ? '' : 'b-navy'}">${ROLE_LABEL[r] || r}</span>`;

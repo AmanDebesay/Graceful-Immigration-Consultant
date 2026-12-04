@@ -63,7 +63,7 @@ export async function render(el, _params, ctx) {
   // ── KPIs ──
   const thisM = monthKey(today()), lastD = new Date(); lastD.setDate(1); lastD.setMonth(lastD.getMonth() - 1);
   const lastM = lastD.toLocaleDateString('en-CA').slice(0, 7), year = today().slice(0, 4);
-  const clients = C.filter((c) => c.stage !== 'closed_lost');
+  const clients = C.filter((c) => c.stage !== 'closed_lost' && c.stage !== 'abandoned');
   const newThis = C.filter((c) => monthKey(new Date(c.created_at).toLocaleDateString('en-CA')) === thisM).length;
   const newLast = C.filter((c) => monthKey(new Date(c.created_at).toLocaleDateString('en-CA')) === lastM).length;
   const openedThis = K.filter((k) => monthKey(k.opened_on) === thisM).length, openedLast = K.filter((k) => monthKey(k.opened_on) === lastM).length;

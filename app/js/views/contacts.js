@@ -2,7 +2,7 @@ import { db, state, can, esc, icon, STAGES, stageBadge, triageBadge, staffName, 
 import { clearFinCache, downloadCsv } from '../fin.js';
 
 export async function render(el) {
-  let stage = 'all', q = '';
+  let stage = 'all', q = '', section = 'active';
   el.innerHTML = `<div class="toolbar">
       <input class="input" id="q" placeholder="Search name, email or phone" style="max-width:300px">
       <select class="input" id="stage" style="max-width:220px"><option value="all">All stages</option>${STAGES.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
@@ -10,12 +10,17 @@ export async function render(el) {
       <button class="btn" id="csv">${icon('file')} Export CSV</button>
       ${can('crm.edit') ? `<button class="btn" id="imp">${icon('upload')} Import CSV</button>` : ''}
       ${can('crm.edit') ? `<button class="btn btn-primary" id="add">${icon('plus')} New client</button>` : ''}
-    </div><div class="card"><div class="table-wrap" id="list"></div></div>`;
+    </div><div class="ct-sec" id="sec"></div><div class="card"><div class="table-wrap" id="list"></div></div>
+    <style>.ct-sec{display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap}.ct-sec button{border:1px solid var(--line,#E4E7EC);background:#fff;border-radius:999px;padding:5px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;color:#344054}
+    .ct-sec button.on{background:#0B2A5C;color:#fff;border-color:#0B2A5C}.ct-sec button b{margin-left:6px;font-size:12px;opacity:.75}</style>`;
 
   let rows = [];
   async function load() {
     let query = db.from('contacts').select('*').order('created_at', { ascending: false }).limit(500);
     if (stage !== 'all') query = query.eq('stage', stage);
+    else if (section === 'active') query = query.not('stage', 'in', '(abandoned,closed_lost)');
+    else if (section !== 'all') query = query.eq('stage', section);
+    drawSections();
     if (q) { const like = `%${q.replace(/[%_,()]/g, '')}%`; query = query.or(`full_name.ilike.${like},email.ilike.${like},phone.ilike.${like}`); }
     const { data, error } = await query;
     const box = el.querySelector('#list');
@@ -44,6 +49,15 @@ export async function render(el) {
     }));
     box.querySelectorAll('tr[data-id]').forEach((tr) => (tr.onclick = () => (location.hash = `#/contacts/${tr.dataset.id}`)));
   }
+
+  // counts for the section buttons
+  async function drawSections() {
+    const n = async (f) => (await f(db.from('contacts').select('id', { count: 'exact', head: true }))).count ?? 0;
+    const [act, ab, lost] = await Promise.all([n((x) => x.not('stage', 'in', '(abandoned,closed_lost)')), n((x) => x.eq('stage', 'abandoned')), n((x) => x.eq('stage', 'closed_lost'))]);
+    const S = [['active', 'Active', act], ['abandoned', 'Abandoned by client', ab], ['closed_lost', 'Closed / lost', lost], ['all', 'All', act + ab + lost]];
+    el.querySelector('#sec').innerHTML = S.map(([k, l, c]) => `<button data-sec="${k}" class="${section === k && stage === 'all' ? 'on' : ''}">${l}<b>${c}</b></button>`).join('');
+  }
+  el.querySelector('#sec').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (!b) return; section = b.dataset.sec; stage = 'all'; el.querySelector('#stage').value = 'all'; load(); };
 
   let t;
   el.querySelector('#q').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim(); load(); }, 250); };

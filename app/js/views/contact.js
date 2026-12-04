@@ -100,7 +100,24 @@ export async function render(el, [id], { setTitle }) {
     };
     setTimeout(() => document.addEventListener('click', () => d.remove(), { once: true }));
   };
-  el.querySelector('#stage').onchange = (e) => update({ stage: e.target.value }, 'Stage updated');
+  el.querySelector('#stage').onchange = (e) => {
+    if (e.target.value !== 'abandoned') return update({ stage: e.target.value }, 'Stage updated');
+    const sel = e.target, before = c.stage; let saved = false;
+    const REASONS = ['Stopped replying to us', 'Did not pay the fees', 'Did not send the documents', 'Chose another representative', 'Decided not to go ahead', 'Other'];
+    const { el: m } = modal({ title: 'Abandoned by client', body: `<p class="dk-muted" style="margin-top:0">The file moves to the <b>Abandoned</b> section of Contacts and stops counting as an open lead. It stays on file and can be moved back at any time.</p>
+        <div class="row-2"><div class="field"><label>Since</label><input class="input" type="date" id="abD" value="${new Date().toLocaleDateString('en-CA')}"></div>
+          <div class="field"><label>Reason</label><select class="input" id="abR">${REASONS.map((r) => `<option>${r}</option>`).join('')}</select></div></div>
+        <div class="field"><label>Note <span class="dk-muted">(optional: last contact, what was outstanding, any money in trust)</span></label><textarea class="input" id="abN" rows="3"></textarea></div>`,
+      actions: [{ label: 'Cancel' }, { label: 'Mark as abandoned', cls: 'btn-primary', onClick: async (mm) => {
+        const on = mm.querySelector('#abD').value, why = mm.querySelector('#abR').value, note = mm.querySelector('#abN').value.trim();
+        const { error: er } = await db.from('contacts').update({ stage: 'abandoned' }).eq('id', id);
+        if (er) throw er;
+        await db.from('notes').insert({ contact_id: id, author_id: state.profile.id, pinned: true, body: `Abandoned by client${on ? ` since ${on}` : ''}: ${why}.${note ? ` ${note}` : ''}` });
+        saved = true; c.stage = 'abandoned'; toast('Marked as abandoned by client'); window.dispatchEvent(new Event('refresh-counts'));
+      } }] });
+    // closed without saving: put the stage back
+    new MutationObserver((_, o) => { if (!m.isConnected) { o.disconnect(); if (!saved) sel.value = before; } }).observe(document.body, { childList: true });
+  };
   el.querySelector('#assign').onchange = (e) => update({ assigned_to: e.target.value || null }, 'Owner saved');
   async function update(patch, msg) {
     const { error: er } = await db.from('contacts').update(patch).eq('id', id);
