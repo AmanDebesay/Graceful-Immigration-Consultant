@@ -280,7 +280,7 @@ export async function formsPanel(body, c) {
   const ACT = [['activity', 'Activity (job, study, unemployed…)'], ['org', 'Employer / school'], ['city', 'City'], ['country', 'Country'], ['status', 'Status there']];
   const ADR = [['address', 'Street address'], ['city', 'City'], ['country', 'Country']];
   body.innerHTML = `
-    <div class="toolbar" style="margin-bottom:10px"><div class="grow"></div><button class="btn" id="pk">${icon('file')} Signing packet</button><button class="btn" id="pds">${icon('file')} Print data sheet</button></div>
+    <div class="toolbar" style="margin-bottom:10px">${can('documents.upload') ? `<button class="btn btn-gold" id="fill5670" title="Fill IRCC's G5 Sponsorship Undertaking and Settlement Plan (with AI help)">${icon('sparkle')} Fill IMM 5670 (G5)</button><button class="btn" id="fill5476b" title="Fill IRCC's Use of a Representative form">${icon('sparkle')} Fill IMM 5476</button>` : ''}<div class="grow"></div><button class="btn" id="pk">${icon('file')} Signing packet</button><button class="btn" id="pds">${icon('file')} Print data sheet</button></div>
     <div class="card"><div class="card-h"><h3>${icon('checksq')} Consistency check</h3><span class="badge ${issues.some((x) => x.level === 'err') ? 'b-RED' : issues.some((x) => x.level === 'warn') ? 'b-AMBER' : 'b-GREEN'}">${issues.filter((x) => x.level === 'err').length} contradiction(s) · ${issues.filter((x) => x.level === 'warn').length} to check</span></div><div class="card-b">
       ${issues.map((x) => `<div class="row" style="gap:8px;align-items:flex-start;margin-bottom:6px"><span class="badge ${x.level === 'err' ? 'b-RED' : x.level === 'warn' ? 'b-AMBER' : 'b-GREEN'}" style="min-width:74px;justify-content:center">${esc(x.area)}</span><span>${esc(x.msg)}</span></div>`).join('')}
       <small class="dk-muted">Checks names, dates of birth, UCI and application numbers, personal-history and address gaps, background answers against the history and the risk flags, the IMM 5476 paid/unpaid box against the agreement, IMM 5744 expiry, passport validity, payer consent and interpreter declarations.</small></div></div>
@@ -305,6 +305,8 @@ export async function formsPanel(body, c) {
   }).catch(() => {});
   body.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Copied'); } catch { toast('Copy failed — select the text instead', true); } }));
   body.querySelector('#pk').onclick = () => signingPacket(c.id).catch(fail);
+  body.querySelector('#fill5670')?.addEventListener('click', async () => (await import('./ircc-fill.js')).startForm(c.id, (cases || [])[0]?.id || null, 'IMM5670'));
+  body.querySelector('#fill5476b')?.addEventListener('click', async () => (await import('./ircc-fill.js')).startForm(c.id, (cases || [])[0]?.id || null, 'IMM5476'));
   body.querySelector('#pds').onclick = async () => {
     const { printDoc } = await import('./agreement.js');
     printDoc(`<div style="font-family:Arial,sans-serif;max-width:780px;margin:0 auto"><h2 style="font-family:Georgia,serif;color:#0B2A5C">Form data sheet — ${esc(c.full_name)}</h2><p style="font-size:12px;color:#5B6476">Prepared ${today()}. Confidential client information.</p>
