@@ -618,13 +618,18 @@ export async function issueReceipt(pre = {}) {
   const rate = s.gst_number ? Number(s.gst_rate || 5) : 0;
   const opBank = accs.find((a) => a.system_key === 'operating_bank')?.id;
   const income = accs.find((a) => a.system_key === 'service_income')?.id;
-  const et = pre.id ? pre : null;
+  // Several e-Transfers from one person (e.g. $300 then $100): each is recorded on its own, so the books match the bank,
+  // and one combined receipt is issued for the total.
+  const group = Array.isArray(pre) && pre.length > 1 ? pre.map((x) => ({ ...x, left: num(Number(x.amount) - Number(x.receipted_amount || 0)) })) : null;
+  const et = group ? { ...group[0], amount: num(group.reduce((t, x) => t + x.left, 0)), receipted_amount: 0, reference: group.map((x) => x.reference).filter(Boolean).join(', '),
+    received_at: group.map((x) => x.received_at).sort().pop(), message: group.map((x) => x.message).filter(Boolean).join(' / '), contact_id: group.find((x) => x.contact_id)?.contact_id || null } : pre.id ? pre : null;
   const left = et ? num(Number(et.amount) - Number(et.receipted_amount || 0)) : 0;
   const opMail = s.pay_email || 'payments@gracefulimmigration.ca', trMail = s.trust_email || 'clientfunds@gracefulimmigration.ca';
   let open = [];
   const m = modal({
-    title: et ? 'Issue receipt for this e-Transfer' : 'Issue a receipt', wide: true,
-    body: `${IR_CSS}${et ? `<div class="ir-et"><b>Interac e-Transfer</b> from <b>${esc(et.sender_name || 'unknown sender')}</b> · <b>${money(et.amount)}</b> · ${fmtDate(et.received_at)}${et.reference ? ` · ref ${esc(et.reference)}` : ''}
+    title: group ? `One receipt for ${group.length} e-Transfers` : et ? 'Issue receipt for this e-Transfer' : 'Issue a receipt', wide: true,
+    body: `${IR_CSS}${group ? `<div class="ir-et"><b>${group.length} Interac e-Transfers</b> from <b>${esc(et.sender_name || 'unknown sender')}</b>: ${group.map((x) => `${money(x.left)} on ${fmtDate(x.received_at)}${x.reference ? ` (ref ${esc(x.reference)})` : ''}`).join(' + ')} = <b>${money(et.amount)}</b>
+        <br><small>Each e-Transfer is recorded on its own (so the books match each bank deposit), and you get one combined receipt for the total.</small></div>` : et ? `<div class="ir-et"><b>Interac e-Transfer</b> from <b>${esc(et.sender_name || 'unknown sender')}</b> · <b>${money(et.amount)}</b> · ${fmtDate(et.received_at)}${et.reference ? ` · ref ${esc(et.reference)}` : ''}
         ${et.message ? `<br>Message: “${esc(et.message)}”` : ''}<br><small class="dk-muted">Sent to ${esc(et.sent_to || 'unknown address')}. Check it shows in the bank account before issuing the receipt.</small>${Number(et.receipted_amount) > 0 ? `<br><b>${money(et.receipted_amount)}</b> already has receipts, <b>${money(left)}</b> left.` : ''}<br><small>One e-Transfer for several people? Enter just this person's part below. The rest stays on the list for the next receipt.</small></div>` : ''}
       <div class="row-2"><div class="field"><label style="display:flex;justify-content:space-between">Client <a href="#" id="newC" style="font-weight:600">+ New client</a></label><select class="input" id="c">${contactOptions(contacts, et?.contact_id)}</select></div>
         <div class="field"><label>Received from (shown on the receipt)</label><input class="input" id="from" placeholder="The client, or the fee payer"></div></div>
@@ -656,9 +661,14 @@ export async function issueReceipt(pre = {}) {
         if (chk === 'cancel') return false;
         if (chk.et) { setTimeout(() => issueReceipt(chk.et), 0); return; }
       }
+      if (group && Math.abs(amt - left) > 0.001) throw new Error(`For several e-Transfers the amount is their total, ${money(left)}. To receipt only part, issue each e-Transfer on its own.`);
+      // the parts: each e-Transfer of a group (its own date and reference), or the one amount
+      const parts = group ? group.map((x) => ({ et: x, amount: x.left, date: new Date(x.received_at).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' }), ref: x.reference || null }))
+        : [{ et, amount: amt, date, ref: v('#r') || null }];
       let kind, id;
+      const ids = [];
       if (acct === 'trust') {
-        id = await rpc('trust_transaction', { p_contact: cid, p_date: date, p_type: 'deposit', p_amount: amt, p_method: v('#m'), p_reference: v('#r') || null, p_memo: v('#memo').trim() || 'Retainer held in trust' });
+        for (const p of parts) ids.push(await rpc('trust_transaction', { p_contact: cid, p_date: p.date, p_type: 'deposit', p_amount: p.amount, p_method: v('#m'), p_reference: p.ref, p_memo: v('#memo').trim() || 'Retainer held in trust' }));
         kind = 'trust';
       } else {
         let invId = v('#for');
@@ -679,20 +689,24 @@ export async function issueReceipt(pre = {}) {
           await rpc('post_invoice', { p_invoice: inv.id });
           invId = inv.id;
         }
-        const { data: posted } = await db.from('invoices').select('balance').eq('id', invId).single();
-        id = await rpc('receive_payment', { p_contact: cid, p_date: date, p_method: v('#m'), p_deposit_account: opBank || null, p_reference: v('#r') || null,
-          p_memo: desc || null, p_applications: [{ invoice_id: invId, amount: Math.min(amt, Number(posted?.balance ?? amt)) }] });
+        for (const p of parts) {
+          const { data: posted } = await db.from('invoices').select('balance').eq('id', invId).single();
+          ids.push(await rpc('receive_payment', { p_contact: cid, p_date: p.date, p_method: v('#m'), p_deposit_account: opBank || null, p_reference: p.ref,
+            p_memo: desc || null, p_applications: [{ invoice_id: invId, amount: Math.min(p.amount, Number(posted?.balance ?? p.amount)) }] }));
+        }
         kind = 'payment';
       }
-      if (from && id) await rpc('update_receipt', { p_kind: kind, p_id: id, p_received_from: from }).catch(() => {});
-      if (et) {
-        const done = num(Number(et.receipted_amount || 0) + amt);
-        await db.from('etransfers').update({ status: done >= Number(et.amount) - 0.005 ? 'receipted' : 'new', receipted_amount: done, receipts: [...(et.receipts || []), { kind, id, amount: amt }],
-          contact_id: cid, account: acct, [kind === 'trust' ? 'trust_id' : 'payment_id']: id }).eq('id', et.id);
+      id = ids[0];
+      for (const [n, p] of parts.entries()) {
+        if (from && ids[n]) await rpc('update_receipt', { p_kind: kind, p_id: ids[n], p_received_from: from }).catch(() => {});
+        const x = p.et; if (!x) continue;
+        const done = num(Number(x.receipted_amount || 0) + p.amount);
+        await db.from('etransfers').update({ status: done >= Number(x.amount) - 0.005 ? 'receipted' : 'new', receipted_amount: done, receipts: [...(x.receipts || []), { kind, id: ids[n], amount: p.amount }],
+          contact_id: cid, account: acct, [kind === 'trust' ? 'trust_id' : 'payment_id']: ids[n] }).eq('id', x.id);
       }
       clearFinCache(); toast(acct === 'trust' ? 'Retainer recorded in the client (trust) account' : 'Payment recorded as income'); changed();
       window.dispatchEvent(new Event('refresh-counts'));
-      location.hash = `#/client-receipts/${kind}/${id}`;
+      location.hash = group ? `#/client-receipts/combined/${kind}:${ids.join(',')}` : `#/client-receipts/${kind}/${id}`;
     } }],
   });
   const el = m.el, $ = (q) => el.querySelector(q);
@@ -740,5 +754,6 @@ export async function issueReceipt(pre = {}) {
   $('#c').onchange = loadClient; $('#for').onchange = () => { showFor(); const b = open.find((i) => i.id === $('#for').value)?.bill_to?.name; if (b) $('#from').value = b; };
   $('#i').onchange = () => { const it = items.find((x) => x.id === $('#i').value); if (it && !$('#desc').value) $('#desc').value = it.description || it.name; if (it && rate) $('#g').checked = !!it.taxable; gstNote(); };
   $('#a').oninput = gstNote; $('#g').onchange = gstNote;
+  if (group) { $('#a').readOnly = true; $('#r').readOnly = true; $('#d').readOnly = true; }
   showAcct(); loadClient();
 }

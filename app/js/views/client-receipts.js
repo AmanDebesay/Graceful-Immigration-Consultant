@@ -57,9 +57,9 @@ async function list(el) {
     const acct = (a) => a === 'trust' ? '<span class="badge b-blue">Client (trust) account</span>' : a === 'operating' ? '<span class="badge b-GREEN">Operating account</span>' : '<span class="badge">Not sure: you choose</span>';
     box.innerHTML = `<div class="card" style="margin-bottom:14px"><div class="card-h"><h3>${icon('mail')} New e-Transfers ${rows.length ? `<span class="badge b-RED">${rows.length}</span>` : ''}</h3>
         <small class="dk-muted">${checked || (at ? `From the Interac emails · checked ${fmtDate(at, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'From the Interac emails to payments@ and clientfunds@')}</small><div class="grow"></div>
-        <button class="btn btn-sm" id="etCheck">${icon('history')} Check email now</button></div>
-      ${rows.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Received</th><th>From</th><th>Message</th><th>Went into</th><th>Client</th><th style="text-align:right">Amount</th><th></th></tr></thead><tbody>
-        ${rows.map((r) => `<tr><td>${fmtDate(r.received_at)}</td><td><b>${esc(r.sender_name || 'Unknown')}</b>${r.reference ? `<br><small class="dk-muted">Ref ${esc(r.reference)}</small>` : ''}</td>
+        <button class="btn btn-sm btn-gold" id="etOne" hidden>${icon('check')} One receipt for the ticked</button><button class="btn btn-sm" id="etCheck">${icon('history')} Check email now</button></div>
+      ${rows.length ? `<div class="table-wrap"><table class="t"><thead><tr><th title="Tick two or more from the same person for one receipt"></th><th>Received</th><th>From</th><th>Message</th><th>Went into</th><th>Client</th><th style="text-align:right">Amount</th><th></th></tr></thead><tbody>
+        ${rows.map((r) => `<tr><td style="width:30px"><input type="checkbox" data-etp="${r.id}" title="Tick two or more for one combined receipt"></td><td>${fmtDate(r.received_at)}</td><td><b>${esc(r.sender_name || 'Unknown')}</b>${r.reference ? `<br><small class="dk-muted">Ref ${esc(r.reference)}</small>` : ''}</td>
           <td>${esc(r.message || '—')}</td><td>${acct(r.account)}</td><td>${r.contacts?.full_name ? esc(r.contacts.full_name) : '<span class="dk-muted">choose</span>'}</td>
           <td style="text-align:right"><b>${money(r.amount)}</b>${Number(r.receipted_amount) > 0 ? `<br><small class="dk-muted">${money(r.amount - r.receipted_amount)} left</small>` : ''}</td>
           <td style="text-align:right;white-space:nowrap"><button class="btn btn-sm btn-gold" data-et="${r.id}">${icon('check')} Issue receipt</button> <button class="btn btn-sm" data-etl="${r.id}" title="You already issued the receipt(s) for this money">Already has receipts</button> <button class="btn btn-sm btn-ghost" data-etx="${r.id}" title="Not a client payment (e.g. a transfer between your own accounts)">Not a client payment</button></td></tr>`).join('')}</tbody></table></div>`
@@ -75,6 +75,16 @@ async function list(el) {
       } catch (err) { fail(err); b.disabled = false; b.innerHTML = `${icon('history')} Check email now`; }
     };
     box.querySelectorAll('[data-et]').forEach((b) => (b.onclick = () => issueReceipt(rows.find((r) => r.id === b.dataset.et)).catch(fail)));
+    // Several e-Transfers from one person (e.g. $300 then $100) → one receipt for the total
+    const ticked = () => [...box.querySelectorAll('[data-etp]:checked')].map((cb) => rows.find((r) => r.id === cb.dataset.etp));
+    box.querySelectorAll('[data-etp]').forEach((cb) => (cb.onchange = () => { const t = ticked(), b = box.querySelector('#etOne'); b.hidden = t.length < 2; b.innerHTML = `${icon('check')} One receipt for ${t.length} · ${money(t.reduce((n, r) => n + Number(r.amount) - Number(r.receipted_amount || 0), 0))}`; }));
+    box.querySelector('#etOne').onclick = async () => {
+      const t = ticked();
+      if (new Set(t.map((r) => r.account || '')).size > 1) return fail(new Error('These e-Transfers went into different bank accounts (operating and client trust), so they need separate receipts.'));
+      const names = new Set(t.map((r) => String(r.sender_name || '').trim().toUpperCase()));
+      if (names.size > 1 && !(await confirmBox('Different senders', `These came from different people (${[...names].join(', ')}). One receipt names one person as having paid. Combine them anyway?`, 'Combine'))) return;
+      issueReceipt(t).catch(fail);
+    };
     box.querySelectorAll('[data-etl]').forEach((b) => (b.onclick = () => linkExisting(rows.find((r) => r.id === b.dataset.etl))));
     box.querySelectorAll('[data-etx]').forEach((b) => (b.onclick = async () => {
       if (!(await confirmBox('Not a client payment', 'Remove this e-Transfer from the list without a receipt? Use this for money that is not from a client (for example a transfer between your own accounts).', 'Remove'))) return;
