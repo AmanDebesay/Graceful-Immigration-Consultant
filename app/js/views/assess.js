@@ -2,7 +2,7 @@
 // The AI reads the client's file on the server (profile, intake, assessments, cases, notes, history, documents list) and can
 // check current rules on canada.ca. Conversations are kept per client and only the owner can see them. Answers can be
 // saved to the file notes, and the direction chosen can be recorded.
-import { db, state, esc, icon, fmtDate, toast, fail, modal, confirmBox } from '../core.js';
+import { db, state, esc, icon, fmtDate, toast, fail, modal, confirmBox, callFn } from '../core.js';
 import { md, streamFn } from './assistant.js';
 
 const MARK = '⁣';   // the server sends this when the AI starts checking an official website
@@ -35,16 +35,21 @@ const CSS = `<style>
 .as-in textarea{width:100%;min-height:70px;resize:vertical}.as-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .as-chip{background:#EEF2F8;border-radius:999px;padding:2px 8px;font-size:12px;display:inline-flex;gap:4px;align-items:center}.as-chip button{border:0;background:none;cursor:pointer;padding:0}
 .as-main.as-drop{outline:3px dashed #C9A24A;outline-offset:-6px;background:#FFFCF4}
+.as-lh{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#98A2B3;margin:12px 8px 4px;display:flex;gap:4px;align-items:center}.as-lh svg{width:12px;height:12px}
+.sm-ai{background:#FBF8F1;border:1px solid #EFE6D2;border-radius:10px;padding:10px;margin-top:10px}.sm-ai .as-start button{font-weight:600;padding:6px 10px;font-size:13px}
+.sm-note{background:#FFFAEB;border:1px solid #FEDF89;border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:10px;white-space:pre-wrap}
 .as-dec{margin:10px 14px 0;padding:10px 12px;border-radius:10px;background:#ECFDF3;border:1px solid #ABEFC6;font-size:14px}
 </style>`;
 
 export async function assessPanel(host, c) {
   if (state.profile?.role !== 'owner') { host.innerHTML = '<div class="empty">Only the owner can use Assess case.</div>'; return; }
-  let list = [], cur = null, files = [], busy = false;
+  let list = [], sums = [], cur = null, files = [], busy = false;
   const load = async () => {
     const { data, error } = await db.from('case_assessments').select('*').eq('contact_id', c.id).order('updated_at', { ascending: false });
     if (error) throw error;
     list = data || [];
+    const sm = await db.from('client_summaries').select('*').eq('contact_id', c.id).order('updated_at', { ascending: false });
+    sums = sm.data || [];
   };
   try { await load(); } catch (e) { host.innerHTML = `<div class="empty">Could not load the assessments: ${esc(e.message)}</div>`; return; }
   // its own box: the tab area is shared with the other tabs, so the handlers must not sit on it
@@ -54,13 +59,14 @@ export async function assessPanel(host, c) {
   const first = (c.full_name || 'the client').split(/\s+/)[0];
   const msgHtml = (m, i) => m.role === 'user'
     ? `<div class="as-m as-u">${esc(m.content)}${m.files?.length ? `<div class="as-files">${icon('file')} ${m.files.map(esc).join(', ')}</div>` : ''}</div>`
-    : `<div class="as-m as-a">${md(m.content)}<div class="as-acts"><button data-copy="${i}">${icon('clipboard')} Copy</button><button data-note="${i}">${icon('note')} Save as file note</button><button data-dec="${i}">${icon('check')} Record as decision</button></div></div>`;
+    : `<div class="as-m as-a">${md(m.content)}<div class="as-acts"><button data-copy="${i}">${icon('clipboard')} Copy</button><button data-note="${i}">${icon('note')} Save as file note</button><button data-dec="${i}">${icon('check')} Record as decision</button><button data-sum="${i}">${icon('mail')} Use for client summary</button></div></div>`;
 
   function draw() {
     const msgs = cur?.messages || [];
     body.innerHTML = `${CSS}<div class="as">
       <div class="as-list"><button class="btn btn-sm btn-primary" id="asNew" style="width:100%;margin-bottom:6px">${icon('plus')} New assessment</button>
-        ${list.map((a) => `<button class="as-it ${cur?.id === a.id ? 'on' : ''}" data-id="${a.id}">${esc(a.title)}<small>${fmtDate(a.updated_at)} · ${((n) => `${n} question${n === 1 ? '' : 's'}`)((a.messages || []).filter((m) => m.role === 'user').length)}${a.decision ? ' · decided' : ''}</small></button>`).join('') || '<div class="dk-muted" style="font-size:13px;padding:6px">No assessments yet.</div>'}</div>
+        ${list.map((a) => `<button class="as-it ${cur?.id === a.id ? 'on' : ''}" data-id="${a.id}">${esc(a.title)}<small>${fmtDate(a.updated_at)} · ${((n) => `${n} question${n === 1 ? '' : 's'}`)((a.messages || []).filter((m) => m.role === 'user').length)}${a.decision ? ' · decided' : ''}</small></button>`).join('') || '<div class="dk-muted" style="font-size:13px;padding:6px">No assessments yet.</div>'}
+        ${sums.length ? `<div class="as-lh">${icon('mail')} Summaries to the client</div>${sums.map((x) => `<button class="as-it" data-sid="${x.id}">${esc(x.subject || 'Summary')}<small>${x.status === 'sent' ? `Sent ${fmtDate(x.sent_at)}` : `Draft · ${fmtDate(x.updated_at)}`}</small></button>`).join('')}` : ''}</div>
       <div class="as-main">
         <div class="as-top"><b>${icon('sparkle')} Assess ${esc(first)}’s case</b>${cur ? `<button class="btn btn-ghost btn-sm" id="asRen" title="Rename">${icon('edit')}</button><button class="btn btn-ghost btn-sm" id="asDel" title="Delete this assessment">${icon('trash')}</button>` : ''}
           <div class="grow" style="flex:1"></div><span class="as-priv">${icon('lock')} Internal · only you · the AI reads this client’s file (no contact details or ID numbers)</span></div>
@@ -73,6 +79,7 @@ export async function assessPanel(host, c) {
             <span id="asFl">${files.map((f, i) => `<span class="as-chip">${esc(f.name)}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' ')}</span>
             <label class="check" style="margin:0;font-size:13px"><input type="checkbox" id="asWeb" checked><span>Check current rules online</span></label>
             <div style="flex:1"></div>
+            <button class="btn btn-sm btn-gold" id="asSum" title="Draft the assessment summary letter to the client, then edit and send it">${icon('mail')} Draft summary to client</button>
             ${msgs.length ? `<button class="btn btn-sm" id="asMemo" title="A short decision memo from this conversation">${icon('note')} Write decision memo</button>` : ''}
             <button class="btn btn-primary btn-sm" id="asSend">${icon('send')} Send</button></div>
         </div>
@@ -128,6 +135,86 @@ export async function assessPanel(host, c) {
     busy = false; draw();
   }
 
+  /** The summary letter to the client: drafted by the AI from the whole file and this assessment, edited, redrafted, sent. */
+  async function summary(row, fromAnswer) {
+    let rec = row ? { ...row } : { subject: '', body: '', status: 'draft' };
+    if (!row && fromAnswer) {
+      // an answer that already holds a letter: take "Subject: …" and the letter from "Dear …" (or the whole answer)
+      const plain = fromAnswer.replace(/\*\*/g, '').replace(/^#{1,4}\s*/gm, '');
+      const sj = plain.match(/^\s*Subject:\s*(.+)$/mi);
+      const at = plain.search(/^\s*(Dear|Hello|Hi)\b/mi);
+      rec.subject = sj ? sj[1].trim() : '';
+      rec.body = (at >= 0 ? plain.slice(at) : plain).trim();
+    }
+    const lang = (c.language || '').trim();
+    const CHIPS = [['Simpler English', 'Make it simpler and easier to read for someone whose first language is not English.'], ['Shorter', 'Make it shorter, keeping the recommendation, dates and next steps.'],
+      ['More on next steps', 'Explain the next steps and the documents we need in more detail, as a clear list.'], ['Warmer', 'Make the tone warmer and more reassuring, without promising any outcome.'],
+      ['Remove brackets', 'Remove every [bracketed] placeholder: fill it from the file or leave the sentence out, and tell me in the notes what you removed.']];
+    let busyAi = false, notes = '';
+    const sent = rec.status === 'sent';
+    const { el: m, close } = modal({ title: sent ? 'Summary sent to the client' : 'Summary to the client', wide: true,
+      body: `${sent ? `<div class="alert info">Sent ${fmtDate(rec.sent_at)}${rec.sent_to ? ` to ${esc(rec.sent_to)}` : ''}. You can copy it or send it again.</div>` : ''}
+        <div id="smNote"></div>
+        <div class="field"><label>Subject</label><input class="input" id="smS" value="${esc(rec.subject)}"></div>
+        <div class="field"><label>Letter</label><textarea class="input" id="smB" rows="16" placeholder="Press “Draft with AI” and the AI writes the summary from ${esc(first)}’s file${cur ? ' and this assessment' : ''}.">${esc(rec.body)}</textarea></div>
+        <div class="sm-ai"><div class="as-row" style="margin-bottom:8px"><b>${icon('sparkle')} AI</b><span class="dk-muted" style="font-size:12px">knows ${esc(first)}’s whole file${cur ? ` and the assessment “${esc(cur.title)}”${cur.decision ? ' and your decision' : ''}` : ''}</span><div style="flex:1"></div>
+          <button class="btn btn-sm btn-primary" id="smDraft">${icon('sparkle')} ${rec.body ? 'Redraft from scratch' : 'Draft with AI'}</button></div>
+          <div class="as-start" style="margin-bottom:8px">${CHIPS.map(([t], i) => `<button data-chip="${i}">${esc(t)}</button>`).join('')}${lang && !/^english$/i.test(lang) ? `<button data-tr>${icon('globe')} In ${esc(lang)}</button>` : ''}</div>
+          <div class="as-row"><input class="input" id="smAsk" style="flex:1" placeholder="Or tell the AI what to change, e.g. “mention the 60-day court limit”, “address it to Berhane”"><button class="btn btn-sm" id="smGo">${icon('send')} Change</button></div></div>`,
+      actions: [{ label: 'Close' }, { label: 'Copy', onClick: async (mm) => { await navigator.clipboard.writeText(`${mm.querySelector('#smS').value}\n\n${mm.querySelector('#smB').value}`).catch(() => {}); toast('Copied'); return false; } },
+        { label: 'Save draft', onClick: async (mm) => { await keep(mm); toast('Draft saved'); return false; } },
+        { label: 'Review and send to client', cls: 'btn-gold', onClick: async (mm) => {
+          await keep(mm);
+          const { composeEmail } = await import('../crm.js');
+          composeEmail({ contact: c, subject: rec.subject, body: rec.body, onSent: async (r) => {
+            rec.status = 'sent'; rec.sent_at = new Date().toISOString(); rec.sent_to = r?.to || c.email || null;
+            await db.from('client_summaries').update({ status: 'sent', sent_at: rec.sent_at, sent_to: rec.sent_to, subject: rec.subject, body: rec.body, updated_at: rec.sent_at }).eq('id', rec.id);
+            if (cur?.id) await saveNote(`Assessment summary sent to the client (${fmtDate(new Date())}): ${rec.subject}`, false).catch(() => {});
+            await load(); draw();
+          } });
+          close();
+          return false;
+        } }] });
+    const $ = (q) => m.querySelector(q);
+    async function keep(mm) {
+      rec.subject = mm.querySelector('#smS').value.trim(); rec.body = mm.querySelector('#smB').value.trim();
+      if (!rec.body) throw new Error('The letter is empty. Press “Draft with AI” or write it.');
+      const now = new Date().toISOString();
+      if (rec.id) {
+        const { error } = await db.from('client_summaries').update({ subject: rec.subject, body: rec.body, updated_at: now }).eq('id', rec.id);
+        if (error) throw error;
+      } else {
+        const { data, error } = await db.from('client_summaries').insert({ contact_id: c.id, assessment_id: cur?.id || null, subject: rec.subject, body: rec.body, created_by: state.profile.id }).select().single();
+        if (error) throw error;
+        rec = { ...rec, ...data };
+      }
+      await load(); draw();
+    }
+    async function ai(instruction, opts = {}) {
+      if (busyAi) return;
+      busyAi = true;
+      const btns = m.querySelectorAll('.sm-ai button'); btns.forEach((b) => (b.disabled = true));
+      const B = $('#smB'), old = B.value;
+      B.value = ''; B.placeholder = 'The AI is writing… (about 20 to 60 seconds)';
+      try {
+        const r = await callFn('ai-intake', { mode: 'summary', contact_id: c.id, assessment_id: cur?.id || rec.assessment_id || null,
+          draft: opts.fresh ? null : { subject: $('#smS').value, body: old }, instruction, language: opts.language || '' });
+        if (r.subject) $('#smS').value = r.subject;
+        B.value = r.body || old;
+        notes = (r.notes || '').trim();
+        $('#smNote').innerHTML = notes ? `<div class="sm-note"><b>Check before sending:</b> ${esc(notes)}</div>` : '';
+        if (/\[[^\]]+\]/.test(B.value)) $('#smNote').insertAdjacentHTML('beforeend', '<div class="sm-note">The letter still has [brackets] to fill in.</div>');
+      } catch (e) { B.value = old; fail(e); }
+      finally { busyAi = false; btns.forEach((b) => (b.disabled = false)); B.placeholder = ''; }
+    }
+    $('#smDraft').onclick = () => ai('', { fresh: true });
+    $('#smGo').onclick = () => { const q = $('#smAsk').value.trim(); if (!q) return; ai(q); $('#smAsk').value = ''; };
+    $('#smAsk').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#smGo').click(); } };
+    m.querySelectorAll('[data-chip]').forEach((b) => (b.onclick = () => ai(CHIPS[+b.dataset.chip][1])));
+    m.querySelector('[data-tr]')?.addEventListener('click', () => ai(`Translate the whole letter into ${lang}.`, { language: lang }));
+    if (!row && !fromAnswer) ai('', { fresh: true });
+  }
+
   async function saveNote(text, pinned) {
     const { error } = await db.from('notes').insert({ contact_id: c.id, author_id: state.profile.id, body: text.slice(0, 20000), pinned });
     if (error) throw error;
@@ -139,6 +226,9 @@ export async function assessPanel(host, c) {
     if (t.dataset.id) { cur = list.find((a) => a.id === t.dataset.id); files = []; return draw(); }
     if (t.dataset.st !== undefined) return send(STARTERS[+t.dataset.st][1]);
     if (t.id === 'asSend') return send(body.querySelector('#asQ').value);
+    if (t.id === 'asSum') return summary(null);
+    if (t.dataset.sid) return summary(sums.find((x) => x.id === t.dataset.sid));
+    if (t.dataset.sum !== undefined) return summary(null, (cur?.messages || [])[+t.dataset.sum]?.content);
     if (t.id === 'asMemo') return send('Write a short internal decision memo from this conversation for the client file: the client’s goal; the recommended direction and why; other options considered and why not; main risks and how we will address them; urgent dates; information and documents still needed; next steps. Plain text with short headings, no more than one page.');
     if (t.dataset.rmf !== undefined) { files.splice(+t.dataset.rmf, 1); body.querySelector('#asFl').innerHTML = files.map((f, i) => `<span class="as-chip">${esc(f.name)}<button data-rmf="${i}" title="Remove">${icon('x')}</button></span>`).join(' '); return; }
     const msgs = cur?.messages || [];

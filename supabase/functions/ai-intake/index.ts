@@ -121,6 +121,59 @@ Rules:
   family class usually F + 9 digits; Express Entry / economic E; visitor V; study S; work W; citizenship C.
 - Notes are kept on the client file: write them in plain professional English, short.`;
 
+// Everything the dashboard knows about one client, as text for the AI (owner-only modes). Contact details and ID numbers
+// are left out: the analysis and letters don't need them.
+async function clientFile(admin: any, cid: string): Promise<{ ct: any; file: string; first: string; today: string } | null> {
+  const one = async (p: PromiseLike<any>) => { try { const r = await p; return r.data ?? null; } catch { return null; } };
+  const [ct, cases, notes, acts, dls, intakes, pas, agrs, cdocs, cfile, invs, appts, cas, sums] = await Promise.all([
+    one(admin.from("contacts").select("*").eq("id", cid).maybeSingle()),
+    one(admin.from("cases").select("case_number, title, application_type, status, visa_office, submitted_on, decision_on, next_action, next_action_on, description, created_at").eq("contact_id", cid).order("created_at")),
+    one(admin.from("notes").select("body, pinned, created_at").eq("contact_id", cid).order("created_at", { ascending: false }).limit(60)),
+    one(admin.from("activities").select("type, direction, subject, body, outcome, occurred_at").eq("contact_id", cid).order("occurred_at", { ascending: false }).limit(80)),
+    one(admin.from("deadlines").select("title, due_on, owner, kind, done").eq("contact_id", cid).eq("done", false).order("due_on").limit(30)),
+    one(admin.from("intake_submissions").select("rows, triage_level, triage, created_at").eq("contact_id", cid).order("created_at", { ascending: false }).limit(3)),
+    one(admin.from("pathway_assessments").select("number, status, top_route, result, answers, updated_at").eq("contact_id", cid).order("updated_at", { ascending: false }).limit(2)),
+    one(admin.from("agreements").select("number, type, title, status, created_at").eq("contact_id", cid).order("created_at")),
+    one(admin.from("client_documents").select("name, category, created_at").eq("contact_id", cid).order("created_at", { ascending: false }).limit(200)),
+    one(admin.from("client_files").select("aliases, interpreter_needed, interpreter_language, related").eq("contact_id", cid).maybeSingle()),
+    one(admin.from("invoices").select("number, issue_date, status, total, balance").eq("contact_id", cid).neq("status", "void").order("issue_date")),
+    one(admin.from("appointments").select("title, kind, starts_at, notes").eq("contact_id", cid).order("starts_at", { ascending: false }).limit(20)),
+    one(admin.from("case_assessments").select("title, decision, updated_at").eq("contact_id", cid).order("updated_at", { ascending: false }).limit(10)),
+    one(admin.from("client_summaries").select("subject, status, sent_at, updated_at").eq("contact_id", cid).order("updated_at", { ascending: false }).limit(10)),
+  ]);
+if (!ct) return null;
+  const pr = (ct.profile ?? {}) as Record<string, any>;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" });
+  const age = ct.date_of_birth ? Math.floor((Date.parse(today) - Date.parse(ct.date_of_birth)) / 31557600000) : null;
+  const cut = (x: unknown, n: number) => String(x ?? "").replace(/\s+\n/g, "\n").slice(0, n);
+  const line = (k: string, v: unknown) => (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length) ? "" : `- ${k}: ${Array.isArray(v) ? v.join(", ") : v}\n`);
+  const first = String(ct.full_name ?? "").trim().split(/\s+/)[0] || "the client";
+  let file = `CLIENT FILE (as recorded by the practice, ${today})\n## Applicant\n`
+    + line("First name", first) + line("Age", age) + line("Date of birth", ct.date_of_birth) + line("Gender", pr.gender) + line("Place of birth", pr.place_of_birth)
+    + line("Citizenship", ct.citizenship) + line("Marital status", pr.marital_status) + line("Where now", ct.location === "in" ? "In Canada" : ct.location === "out" ? "Outside Canada" : "")
+    + line("Status in Canada", ct.status_in_canada) + line("Country of residence", ct.country) + line("Province", ct.province) + line("Language", ct.language)
+    + line("Interpreter", cfile?.interpreter_needed ? cfile.interpreter_language || "yes" : "") + line("Passport expiry", pr.passport_expiry)
+    + line("Services asked for", ct.services) + line("Who pays", pr.payer_relationship)
+    + (pr.history ? `## Immigration history\n${cut(pr.history, 4000)}\n` : "") + (pr.refusals ? `## Refusals\n${cut(pr.refusals, 4000)}\n` : "")
+    + (pr.people ? `## Family and people\n${cut(pr.people, 3000)}\n` : "") + (cfile?.related ? `## Related files\n${cut(JSON.stringify(cfile.related), 1500)}\n` : "")
+    + (ct.notes ? `## Contact notes\n${cut(ct.notes, 3000)}\n` : "");
+  if (cases?.length) file += `## Cases\n${cases.map((x: any) => `- ${x.application_type || x.title || "case"} · ${x.status}${x.visa_office ? ` · office ${x.visa_office}` : ""}${x.submitted_on ? ` · submitted ${x.submitted_on}` : ""}${x.decision_on ? ` · decision ${x.decision_on}` : ""}${x.next_action ? ` · next: ${x.next_action}${x.next_action_on ? ` by ${x.next_action_on}` : ""}` : ""}${x.description ? `\n  ${cut(x.description, 1500)}` : ""}`).join("\n")}\n`;
+  if (dls?.length) file += `## Open deadlines\n${dls.map((d: any) => `- ${d.due_on}: ${d.title} (${d.owner || ""})`).join("\n")}\n`;
+  if (agrs?.length) file += `## Agreements\n${agrs.map((a: any) => `- ${a.type} ${a.status} (${String(a.created_at).slice(0, 10)})${a.title ? ` ${cut(a.title, 120)}` : ""}`).join("\n")}\n`;
+  for (const it of intakes ?? []) file += `## Intake form (${String(it.created_at).slice(0, 10)}, triage ${it.triage_level})\n${(Array.isArray(it.rows) ? it.rows : []).map((r: any) => `- ${cut(r?.[0], 150)}: ${cut(r?.[1], 600)}`).join("\n")}\n${it.triage ? `Triage flags: ${cut(JSON.stringify(it.triage), 2000)}\n` : ""}`;
+  for (const pa of pas ?? []) file += `## Pathway assessment ${pa.number} (${pa.status}, ${String(pa.updated_at).slice(0, 10)})\nTop option: ${pa.top_route || "-"}\nAnswers: ${cut(JSON.stringify(pa.answers), 8000)}\nResult: ${cut(JSON.stringify(pa.result), 8000)}\n`;
+  if (notes?.length) file += `## File notes (newest first)\n${notes.map((n: any) => `- ${String(n.created_at).slice(0, 10)}${n.pinned ? " (pinned)" : ""}: ${cut(n.body, 2000)}`).join("\n")}\n`;
+  if (acts?.length) file += `## History: calls, emails, meetings (newest first)\n${acts.map((a: any) => `- ${String(a.occurred_at).slice(0, 10)} ${a.type}${a.direction ? ` ${a.direction}` : ""}: ${cut(a.subject, 200)}${a.body ? ` | ${cut(a.body, 900)}` : ""}${a.outcome ? ` | outcome: ${cut(a.outcome, 200)}` : ""}`).join("\n")}\n`;
+  if (invs?.length) file += `## Invoices\n${invs.map((i: any) => `- ${i.issue_date} ${i.status} total $${i.total}, balance $${i.balance}`).join("\n")}\n`;
+  if (appts?.length) file += `## Appointments\n${appts.map((x: any) => `- ${String(x.starts_at).slice(0, 10)} ${x.kind || ""} ${cut(x.title, 120)}${x.notes ? ` | ${cut(x.notes, 600)}` : ""}`).join("\n")}\n`;
+  if (cas?.some((x: any) => x.decision)) file += `## Directions decided by the RCIC\n${cas.filter((x: any) => x.decision).map((x: any) => `- ${String(x.updated_at).slice(0, 10)}: ${cut(x.decision, 600)}`).join("\n")}\n`;
+  if (sums?.length) file += `## Summaries written to the client\n${sums.map((x: any) => `- ${x.status === "sent" ? `sent ${String(x.sent_at).slice(0, 10)}` : "draft"}: ${cut(x.subject, 200)}`).join("\n")}\n`;
+  if (cdocs?.length) file += `## Documents on file (names only)\n${cdocs.map((d: any) => `- ${d.category}: ${cut(d.name, 150)}`).join("\n")}\n`;
+  // leave out contact details and ID numbers that may sit in free text
+  file = file.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]").replace(/\+?\d(?:[\s().-]{0,2}\d){9,}/g, "[number]").slice(0, 150000);
+  return { ct, file, first, today };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders(req) });
   if (req.method !== "POST") return json(req, { error: "Method not allowed" }, 405);
@@ -394,52 +447,18 @@ updated documents instead of a reconsideration request, and say so.`;
     const docs = (Array.isArray(body.files) ? body.files : []).slice(0, MAX_FILES) as { name?: string; mime?: string; data?: string; text?: string }[];
     if (docs.reduce((t, f) => t + String(f.data ?? "").length * 0.75 + String(f.text ?? "").length, 0) > MAX) return json(req, { error: "The files are too large together (20 MB at most). Send fewer at a time." }, 400);
 
-    const one = async (p: PromiseLike<any>) => { try { const r = await p; return r.data ?? null; } catch { return null; } };
-    const [ct, cases, notes, acts, dls, intakes, pas, agrs, cdocs, cfile] = await Promise.all([
-      one(admin.from("contacts").select("*").eq("id", cid).maybeSingle()),
-      one(admin.from("cases").select("case_number, title, application_type, status, visa_office, submitted_on, decision_on, next_action, next_action_on, description, created_at").eq("contact_id", cid).order("created_at")),
-      one(admin.from("notes").select("body, pinned, created_at").eq("contact_id", cid).order("created_at", { ascending: false }).limit(60)),
-      one(admin.from("activities").select("type, direction, subject, body, outcome, occurred_at").eq("contact_id", cid).order("occurred_at", { ascending: false }).limit(80)),
-      one(admin.from("deadlines").select("title, due_on, owner, kind, done").eq("contact_id", cid).eq("done", false).order("due_on").limit(30)),
-      one(admin.from("intake_submissions").select("rows, triage_level, triage, created_at").eq("contact_id", cid).order("created_at", { ascending: false }).limit(3)),
-      one(admin.from("pathway_assessments").select("number, status, top_route, result, answers, updated_at").eq("contact_id", cid).order("updated_at", { ascending: false }).limit(2)),
-      one(admin.from("agreements").select("number, type, title, status, created_at").eq("contact_id", cid).order("created_at")),
-      one(admin.from("client_documents").select("name, category, created_at").eq("contact_id", cid).order("created_at", { ascending: false }).limit(200)),
-      one(admin.from("client_files").select("aliases, interpreter_needed, interpreter_language, related").eq("contact_id", cid).maybeSingle()),
-    ]);
-    if (!ct) return json(req, { error: "This client could not be found." }, 404);
-    const pr = (ct.profile ?? {}) as Record<string, any>;
-    const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" });
-    const age = ct.date_of_birth ? Math.floor((Date.parse(today) - Date.parse(ct.date_of_birth)) / 31557600000) : null;
-    const cut = (x: unknown, n: number) => String(x ?? "").replace(/\s+\n/g, "\n").slice(0, n);
-    const line = (k: string, v: unknown) => (v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length) ? "" : `- ${k}: ${Array.isArray(v) ? v.join(", ") : v}\n`);
-    const first = String(ct.full_name ?? "").trim().split(/\s+/)[0] || "the client";
-    let file = `CLIENT FILE (as recorded by the practice, ${today})\n## Applicant\n`
-      + line("First name", first) + line("Age", age) + line("Date of birth", ct.date_of_birth) + line("Gender", pr.gender) + line("Place of birth", pr.place_of_birth)
-      + line("Citizenship", ct.citizenship) + line("Marital status", pr.marital_status) + line("Where now", ct.location === "in" ? "In Canada" : ct.location === "out" ? "Outside Canada" : "")
-      + line("Status in Canada", ct.status_in_canada) + line("Country of residence", ct.country) + line("Province", ct.province) + line("Language", ct.language)
-      + line("Interpreter", cfile?.interpreter_needed ? cfile.interpreter_language || "yes" : "") + line("Passport expiry", pr.passport_expiry)
-      + line("Services asked for", ct.services) + line("Who pays", pr.payer_relationship)
-      + (pr.history ? `## Immigration history\n${cut(pr.history, 4000)}\n` : "") + (pr.refusals ? `## Refusals\n${cut(pr.refusals, 4000)}\n` : "")
-      + (pr.people ? `## Family and people\n${cut(pr.people, 3000)}\n` : "") + (cfile?.related ? `## Related files\n${cut(JSON.stringify(cfile.related), 1500)}\n` : "")
-      + (ct.notes ? `## Contact notes\n${cut(ct.notes, 3000)}\n` : "");
-    if (cases?.length) file += `## Cases\n${cases.map((x: any) => `- ${x.application_type || x.title || "case"} · ${x.status}${x.visa_office ? ` · office ${x.visa_office}` : ""}${x.submitted_on ? ` · submitted ${x.submitted_on}` : ""}${x.decision_on ? ` · decision ${x.decision_on}` : ""}${x.next_action ? ` · next: ${x.next_action}${x.next_action_on ? ` by ${x.next_action_on}` : ""}` : ""}${x.description ? `\n  ${cut(x.description, 1500)}` : ""}`).join("\n")}\n`;
-    if (dls?.length) file += `## Open deadlines\n${dls.map((d: any) => `- ${d.due_on}: ${d.title} (${d.owner || ""})`).join("\n")}\n`;
-    if (agrs?.length) file += `## Agreements\n${agrs.map((a: any) => `- ${a.type} ${a.status} (${String(a.created_at).slice(0, 10)})${a.title ? ` ${cut(a.title, 120)}` : ""}`).join("\n")}\n`;
-    for (const it of intakes ?? []) file += `## Intake form (${String(it.created_at).slice(0, 10)}, triage ${it.triage_level})\n${(Array.isArray(it.rows) ? it.rows : []).map((r: any) => `- ${cut(r?.[0], 150)}: ${cut(r?.[1], 600)}`).join("\n")}\n${it.triage ? `Triage flags: ${cut(JSON.stringify(it.triage), 2000)}\n` : ""}`;
-    for (const pa of pas ?? []) file += `## Pathway assessment ${pa.number} (${pa.status}, ${String(pa.updated_at).slice(0, 10)})\nTop option: ${pa.top_route || "-"}\nAnswers: ${cut(JSON.stringify(pa.answers), 8000)}\nResult: ${cut(JSON.stringify(pa.result), 8000)}\n`;
-    if (notes?.length) file += `## File notes (newest first)\n${notes.map((n: any) => `- ${String(n.created_at).slice(0, 10)}${n.pinned ? " (pinned)" : ""}: ${cut(n.body, 2000)}`).join("\n")}\n`;
-    if (acts?.length) file += `## History: calls, emails, meetings (newest first)\n${acts.map((a: any) => `- ${String(a.occurred_at).slice(0, 10)} ${a.type}${a.direction ? ` ${a.direction}` : ""}: ${cut(a.subject, 200)}${a.body ? ` | ${cut(a.body, 900)}` : ""}${a.outcome ? ` | outcome: ${cut(a.outcome, 200)}` : ""}`).join("\n")}\n`;
-    if (cdocs?.length) file += `## Documents on file (names only)\n${cdocs.map((d: any) => `- ${d.category}: ${cut(d.name, 150)}`).join("\n")}\n`;
-    // leave out contact details and ID numbers that may sit in free text
-    file = file.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]").replace(/\+?\d(?:[\s().-]{0,2}\d){9,}/g, "[number]").slice(0, 150000);
+    const cf = await clientFile(admin, cid);
+    if (!cf) return json(req, { error: "This client could not be found." }, 404);
+    const { file, today } = cf;
 
     const system = `You are a senior Canadian immigration advisor helping a Regulated Canadian Immigration Consultant (RCIC) assess a client's case
 and decide which direction to take. This is an internal working conversation between you and the RCIC; the client never sees it.
 The RCIC decides and is responsible for the advice; you help them think it through like an experienced colleague.
 
 How to work:
-- Base everything on the client file below and what the RCIC tells you or attaches. Never invent facts. When something important is
+- Everything the practice has recorded about this client is in the client file below (profile, intake, assessments, cases, notes, calls,
+  emails, appointments, money, documents): use it and never ask the RCIC for something that is already there.
+- Base everything on the client file and what the RCIC tells you or attaches. Never invent facts. When something important is
   unknown, say what it is and why it matters.
 - When asked to assess, cover: the client's goal and situation in two or three lines; every realistic pathway (including ones the RCIC
   may not have considered: e.g. spousal/common-law, work permits and LMIA exemptions, PNPs, Express Entry, study, H&C, PRRA, refugee
@@ -518,6 +537,57 @@ ${file}`;
       },
     });
     return new Response(stream, { headers });
+  }
+
+  // Client summary (owner only): drafts or redrafts the assessment summary letter the client receives, from the client's
+  // whole file and the RCIC's Assess case conversation and decision. Returns { subject, body, notes }; nothing is sent here.
+  if (body.mode === "summary") {
+    const cid = String(body.contact_id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(cid)) return json(req, { error: "Open a client first." }, 400);
+    const cf = await clientFile(admin, cid);
+    if (!cf) return json(req, { error: "This client could not be found." }, 404);
+    const { data: org } = await admin.from("org_settings").select("business_name, rcic_name").eq("id", 1).single();
+    let conv = "";
+    const aid = String(body.assessment_id ?? "");
+    if (/^[0-9a-f-]{36}$/i.test(aid)) {
+      const { data: a } = await admin.from("case_assessments").select("title, decision, messages").eq("id", aid).eq("contact_id", cid).maybeSingle();
+      if (a) conv = `RCIC'S CASE ASSESSMENT ("${a.title}")\n${a.decision ? `Direction decided by the RCIC: ${a.decision}\n` : ""}`
+        + (Array.isArray(a.messages) ? a.messages : []).slice(-30).map((m: any) => `${m.role === "user" ? "RCIC" : "Advisor"}: ${String(m.content ?? "").slice(0, 12000)}`).join("\n\n").slice(0, 120000);
+    }
+    const draft = body.draft && (body.draft.subject || body.draft.body) ? `CURRENT DRAFT\nSubject: ${String(body.draft.subject ?? "").slice(0, 300)}\n${String(body.draft.body ?? "").slice(0, 30000)}` : "";
+    const ask = String(body.instruction ?? "").slice(0, 4000).trim();
+    const lang = String(body.language ?? "").slice(0, 40).trim();
+    const sign = `${org?.rcic_name ?? ""}\nRegulated Canadian Immigration Consultant\n${org?.business_name ?? ""}`.trim();
+    const schema = { type: "object", additionalProperties: false, required: ["subject", "body", "notes"], properties: {
+      subject: { type: "string", description: "Email subject, short" },
+      body: { type: "string", description: "The full letter as plain text (no Markdown symbols), ready to send" },
+      notes: { type: "string", description: "One to three short lines for the RCIC only: anything to check before sending (facts you were unsure of, dates to confirm). Empty if none." } } };
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: 16000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        thinking: { type: "adaptive" }, output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        system: `You draft the assessment summary letter that a Regulated Canadian Immigration Consultant (RCIC) sends to a client by email after
+assessing their case. The RCIC reviews and edits it before sending.
+Write to the client in warm, clear, plain English (Grade 6-8 reading level; many clients speak English as a second language), short paragraphs,
+simple headings in plain text (e.g. "What we discussed"), and "-" bullets where lists help. No Markdown symbols such as ** or #.
+Cover, in this order and only where the file supports it: a greeting with the client's first name ("Dear ${cf.first},"); what we looked at and the
+client's goal; our assessment of their situation; the recommended option and why; other options considered and why they are not recommended now;
+risks or weak points and how we plan to address them; important dates and deadlines; next steps (for the client and for us); documents and
+information we need from them; fees only if they are written in the file; an invitation to ask questions.
+Rules: use only facts in the client file and the RCIC's assessment; follow the direction the RCIC decided; never invent dates, fees, processing times or
+promises; never guarantee an outcome (decisions are made by IRCC); say "we will confirm" where something is still open. Do not mention the AI or the
+internal assessment conversation. Never use placeholders such as [date]; leave out what you don't know and mention it in "notes".
+End with "Warm regards," then:
+${sign}
+${lang && !/^english$/i.test(lang) ? `Write the whole letter in ${lang} (natural, respectful), keeping names, dates, amounts and IRCC terms exact; write "notes" in English.` : ""}`,
+        messages: [{ role: "user", content: `${cf.file}\n\n${conv || "(No Assess case conversation was chosen: base the summary on the file.)"}\n\n${draft}\n\n${ask ? `THE RCIC ASKS: ${ask}` : draft ? "Improve this draft." : "Draft the summary letter."}` }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not draft the summary. Try again."); }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    if ((msg as any).stop_reason === "refusal") return json(req, { error: "The AI declined to draft this. Try again with different wording." }, 502);
+    try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
+    catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
   }
 
   // Small owner-only helpers: translate a client message, a case risk check, and questions about the practice's numbers.
