@@ -152,7 +152,7 @@ export async function moneyInCheck({ contactId, amount, method, reference, date,
 }
 
 // ── Receive payment ──
-export async function receivePayment(contactId) {
+export async function receivePayment(contactId, { method = null } = {}) {
   const [contacts, accs] = await Promise.all([contactsList(), accounts()]);
   const m = modal({
     title: 'Receive payment', wide: true,
@@ -200,6 +200,7 @@ export async function receivePayment(contactId) {
   }
   el.querySelector('#pc').onchange = loadOpen;
   el.querySelector('#pm').onchange = (e) => { el.querySelector('#depWrap').style.visibility = e.target.value === 'trust' ? 'hidden' : 'visible'; };
+  if (method) { el.querySelector('#pm').value = method; el.querySelector('#pm').onchange({ target: el.querySelector('#pm') }); }
   loadOpen();
 }
 

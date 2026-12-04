@@ -229,26 +229,45 @@ export async function render(el, [id], { setTitle }) {
     openTab: (k) => { if (!tabs.querySelector(`[data-k="${k}"]`)) return; tab = k; sessionStorage.setItem('gi_contact_tab', tab); fitTabs(false); showTab(); tabs.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } })).catch((e) => console.warn('journey', e));
 
   // ── File stages: one file divided into Stage 1, 2, … by dates ──
-  let stages = [], view = sessionStorage.getItem(`gi_stage_${id}`) || 'all';
+  let stages = [], view = sessionStorage.getItem(`gi_stage_${id}`), money3 = { iv: [], tr: [] };
   const day = (d) => (d ? String(d).length === 10 ? d : new Date(d).toLocaleDateString('en-CA') : '');
   const addDay = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('en-CA'); };
   const win = () => { const st = stages.find((x) => String(x.number) === view); return st ? { from: st.number === 1 ? '' : st.started_on, to: st.closed_on || '' } : null; };
   const inWin = (d) => { const w = win(); if (!w) return true; const x = day(d); return (!w.from || x >= w.from) && (!w.to || x <= w.to); };
-  const stageNote = () => { const w = win(); const st = stages.find((x) => String(x.number) === view); return w ? `<div class="alert info" style="margin-bottom:10px">${icon('layers')} Showing <b>Stage ${st.number}${st.name ? `: ${esc(st.name)}` : ''}</b> only (${w.from ? fmtDate(w.from) : 'from the start'} – ${w.to ? fmtDate(w.to) : 'now'}). <a href="#" data-allst>Show all stages</a></div>` : ''; };
+  const stageNote = () => { const w = win(); const st = stages.find((x) => String(x.number) === view); if (!w) return '';
+    const what = st.closed_on ? `This stage is <b>closed</b>: this is its record.` : st.number > 1 ? `A <b>new stage</b>: the client’s basic information (What we know) carries over; agreements, billing, cases and activity start fresh.` : '';
+    return `<div class="alert info" style="margin-bottom:10px">${icon('layers')} <b>Stage ${st.number}${st.name ? `: ${esc(st.name)}` : ''}</b> (${w.from ? fmtDate(w.from) : 'from the start'} – ${w.to ? fmtDate(w.to) : 'now'}). ${what} <a href="#" data-allst>See the whole file</a></div>`; };
   async function drawStages() {
     const box = el.querySelector('#fstages'); if (!box) return;
-    const { data } = await db.from('file_stages').select('*').eq('contact_id', id).order('number');
-    stages = data || [];
-    if (!stages.some((x) => String(x.number) === view)) view = 'all';
+    const [{ data }, iv, tr] = await Promise.all([db.from('file_stages').select('*').eq('contact_id', id).order('number'),
+      fin ? db.from('invoices').select('issue_date, total, amount_paid, balance, status').eq('contact_id', id) : { data: [] },
+      fin ? db.from('trust_transactions').select('txn_date, type, amount').eq('contact_id', id) : { data: [] }]);
+    stages = data || []; money3 = { iv: iv.data || [], tr: tr.data || [] };
+    const first = view === null;
+    if (view === null || !stages.some((x) => String(x.number) === view)) view = stages.length ? String(stages[stages.length - 1].number) : 'all';
+    if (first && stages.length) showTab();
     const curSt = stages[stages.length - 1];
+    // each stage as its own card: dates, open or closed, and its money
+    const sums = (st) => {
+      const w = { from: st.number === 1 ? '' : st.started_on, to: st.closed_on || '' }, ok = (d) => (!w.from || day(d) >= w.from) && (!w.to || day(d) <= w.to);
+      const live = money3.iv.filter((i) => ok(i.issue_date) && i.status !== 'void' && i.status !== 'draft');
+      return { billed: live.reduce((a, i) => a + +i.total, 0), paid: live.reduce((a, i) => a + +(i.amount_paid || 0), 0),
+        trust: money3.tr.filter((t) => ok(t.txn_date)).reduce((a, t) => a + (t.type === 'deposit' ? +t.amount : -t.amount), 0) };
+    };
     box.innerHTML = `<div class="fs-bar">${icon('layers')}<b>File stages</b>
-      ${stages.length ? `<button data-st="all" class="${view === 'all' ? 'on' : ''}">All</button>${stages.map((x) => `<button data-st="${x.number}" class="${view === String(x.number) ? 'on' : ''}" title="${esc(x.note || '')}">Stage ${x.number}${x.name ? `: ${esc(x.name)}` : ''}<small>${fmtDate(x.number === 1 ? (x.started_on) : x.started_on)} – ${x.closed_on ? fmtDate(x.closed_on) : 'now'}</small></button>`).join('')}`
+      ${stages.length ? `<div class="fs-cards">${stages.map((x) => { const m3 = sums(x); return `<button data-st="${x.number}" class="fs-card ${view === String(x.number) ? 'on' : ''}" title="${esc(x.note || '')}">
+          <span class="fs-st ${x.closed_on ? 'cl' : 'op'}">${x.closed_on ? 'Closed' : 'Open'}</span><b>Stage ${x.number}</b><span class="fs-nm">${esc(x.name || (x.closed_on ? '' : 'Current stage'))}</span>
+          <small>${fmtDate(x.started_on)} – ${x.closed_on ? fmtDate(x.closed_on) : 'now'}</small>${fin ? `<small>Billed ${money(m3.billed)} · Paid ${money(m3.paid)}${m3.trust ? ` · Trust ${money(m3.trust)}` : ''}</small>` : ''}</button>`; }).join('')}
+          <button data-st="all" class="fs-card fs-all ${view === 'all' ? 'on' : ''}"><b>Whole file</b><small>All stages together</small></button></div>`
         : '<span class="dk-muted">Stage 1 (the whole file so far)</span>'}
       <div style="flex:1"></div>
       ${edit ? `<button class="btn btn-sm" data-close>${icon('check')} Close stage ${curSt ? curSt.number : 1} and open stage ${curSt ? curSt.number + 1 : 2}</button>${stages.length ? `<button class="btn btn-ghost btn-sm" data-edst title="Rename stages or change dates">${icon('edit')}</button>` : ''}` : ''}</div>
       <style>.fs-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 10px;padding:8px 12px;border:1px solid #E4DAC6;border-radius:12px;background:#FFFCF4;font-size:13px}.fs-bar>svg{width:15px;height:15px;color:#C9A24A}
       .fs-bar button[data-st]{border:1px solid #E4DAC6;background:#fff;border-radius:999px;padding:3px 12px;font:inherit;font-size:12.5px;font-weight:700;color:#0B2A5C;cursor:pointer}.fs-bar button[data-st] small{font-weight:500;color:#98A2B3;margin-left:6px}
-      .fs-bar button[data-st].on{background:#0B2A5C;color:#fff;border-color:#0B2A5C}.fs-bar button[data-st].on small{color:#E9D8AE}</style>`;
+      .fs-bar button[data-st].on{background:#0B2A5C;color:#fff;border-color:#0B2A5C}.fs-bar button[data-st].on small{color:#E9D8AE}
+      .fs-cards{display:flex;gap:8px;flex-wrap:wrap;width:100%;order:5}.fs-bar button.fs-card{border-radius:12px;padding:10px 14px;text-align:left;display:flex;flex-direction:column;gap:2px;min-width:190px;position:relative}
+      .fs-card b{font-size:15px}.fs-card .fs-nm{font-weight:600;font-size:12.5px}.fs-card small{margin:0 !important}.fs-card .fs-st{position:absolute;top:8px;right:10px;font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:1px 7px}
+      .fs-st.op{background:#ECFDF3;color:#067647}.fs-st.cl{background:#F2F4F7;color:#475467}.fs-card.fs-all{min-width:130px;justify-content:center}</style>`;
   }
   el.querySelector('#fstages')?.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -277,7 +296,30 @@ export async function render(el, [id], { setTitle }) {
         await db.from('notes').insert({ contact_id: id, author_id: state.profile.id, body: `Stage ${n}${n1 ? ` (${n1})` : ''} closed on ${d}; stage ${n + 1}${n2 ? ` (${n2})` : ''} opened.${note ? ` ${note}` : ''}` });
         view = String(n + 1); sessionStorage.setItem(`gi_stage_${id}`, view);
         toast(`Stage ${n} closed. Stage ${n + 1} is open.`); await drawStages(); showTab();
+        trustCheck(n, d);
       } }] });
+  }
+  /** Stage closed with money still in trust: move the earned fees to operating now, or get a reminder. */
+  async function trustCheck(n, closedOn) {
+    if (!fin) return;
+    const tb = Number(await rpc('trust_balance', { p_contact: id }).catch(() => 0));
+    if (!(tb > 0)) return;
+    const inThree = addDay(new Date().toLocaleDateString('en-CA'), 3), mg = can('finance.manage');
+    modal({ title: `Stage ${n} closed: ${money(tb)} is still in trust`, body: `<p style="margin-top:0">Fees earned in stage ${n} should be moved from the trust account to the operating account. Unearned money stays in trust (or is refunded).</p>
+        <ol style="margin:0 0 12px;padding-left:20px;font-size:14px"><li>Make sure there is an invoice for the stage ${n} work (Billing → New invoice).</li><li>Receive payment → <b>Transfer from client’s trust funds</b> against that invoice. The books record the move from trust to operating.</li><li>Transfer the money between the bank accounts the same day.</li></ol>
+        <div class="field"><label>Or remind me on</label><input class="input" type="date" id="rmD" value="${inThree}"></div>`,
+      actions: [{ label: 'Not now' }, { label: 'Remind me', onClick: async (m) => {
+          const due = m.querySelector('#rmD').value || inThree;
+          const { error: er } = await db.from('tasks').insert({ contact_id: id, title: `Move stage ${n} earned fees from trust to operating (${money(tb)} in trust)`, due_date: due, priority: 'high',
+            assigned_to: state.profile.id, created_by: state.profile.id, link: `#/contacts/${id}`, auto_key: `trust:stage:${id}:${n}`,
+            details: `Stage ${n} of ${c.full_name}'s file closed on ${closedOn}. Invoice the stage ${n} work if not done, then Receive payment → Transfer from client's trust funds, and move the money between the bank accounts. This task closes itself when the trust payment is recorded.` });
+          if (er) throw er;
+          toast(`Reminder set for ${fmtDate(due)}`);
+        } },
+        ...(mg ? [{ label: 'Bill and move now', cls: 'btn-primary', onClick: async () => {
+          const { count } = await db.from('invoices').select('id', { count: 'exact', head: true }).eq('contact_id', id).in('status', ['open', 'partial']);
+          if (count) receivePayment(id, { method: 'trust' }); else { toast('First make the invoice for the stage work, then choose Receive payment → Transfer from trust.'); newInvoice(id); }
+        } }] : [])] });
   }
   function editStages() {
     modal({ title: 'File stages', wide: true, body: `<p class="dk-muted" style="margin-top:0">Rename a stage or change its dates. A stage ends on its close date; the next one starts the day after.</p>
