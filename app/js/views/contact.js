@@ -229,30 +229,35 @@ export async function render(el, [id], { setTitle }) {
     openTab: (k) => { if (!tabs.querySelector(`[data-k="${k}"]`)) return; tab = k; sessionStorage.setItem('gi_contact_tab', tab); fitTabs(false); showTab(); tabs.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } })).catch((e) => console.warn('journey', e));
 
   // ── File stages: one file divided into Stage 1, 2, … by dates ──
-  let stages = [], view = sessionStorage.getItem(`gi_stage_${id}`), money3 = { iv: [], tr: [] };
+  let stages = [], view = sessionStorage.getItem(`gi_stage_${id}`), money3 = { iv: [], tr: [] }, smap = new Map();
   const day = (d) => (d ? String(d).length === 10 ? d : new Date(d).toLocaleDateString('en-CA') : '');
   const addDay = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toLocaleDateString('en-CA'); };
   const win = () => { const st = stages.find((x) => String(x.number) === view); return st ? { from: st.number === 1 ? '' : st.started_on, to: st.closed_on || '' } : null; };
   const inWin = (d) => { const w = win(); if (!w) return true; const x = day(d); return (!w.from || x >= w.from) && (!w.to || x <= w.to); };
+  // the stage a money record belongs to: the one the RCIC chose (Sort money into stages), else the one its date falls in
+  const stageByDate = (d) => { const x = day(d); const st = stages.find((s2) => (s2.number === 1 || x >= s2.started_on) && (!s2.closed_on || x <= s2.closed_on)); return st ? st.number : (stages[stages.length - 1]?.number || 1); };
+  const stageOfM = (kind, row, d) => smap.get(`${kind}:${row.id}`) || stageByDate(d);
+  const inStageM = (kind, row, d) => (!stages.length || view === 'all' || !stages.some((x) => String(x.number) === view) ? true : stageOfM(kind, row, d) === +view);
   const stageNote = () => { const w = win(); const st = stages.find((x) => String(x.number) === view); if (!w) return '';
     const what = st.closed_on ? `This stage is <b>closed</b>: this is its record.` : st.number > 1 ? `A <b>new stage</b>: the client’s basic information (What we know) carries over; agreements, billing, cases and activity start fresh.` : '';
     return `<div class="alert info" style="margin-bottom:10px">${icon('layers')} <b>Stage ${st.number}${st.name ? `: ${esc(st.name)}` : ''}</b> (${w.from ? fmtDate(w.from) : 'from the start'} – ${w.to ? fmtDate(w.to) : 'now'}). ${what} <a href="#" data-allst>See the whole file</a></div>`; };
   async function drawStages() {
     const box = el.querySelector('#fstages'); if (!box) return;
-    const [{ data }, iv, tr] = await Promise.all([db.from('file_stages').select('*').eq('contact_id', id).order('number'),
-      fin ? db.from('invoices').select('issue_date, total, amount_paid, balance, status').eq('contact_id', id) : { data: [] },
-      fin ? db.from('trust_transactions').select('txn_date, type, amount').eq('contact_id', id) : { data: [] }]);
+    const [{ data }, iv, tr, sm] = await Promise.all([db.from('file_stages').select('*').eq('contact_id', id).order('number'),
+      fin ? db.from('invoices').select('id, issue_date, total, amount_paid, balance, status').eq('contact_id', id) : { data: [] },
+      fin ? db.from('trust_transactions').select('id, txn_date, type, amount').eq('contact_id', id) : { data: [] },
+      fin ? db.from('stage_money').select('kind, row_id, stage_no').eq('contact_id', id) : { data: [] }]);
     stages = data || []; money3 = { iv: iv.data || [], tr: tr.data || [] };
+    smap = new Map((sm.data || []).map((x) => [`${x.kind}:${x.row_id}`, x.stage_no]));
     const first = view === null;
     if (view === null || !stages.some((x) => String(x.number) === view)) view = stages.length ? String(stages[stages.length - 1].number) : 'all';
     if (first && stages.length) showTab();
     const curSt = stages[stages.length - 1];
     // each stage as its own card: dates, open or closed, and its money
     const sums = (st) => {
-      const w = { from: st.number === 1 ? '' : st.started_on, to: st.closed_on || '' }, ok = (d) => (!w.from || day(d) >= w.from) && (!w.to || day(d) <= w.to);
-      const live = money3.iv.filter((i) => ok(i.issue_date) && i.status !== 'void' && i.status !== 'draft');
+      const live = money3.iv.filter((i) => stageOfM('invoice', i, i.issue_date) === st.number && i.status !== 'void' && i.status !== 'draft');
       return { billed: live.reduce((a, i) => a + +i.total, 0), paid: live.reduce((a, i) => a + +(i.amount_paid || 0), 0),
-        trust: money3.tr.filter((t) => ok(t.txn_date)).reduce((a, t) => a + (t.type === 'deposit' ? +t.amount : -t.amount), 0) };
+        trust: money3.tr.filter((t) => stageOfM('trust', t, t.txn_date) === st.number).reduce((a, t) => a + (t.type === 'deposit' ? +t.amount : -t.amount), 0) };
     };
     box.innerHTML = `<div class="fs-bar">${icon('layers')}<b>File stages</b>
       ${stages.length ? `<div class="fs-cards">${stages.map((x) => { const m3 = sums(x); return `<button data-st="${x.number}" class="fs-card ${view === String(x.number) ? 'on' : ''}" title="${esc(x.note || '')}">
@@ -261,6 +266,7 @@ export async function render(el, [id], { setTitle }) {
           <button data-st="all" class="fs-card fs-all ${view === 'all' ? 'on' : ''}"><b>Whole file</b><small>All stages together</small></button></div>`
         : '<span class="dk-muted">Stage 1 (the whole file so far)</span>'}
       <div style="flex:1"></div>
+      ${fin && can('finance.manage') && stages.length > 1 ? `<button class="btn btn-sm" data-sortm title="Choose which stage each payment, trust deposit and invoice belongs to">${icon('dollar')} Sort money into stages</button>` : ''}
       ${edit ? `<button class="btn btn-sm" data-close>${icon('check')} Close stage ${curSt ? curSt.number : 1} and open stage ${curSt ? curSt.number + 1 : 2}</button>${stages.length ? `<button class="btn btn-ghost btn-sm" data-edst title="Rename stages or change dates">${icon('edit')}</button>` : ''}` : ''}</div>
       <style>.fs-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 10px;padding:8px 12px;border:1px solid #E4DAC6;border-radius:12px;background:#FFFCF4;font-size:13px}.fs-bar>svg{width:15px;height:15px;color:#C9A24A}
       .fs-bar button[data-st]{border:1px solid #E4DAC6;background:#fff;border-radius:999px;padding:3px 12px;font:inherit;font-size:12.5px;font-weight:700;color:#0B2A5C;cursor:pointer}.fs-bar button[data-st] small{font-weight:500;color:#98A2B3;margin-left:6px}
@@ -274,6 +280,7 @@ export async function render(el, [id], { setTitle }) {
     if (b.dataset.st) { view = b.dataset.st; sessionStorage.setItem(`gi_stage_${id}`, view); drawStages(); return showTab(); }
     if (b.hasAttribute('data-close')) return closeStage();
     if (b.hasAttribute('data-edst')) return editStages();
+    if (b.hasAttribute('data-sortm')) return sortMoney();
   });
   el.addEventListener('click', (e) => { if (e.target.closest('[data-allst]')) { e.preventDefault(); view = 'all'; sessionStorage.setItem(`gi_stage_${id}`, view); drawStages(); showTab(); } });
   function closeStage() {
@@ -308,7 +315,7 @@ export async function render(el, [id], { setTitle }) {
     modal({ title: `Stage ${n} closed: ${money(tb)} is still in trust`, body: `<p style="margin-top:0">Fees earned in stage ${n} should be moved from the trust account to the operating account. Unearned money stays in trust (or is refunded).</p>
         <ol style="margin:0 0 12px;padding-left:20px;font-size:14px"><li>Make sure there is an invoice for the stage ${n} work (Billing → New invoice).</li><li>Receive payment → <b>Transfer from client’s trust funds</b> against that invoice. The books record the move from trust to operating.</li><li>Transfer the money between the bank accounts the same day.</li></ol>
         <div class="field"><label>Or remind me on</label><input class="input" type="date" id="rmD" value="${inThree}"></div>`,
-      actions: [{ label: 'Not now' }, { label: 'Remind me', onClick: async (m) => {
+      actions: [{ label: 'Not now' }, ...(stages.length > 1 && mg ? [{ label: 'Sort money into stages', onClick: () => { sortMoney(); } }] : []), { label: 'Remind me', onClick: async (m) => {
           const due = m.querySelector('#rmD').value || inThree;
           const { error: er } = await db.from('tasks').insert({ contact_id: id, title: `Move stage ${n} earned fees from trust to operating (${money(tb)} in trust)`, due_date: due, priority: 'high',
             assigned_to: state.profile.id, created_by: state.profile.id, link: `#/contacts/${id}`, auto_key: `trust:stage:${id}:${n}`,
@@ -320,6 +327,49 @@ export async function render(el, [id], { setTitle }) {
           const { count } = await db.from('invoices').select('id', { count: 'exact', head: true }).eq('contact_id', id).in('status', ['open', 'partial']);
           if (count) receivePayment(id, { method: 'trust' }); else { toast('First make the invoice for the stage work, then choose Receive payment → Transfer from trust.'); newInvoice(id); }
         } }] : [])] });
+  }
+  /** Which stage each trust deposit, payment and invoice belongs to. The owner can ask the AI, which asks back when unsure. */
+  async function sortMoney() {
+    const [{ data: tr }, { data: pay }, { data: inv }] = await Promise.all([
+      db.from('trust_transactions').select('id, txn_date, type, amount, memo').eq('contact_id', id).order('txn_date'),
+      db.from('payments').select('id, payment_date, amount, method, memo, voided').eq('contact_id', id).eq('voided', false).order('payment_date'),
+      db.from('invoices').select('id, number, issue_date, total, status').eq('contact_id', id).neq('status', 'void').order('issue_date')]);
+    const rows = [...(tr || []).map((t) => ({ kind: 'trust', id: t.id, d: t.txn_date, amt: t.amount, what: `Trust ${t.type === 'deposit' ? 'deposit' : t.type}`, memo: t.memo })),
+      ...(pay || []).map((x) => ({ kind: 'payment', id: x.id, d: x.payment_date, amt: x.amount, what: `Payment (${x.method || ''})`, memo: x.memo })),
+      ...(inv || []).map((x) => ({ kind: 'invoice', id: x.id, d: x.issue_date, amt: x.total, what: `Invoice ${x.number || ''} (${x.status})`, memo: '' }))].sort((a, b) => String(a.d).localeCompare(String(b.d)));
+    if (!rows.length) return toast('There is no money on this file yet.');
+    const owner = state.profile.role === 'owner';
+    let qs = [];
+    const opts = (cur) => stages.map((x) => `<option value="${x.number}" ${cur === x.number ? 'selected' : ''}>Stage ${x.number}${x.name ? `: ${esc(x.name)}` : ''}</option>`).join('');
+    const { el: m } = modal({ title: 'Sort money into stages', wide: true, body: `<p class="dk-muted" style="margin-top:0">Each record counts in the stage its date falls in, unless you choose another stage here (for example a retainer for stage 2 that came before stage 1 was closed). The money itself is not changed.</p>
+        <table class="t"><thead><tr><th>Date</th><th>Record</th><th style="text-align:right">Amount</th><th>Stage</th><th></th></tr></thead><tbody>${rows.map((r, i) => `<tr data-i="${i}"><td>${fmtDate(r.d)}</td><td>${esc(r.what)}${r.memo ? `<br><small class="dk-muted">${esc(r.memo)}</small>` : ''}</td>
+          <td style="text-align:right">${money(r.amt)}</td><td><select class="input" data-st style="min-width:190px">${opts(stageOfM(r.kind, r, r.d))}</select>${smap.has(`${r.kind}:${r.id}`) ? '' : '<br><small class="dk-muted">by date</small>'}</td><td data-why style="font-size:12.5px;max-width:260px"></td></tr>`).join('')}</tbody></table>
+        ${owner ? `<div class="sm-ai"><div id="smQs"></div><textarea class="input" id="smTxt" rows="2" placeholder="Optional: tell the AI what each payment was for, e.g. '$100 was the consultation; the two payments on Dec 3 are the retainer for the reconsideration letter'"></textarea>
+          <div class="row" style="gap:8px;margin-top:6px;align-items:center"><button class="btn btn-sm" id="smAi" type="button">${icon('sparkle')} Ask AI to sort them</button><span class="dk-muted" id="smState" style="font-size:12.5px"></span></div><div id="smSum" style="font-size:13px;margin-top:6px"></div></div>` : ''}
+        <style>.sm-ai{margin-top:12px;border:1px solid #E9D8AE;background:#FFFCF4;border-radius:12px;padding:10px 12px}.sm-q{margin-bottom:8px}.sm-q b{display:block;font-size:13px;margin-bottom:3px}.sm-unsure select{border-color:#E2B93B;background:#FFF6CC}</style>`,
+      actions: [{ label: 'Cancel' }, { label: 'Save', cls: 'btn-primary', onClick: async (mm) => {
+        const ups = rows.map((r, i) => ({ kind: r.kind, row_id: r.id, contact_id: id, stage_no: +mm.querySelector(`tr[data-i="${i}"] [data-st]`).value,
+          note: mm.querySelector(`tr[data-i="${i}"] [data-why]`).textContent.trim().slice(0, 500) || null }));
+        const { error: er } = await db.from('stage_money').upsert(ups, { onConflict: 'kind,row_id' }); if (er) throw er;
+        toast('Money sorted into stages'); await drawStages(); showTab();
+      } }] });
+    m.querySelector('#smAi')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget, stt = m.querySelector('#smState'), t0 = Date.now();
+      const answers = qs.map((q, i) => ({ q, a: m.querySelector(`[data-qa="${i}"]`)?.value.trim() || '' })).filter((x) => x.a);
+      b.disabled = true; const tick = setInterval(() => (stt.textContent = `Reading the file, agreements and payments… ${Math.round((Date.now() - t0) / 1000)} s`), 500);
+      try {
+        const r = await callFn('ai-intake', { mode: 'stage_money', contact_id: id, answers, text: m.querySelector('#smTxt').value.trim() });
+        for (const x of r.rows || []) {
+          const i = rows.findIndex((y) => y.kind === x.kind && y.id === x.id); if (i < 0) continue;
+          const tr2 = m.querySelector(`tr[data-i="${i}"]`); tr2.querySelector('[data-st]').value = String(x.stage);
+          tr2.classList.toggle('sm-unsure', !x.sure); tr2.querySelector('[data-why]').textContent = `${x.sure ? '' : 'Not sure: '}${x.why || ''}`;
+        }
+        qs = r.questions || [];
+        m.querySelector('#smQs').innerHTML = qs.length ? `<p style="margin:0 0 6px;font-size:13px"><b>The AI asks:</b> answer what you can, then press Ask AI again.</p>${qs.map((q, i) => `<div class="sm-q"><b>${esc(q)}</b><input class="input" data-qa="${i}" placeholder="Your answer"></div>`).join('')}` : '';
+        m.querySelector('#smSum').innerHTML = r.summary ? `${icon('check')} ${esc(r.summary)}` : '';
+        b.innerHTML = `${icon('sparkle')} ${qs.length ? 'Ask AI again with my answers' : 'Ask AI again'}`;
+      } catch (err) { fail(err); } finally { clearInterval(tick); stt.textContent = ''; b.disabled = false; }
+    });
   }
   function editStages() {
     modal({ title: 'File stages', wide: true, body: `<p class="dk-muted" style="margin-top:0">Rename a stage or change its dates. A stage ends on its close date; the next one starts the day after.</p>
@@ -432,7 +482,7 @@ export async function render(el, [id], { setTitle }) {
     const [{ data: iv0 }, { data: tr0 }] = await Promise.all([
       db.from('invoices').select('*').eq('contact_id', id).order('issue_date', { ascending: false }),
       db.from('trust_transactions').select('*').eq('contact_id', id).order('txn_date', { ascending: false })]);
-    const iv = (iv0 || []).filter((i) => inWin(i.issue_date)), tr = (tr0 || []).filter((t) => inWin(t.txn_date));
+    const iv = (iv0 || []).filter((i) => inStageM('invoice', i, i.issue_date)), tr = (tr0 || []).filter((t) => inStageM('trust', t, t.txn_date));
     const mg = can('finance.manage');
     // totals for the stage shown (or the whole file)
     const live = iv.filter((i) => i.status !== 'void' && i.status !== 'draft');

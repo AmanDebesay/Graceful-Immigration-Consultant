@@ -560,6 +560,66 @@ ${file}`;
     return new Response(stream, { headers });
   }
 
+  // Money into file stages (owner only): for each trust deposit, payment and invoice, which stage it belongs to, from
+  // when it came, what it says, the agreements, and what work was done. Asks the RCIC when it isn't sure. Nothing is saved
+  // here. Returns { rows: [{ ref, stage, sure, why }], questions, summary }.
+  if (body.mode === "stage_money") {
+    const cid = String(body.contact_id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(cid)) return json(req, { error: "Open a client first." }, 400);
+    const cf = await clientFile(admin, cid);
+    if (!cf) return json(req, { error: "This client could not be found." }, 404);
+    const [{ data: st }, { data: tr }, { data: pay }, { data: inv }, { data: et }, { data: sm }] = await Promise.all([
+      admin.from("file_stages").select("number, name, started_on, closed_on, note").eq("contact_id", cid).order("number"),
+      admin.from("trust_transactions").select("id, txn_date, type, amount, method, memo, reference").eq("contact_id", cid).order("txn_date"),
+      admin.from("payments").select("id, payment_date, amount, method, memo, voided, moved_from_trust").eq("contact_id", cid).order("payment_date"),
+      admin.from("invoices").select("id, number, issue_date, status, total, notes, invoice_lines(description, amount)").eq("contact_id", cid).neq("status", "void").order("issue_date"),
+      admin.from("etransfers").select("received_at, amount, message, account_last4").eq("contact_id", cid).order("received_at"),
+      admin.from("stage_money").select("kind, row_id, stage_no, note").eq("contact_id", cid),
+    ]);
+    if (!st?.length) return json(req, { error: "This file has no stages yet." }, 400);
+    const set = new Map((sm ?? []).map((x: any) => [`${x.kind}:${x.row_id}`, x]));
+    const rows: { ref: string; kind: string; id: string; text: string }[] = [];
+    const cur = (k: string, i: string) => { const x: any = set.get(`${k}:${i}`); return x ? ` [set by the RCIC: stage ${x.stage_no}${x.note ? `, ${x.note}` : ""}]` : ""; };
+    for (const t of tr ?? []) rows.push({ ref: `r${rows.length + 1}`, kind: "trust", id: t.id, text: `Trust ${t.type} ${t.txn_date} $${t.amount} ${t.method || ""} ${t.memo || ""}${cur("trust", t.id)}` });
+    for (const x of pay ?? []) if (!x.voided) rows.push({ ref: `r${rows.length + 1}`, kind: "payment", id: x.id, text: `Payment ${x.payment_date} $${x.amount} ${x.method || ""}${x.moved_from_trust ? " (moved from trust)" : ""} ${x.memo || ""}${cur("payment", x.id)}` });
+    for (const x of inv ?? []) rows.push({ ref: `r${rows.length + 1}`, kind: "invoice", id: x.id, text: `Invoice ${x.number || ""} ${x.issue_date} ${x.status} $${x.total}: ${(x.invoice_lines ?? []).map((l: any) => `${l.description} $${l.amount}`).join("; ")} ${x.notes || ""}${cur("invoice", x.id)}` });
+    if (!rows.length) return json(req, { error: "There is no money on this file yet." }, 400);
+    const answers = (Array.isArray(body.answers) ? body.answers : []).slice(0, 20).map((a: any) => `Q: ${String(a?.q ?? "").slice(0, 500)}\nA: ${String(a?.a ?? "").slice(0, 2000)}`).join("\n");
+    const extra = String(body.text ?? "").slice(0, 4000).trim();
+    const user = `${cf.file}\n\nFILE STAGES\n${st.map((x: any) => `Stage ${x.number}${x.name ? ` (${x.name})` : ""}: ${x.started_on} to ${x.closed_on || "now (open)"}${x.note ? ` | ${x.note}` : ""}`).join("\n")}`
+      + `\n\nE-TRANSFER EMAILS\n${(et ?? []).map((x: any) => `- ${String(x.received_at).slice(0, 16)} $${x.amount} to account ending ${x.account_last4 || "?"}${x.message ? `: "${String(x.message).slice(0, 300)}"` : ""}`).join("\n") || "none"}`
+      + `\n\nMONEY RECORDS\n${rows.map((r) => `${r.ref}: ${r.text}`).join("\n")}`
+      + `${answers ? `\n\nTHE RCIC ANSWERED\n${answers}` : ""}${extra ? `\n\nTHE RCIC SAYS: ${extra}` : ""}\n\nSay which stage each money record belongs to.`;
+    const schema = { type: "object", additionalProperties: false, required: ["summary", "rows", "questions"], properties: {
+      summary: { type: "string", description: "One or two sentences for the RCIC: what each stage was paid, and what is still earned but in trust" },
+      rows: { type: "array", items: { type: "object", additionalProperties: false, required: ["ref", "stage", "sure", "why"], properties: {
+        ref: { type: "string", description: "The record's ref (r1, r2…)" }, stage: { type: "integer", description: "Stage number" },
+        sure: { type: "boolean", description: "false when the sources don't settle it" }, why: { type: "string", description: "Short reason, e.g. 'Matches the $100 consultation fee, paid before the consultation'" } } } },
+      questions: { type: "array", items: { type: "string" }, description: "Short questions for the RCIC about the records you are not sure of (at most 5); empty when everything is clear" } } };
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: 6000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        system: `You help a Canadian immigration consultant (RCIC) sort a client's money into the file's stages (stage 1, stage 2…), each a
+separate piece of work with its own agreement and fees. For every money record decide the stage it pays for. Use: the date it came compared with the
+stage dates (money often arrives before the next stage formally opens, as a retainer for it), the amount compared with the fees in the agreements and
+invoices, the memo and e-Transfer message, and what work was done when (activity, notes, agreements). A retainer for the next service belongs to the
+next stage even if it came before the previous stage was closed. Where a record was already set by the RCIC, keep it unless the RCIC's answers say
+otherwise. When the sources don't settle a record, give your best guess with sure=false and ask a short, specific question (amount, date, service).
+Never invent fees or services. Canadian English.`,
+        messages: [{ role: "user", content: user }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not sort the money. Try again."); }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    try {
+      const out = JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "");
+      const byRef = new Map(rows.map((r) => [r.ref, r])), max = Math.max(...st.map((x: any) => x.number));
+      out.rows = (out.rows ?? []).filter((x: any) => byRef.has(x.ref) && x.stage >= 1 && x.stage <= max).map((x: any) => ({ ...x, kind: byRef.get(x.ref)!.kind, id: byRef.get(x.ref)!.id }));
+      return json(req, out);
+    } catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+  }
+
   // IMM 5670 (G5 sponsorship undertaking and settlement plan), owner only: proposes the form's answers from the client
   // file, the people joined to it, and the documents and text the RCIC adds. Nothing is saved here: the RCIC reviews the
   // answers on the form page. Returns { values, summary, missing }.
