@@ -23,6 +23,8 @@ export async function render(el, [id], { setTitle }) {
     ['cases', 'Cases', 'briefcase'], ['file', 'File', 'folder'], ['forms', 'Forms', 'note'], ...(can('documents.view') ? [['documents', 'Documents', 'file']] : []),
     ...(can('letters.view') ? [['letters', 'Letters', 'mail']] : []), ['deadlines', 'Deadlines<br>& IRCC', 'calendar'], null,
     ['emails', 'Emails', 'mail'], ['tasks', 'Tasks', 'checksq'], ['portal', 'Portal', 'monitor'], ['deals', 'Deals', 'handshake']];
+  // Always shown; the rest appear when this client's service needs them or they have records, or under More
+  const CORE = ['activity', 'known', 'agreements', 'billing', 'documents', 'emails'];
   const kv = (ic, k, v) => `<div class="cx-kv">${icon(ic)}<span>${k}</span><b>${v}</b></div>`;
   const tile = (ic, label, val, red) => `<div class="cx-tile">${icon(ic)}<div><small>${label}</small><b ${red ? 'style="color:var(--red)"' : ''}>${val}</b></div></div>`;
   el.innerHTML = `
@@ -50,17 +52,15 @@ export async function render(el, [id], { setTitle }) {
               ${STAGES.map(([k, l]) => `<option value="${k}" ${k === c.stage ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
             <div class="cx-field">${icon('user')}<div class="field"><label>Owner</label><select class="input" id="assign" ${edit ? '' : 'disabled'}>${staffOptions(c.assigned_to)}</select></div></div>
             ${kv('mail', 'Email', c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '—')}${kv('phone', 'Phone', esc(c.phone || '—'))}
-            ${kv('pin', 'Address', esc([c.address, c.city, c.province, c.postal_code, c.country].filter(Boolean).join(', ') || '—'))}${kv('calendar', 'Date of birth', fmtDate(c.date_of_birth))}
-            ${kv('idcard', 'Citizenship', esc(c.citizenship || '—'))}${kv('globe', 'Language', esc(c.language || '—'))}${kv('heart', 'Prefers', esc(c.contact_pref || '—'))}
-            ${kv('pin', 'Location', c.location === 'in' ? 'In Canada' : c.location === 'out' ? 'Outside Canada' : '—')}${kv('pulse', 'Status', esc(c.status_in_canada || '—'))}
-            ${kv('layers', 'Services', esc((c.services || []).map((k) => SERVICE_LABEL[k] || k).join(', ') || '—'))}
+            <a href="#" id="allDetails" style="display:block;margin-top:10px;font-size:13px;font-weight:600">${icon('idcard')} All details in What we know →</a>
           </div></div>
         <div class="cx-money">${tile('handshake', 'Open deals', money((openDeals || []).filter((d) => !['won', 'lost'].includes(d.stage)).reduce((s, d) => s + +d.value, 0)))}
           ${fin ? tile('file', 'Total billed', money(billed)) + tile('wallet', 'Balance owing', money(owing), owing > 0) + tile('shield', 'Held in trust', money(trust)) : ''}</div>
       </div>
       <div class="cx-main">
         <div id="journey"></div>
-        <div class="cx-tabs" id="tabs">${TABS.map((t) => (t ? `<button data-k="${t[0]}">${icon(t[2])}<span>${t[1]}</span></button>` : '<span class="cx-sep" aria-hidden="true"></span>')).join('')}</div>
+        <div class="cx-tabs" id="tabs">${TABS.filter(Boolean).map((t) => `<button data-k="${t[0]}" ${CORE.includes(t[0]) ? '' : 'class="opt" hidden'}>${icon(t[2])}<span>${t[1]}</span></button>`).join('')}
+          <button data-more class="cx-moreb" title="Show every tab">${icon('down')}<span>More</span></button></div>
         <div class="card-b" id="tabBody"></div>
       </div>
     </div></div>`;
@@ -111,6 +111,7 @@ export async function render(el, [id], { setTitle }) {
     const { data: companies } = await db.from('companies').select('id, name').order('name');
     modal({
       title: 'Edit contact', wide: true,
+      onOpen: (m) => import('../address.js').then(({ addressSearch }) => addressSearch(m.querySelector('#ad'), { city: m.querySelector('#ci2'), province: m.querySelector('#pv'), postal: m.querySelector('#pc'), country: m.querySelector('#cn') })),
       body: `<div class="row-2"><div class="field"><label>Full name</label><input class="input" id="n" value="${esc(c.full_name)}"></div>
         <div class="field"><label>Date of birth</label><input class="input" type="date" id="dob" value="${c.date_of_birth || ''}"></div></div>
         <div class="row-2"><div class="field"><label>Email</label><input class="input" id="e" value="${esc(c.email || '')}"></div>
@@ -156,14 +157,22 @@ export async function render(el, [id], { setTitle }) {
   const tabs = el.querySelector('#tabs'), body = el.querySelector('#tabBody');
   const documentsTab = async () => (await import('../files.js')).documentsPanel(body, { contactId: c.id });
   if (!tabs.querySelector(`[data-k="${tab}"]`)) tab = 'activity';
-  tabs.onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { tab = b.dataset.k; sessionStorage.setItem('gi_contact_tab', tab); showTab(); } };
+  const needed = new Set(CORE);
+  const fitTabs = (all) => tabs.querySelectorAll('button.opt').forEach((b) => (b.hidden = !(all || needed.has(b.dataset.k) || b.dataset.k === tab)));
+  fitTabs(false);
+  tabs.onclick = (e) => {
+    if (e.target.closest('[data-more]')) { const m = tabs.querySelector('[data-more]'), open = !m.classList.contains('on'); m.classList.toggle('on', open); m.querySelector('span').textContent = open ? 'Less' : 'More'; return fitTabs(open); }
+    const b = e.target.closest('[data-k]'); if (b) { tab = b.dataset.k; sessionStorage.setItem('gi_contact_tab', tab); showTab(); }
+  };
+  el.querySelector('#allDetails')?.addEventListener('click', (e) => { e.preventDefault(); tab = 'known'; sessionStorage.setItem('gi_contact_tab', tab); fitTabs(tabs.querySelector('[data-more]').classList.contains('on')); showTab(); });
   const rerender = () => render(el, [id], { setTitle });
   window.addEventListener('crm-changed', rerender, { once: true });
   window.addEventListener('books-changed', rerender, { once: true });
   showTab();
   // The client's journey above the tabs: click a step to open its tab.
   import('../journey.js').then(({ journeyBar }) => journeyBar(el.querySelector('#journey'), c, {
-    openTab: (k) => { if (!tabs.querySelector(`[data-k="${k}"]`)) return; tab = k; sessionStorage.setItem('gi_contact_tab', tab); showTab(); tabs.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } })).catch((e) => console.warn('journey', e));
+    onTabs: (set) => { set.forEach((k) => needed.add(k)); fitTabs(tabs.querySelector('[data-more]').classList.contains('on')); },
+    openTab: (k) => { if (!tabs.querySelector(`[data-k="${k}"]`)) return; tab = k; sessionStorage.setItem('gi_contact_tab', tab); fitTabs(false); showTab(); tabs.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } })).catch((e) => console.warn('journey', e));
 
   async function showTab() {
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === tab));

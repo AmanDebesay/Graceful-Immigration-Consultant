@@ -112,7 +112,9 @@ export async function render(el) {
   }
 
   const NC_F = [['full_name', 'Full name *'], ['email', 'Email'], ['phone', 'Phone'], ['date_of_birth', 'Date of birth', 'date'], ['citizenship', 'Citizenship'], ['language', 'Language'],
+    ['gender', 'Gender'], ['place_of_birth', 'Place of birth'], ['marital_status', 'Marital status'], ['passport_number', 'Passport no.'], ['passport_expiry', 'Passport expiry', 'date'],
     ['location', 'Where they are now'], ['status_in_canada', 'Status in Canada'], ['address', 'Address'], ['city', 'City'], ['province', 'Province / state'], ['postal_code', 'Postal code'], ['country', 'Country of residence']];
+  const NC_PROFILE = ['gender', 'place_of_birth', 'marital_status', 'passport_number', 'passport_expiry'];
   const NC_CASE = [['title', 'Case title'], ['uci', 'UCI'], ['ircc_file_number', 'Application no.'], ['visa_office', 'Visa office'], ['applicant_country', 'Applicant lives in'], ['submitted_on', 'Submitted on', 'date']];
   const AGR = { consultation: 'Consultation agreement', retainer: 'Retainer agreement', limited_scope: 'Limited-scope agreement', doc_review: 'Document review agreement', monitoring: 'Monitoring plan',
     amendment: 'Amendment', non_engagement: 'Non-engagement letter', termination: 'Closing letter', payer: 'Third-party payer agreement', conflict: 'Conflict consent', consent_share: 'Consent to share information' };
@@ -155,6 +157,9 @@ export async function render(el) {
     $('#ncGo').onclick = async (e) => {
       const btn = e.currentTarget, me = state.profile.id, done = []; let ct = null;
       const row = Object.fromEntries(NC_F.map(([key]) => [key, val('contact', key) || null]));
+      // facts with no column of their own go into the profile shown on What we know
+      const profile = Object.fromEntries(NC_PROFILE.map((k) => [k, row[k]]).filter(([, x]) => x)); NC_PROFILE.forEach((k) => delete row[k]);
+      if ((r.others || []).length) profile.people = r.others.join('\n');
       if (!row.full_name) return fail(new Error('Enter the client’s full name.'));
       row.email = row.email?.toLowerCase() || null;
       const withCase = $('#ncCase').checked, kc = Object.fromEntries([['application_type'], ...NC_CASE, ['description']].map(([key]) => [key, val('case', key) || null]));
@@ -166,7 +171,7 @@ export async function render(el) {
       }
       btn.disabled = true; btn.innerHTML = '<span class="spin" style="width:16px;height:16px;border-width:2px;margin:0"></span> Creating…';
       try {
-        const { data: made, error } = await db.from('contacts').insert({ ...row, source: val('contact', 'source') || 'other', stage: 'new', assigned_to: me, created_by: me }).select('id, full_name, email, phone').single();
+        const { data: made, error } = await db.from('contacts').insert({ ...row, profile, source: val('contact', 'source') || 'other', stage: 'new', assigned_to: me, created_by: me }).select('id, full_name, email, phone').single();
         if (error) throw new Error(error.code === '23505' ? 'A client with this email already exists. Open that client and use Propose actions instead.' : error.message);
         ct = made;
         done.push('Client profile');

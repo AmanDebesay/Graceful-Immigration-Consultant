@@ -81,6 +81,15 @@ const STEPS = [
     },
     act: can('letters.edit') && ['New submission letter', async (c) => (await import('./views/letters.js')).newLetter({ contactId: c.id })],
     reasons: ['Not needed for this application', 'Written outside the hub'] },
+  { k: 'request', label: 'Request sent to IRCC', tab: 'deadlines', manual: true,
+    reasons: ['Not needed for this request', 'Client sent it themselves'] },
+  { k: 'delivered', label: 'Result sent to client', tab: 'activity', manual: true,
+    reasons: ['Given in person', 'Client cancelled the request'] },
+  { k: 'closing', label: 'Closing', tab: 'agreements',
+    state: (d) => { const g = d.agr.find((x) => x.type === 'termination' && ['sent', 'viewed', 'signed'].includes(x.status)); if (g) return { done: true, text: `Closing letter ${g.number || ''}`.trim() };
+      if (d.agr.some((x) => x.type === 'termination')) return { wait: true, text: 'Closing letter drafted' }; },
+    act: canDraftAgreements() && ['Write closing letter', async (c) => (await import('./views/agreements.js')).newAgreement({ contactId: c.id, type: 'termination' })],
+    reasons: ['Consultation only: no closing letter needed', 'Closed by email', 'Client ended the service'] },
   { k: 'submitted', label: 'Submitted to IRCC', tab: 'cases',
     state: (d) => { const k = d.cases.find((x) => SENT.includes(x.status)); if (k) return { done: true, text: `${k.case_number} submitted` }; },
     reasons: ['Client submitted it themselves', 'Client withdrew before submitting', 'Not an IRCC application'] },
@@ -92,6 +101,32 @@ const STEPS = [
     },
     reasons: ['File transferred to another representative', 'Client ended the service'] },
 ];
+
+// Service types: which steps a client's journey shows. Consultation agreement and advice are always required.
+export const PLANS = {
+  consult: { label: 'Consultation only', steps: ['intake', 'consult', 'advice', 'payment', 'closing'] },
+  status: { label: 'Status check / GCMS notes', steps: ['consult', 'advice', 'retainer', 'payment', 'request', 'delivered', 'closing'], names: { retainer: 'Limited-scope agreement' } },
+  full: { label: 'Full application', steps: ['intake', 'consult', 'advice', 'retainer', 'payment', 'case', 'docs', 'letter', 'submitted', 'decision'] },
+  refusal: { label: 'Refusal / reconsideration', steps: ['consult', 'advice', 'retainer', 'payment', 'docs', 'letter', 'submitted', 'decision'] },
+  review: { label: 'Document review', steps: ['consult', 'advice', 'retainer', 'payment', 'delivered', 'closing'], names: { retainer: 'Review agreement' } },
+};
+const REQUIRED = ['consult', 'advice'];
+// Tabs each step works in (the client page shows these; the rest go under More)
+const STEP_TABS = { intake: ['assessments'], advice: ['assessments'], consult: ['agreements'], retainer: ['agreements'], closing: ['agreements'], payment: ['billing'],
+  case: ['cases', 'file', 'deadlines'], docs: ['documents', 'forms'], letter: ['letters'], submitted: ['cases', 'deadlines'], decision: ['cases', 'deadlines'], request: ['deadlines'], delivered: [] };
+
+/** The client's service type, chosen or guessed from the records. */
+function planOf(c, d) {
+  const chosen = c.journey_plan?.type && PLANS[c.journey_plan.type];
+  let type = chosen ? c.journey_plan.type : null;
+  if (!type) {
+    const t = new Set(d.agr.map((x) => x.type));
+    type = t.has('limited_scope') ? 'status' : t.has('doc_review') ? 'review' : d.cases.length || t.has('retainer') ? 'full' : 'consult';
+  }
+  const add = chosen ? c.journey_plan.add || [] : [], remove = chosen ? c.journey_plan.remove || [] : [];
+  const on = new Set([...PLANS[type].steps, ...add, ...REQUIRED].filter((k) => !remove.includes(k) || REQUIRED.includes(k)));
+  return { type, guessed: !chosen, on, names: PLANS[type].names || {} };
+}
 
 const q = (p) => p.then((r) => r.data || []).catch(() => []);
 
@@ -145,7 +180,7 @@ function windowOf(d, from, to, current) {
 }
 
 /** Draws the journey for a client into box. openTab(k) switches the client page to that tab. view: which service to show. */
-export async function journeyBar(box, c, { openTab, view = null, data = null }) {
+export async function journeyBar(box, c, { openTab, onTabs, view = null, data = null }) {
   const all = data || await load(c.id);
   if (!box.isConnected) return;
   const svcs = servicesOf(all), last = svcs[svcs.length - 1];
@@ -158,10 +193,14 @@ export async function journeyBar(box, c, { openTab, view = null, data = null }) 
   const d = { ...windowOf(all, from, to, live), svcCount: svcs.length };
   const skips = Object.fromEntries(Object.entries(c.journey_skips || {}).filter(([, v]) => { const t = T(v.at); return isNaN(t) || (t >= from && t < to); }));
   const cw = { ...c, journey_skips: skips };
-  const steps = STEPS.filter((s) => !s.show || s.show()).map((s) => {
-    const st = s.state(d, cw) || {};
-    return { ...s, st: st.done ? 'done' : skips[s.k] ? 'skip' : st.wait ? 'wait' : 'todo', text: st.text || (skips[s.k] ? `Skipped: ${skips[s.k].reason}` : 'Not started') };
+  const plan = planOf(c, all);
+  const steps = STEPS.filter((s) => (!s.show || s.show()) && plan.on.has(s.k)).map((s) => {
+    const st = s.state?.(d, cw) || {}, sk = skips[s.k];
+    if (!st.done && sk?.done) return { ...s, label: plan.names[s.k] || s.label, st: 'done', text: `Done${sk.on ? ' ' + fmtDate(sk.on) : ''}${sk.note ? ' · ' + sk.note : ''}` };
+    return { ...s, label: plan.names[s.k] || s.label, st: st.done ? 'done' : sk ? 'skip' : st.wait ? 'wait' : 'todo', text: st.text || (sk ? `Skipped: ${sk.reason}` : 'Not started') };
   });
+  // tabs this client needs: the steps' tabs, plus any tab that already has records
+  onTabs?.(new Set([...[...plan.on].flatMap((k) => STEP_TABS[k] || []), ...(all.cases.length ? ['cases', 'deadlines'] : []), ...(all.letters.length ? ['letters'] : []), ...(all.intake.length || all.pa.length ? ['assessments'] : [])]));
   const next = steps.find((s) => s.st === 'todo' || s.st === 'wait');
   if (next && next.st === 'todo') next.st = 'next';
   const done = steps.filter((s) => s.st === 'done' || s.st === 'skip').length;
@@ -175,7 +214,9 @@ export async function journeyBar(box, c, { openTab, view = null, data = null }) 
   const banner = cur === 'next' ? `<div class="jr-ban">${icon('check')} <span><b>Service ${last.n} ended ${fmtDate(last.end.on)}</b> (${esc(last.end.reason)}). The steps below are for the client's next service: it opens when a new consultation or retainer agreement is signed.</span></div>`
     : sv?.end ? `<div class="jr-ban past">${icon('history')} <span>You are viewing <b>Service ${sv.n}</b> (${esc(sv.g.number)}), ended ${fmtDate(sv.end.on)}: ${esc(sv.end.reason)}. Only its own records are counted.</span></div>`
     : soon != null && soon <= 14 ? `<div class="jr-ban warn">${icon('clock')} <span>Service ${sv.n} (${esc(sv.g.number)}) ${soon < 0 ? 'has passed its end date' : `ends in ${soon} day${soon === 1 ? '' : 's'} (${fmtDate(sv.g.end_date)})`}. Finish the work, extend it with an amendment, or end the service and send the closing letter.</span></div>` : '';
-  box.innerHTML = `${CSS}<div class="jr">${chips}${banner}<div class="jr-h"><b>${icon('route')} Client journey</b><span class="jr-n">${done} of ${steps.length} steps</span><div class="grow"></div>
+  box.innerHTML = `${CSS}<div class="jr">${chips}${banner}<div class="jr-h"><b>${icon('route')} Client journey</b><span class="jr-n">${done} of ${steps.length} steps</span>
+      <button class="jr-plan" data-plan title="Choose the type of service and which steps this client needs">${esc(PLANS[plan.type].label)}${plan.guessed ? ' <small>(guessed)</small>' : ''} ${icon('down')}</button><div class="grow"></div>
+      ${next && next.manual && edit && !(sv?.end && cur !== 'next') ? `<button class="btn btn-sm btn-gold" data-done="${next.k}">${icon('check')} Mark “${esc(next.label)}” done</button>` : ''}
       ${sv?.end && cur !== 'next' ? '<span class="jr-next">This service has ended</span>' : next ? `<span class="jr-next">Next: <b>${esc(next.label)}</b></span>${next.act && next.st === 'next' ? `<button class="btn btn-sm btn-gold" data-act="${next.k}">${esc(next.act[0])}</button>` : `<button class="btn btn-sm" data-open="${next.k}">Open</button>`}
         ${next.k === 'payment' && edit ? '<button class="btn btn-sm" data-free>Free / pro bono</button>' : ''}
 ` : `<span class="jr-next ok">${icon('check')} Every step is done</span>`}
@@ -186,6 +227,9 @@ export async function journeyBar(box, c, { openTab, view = null, data = null }) 
   box.onclick = async (e) => {
     const v = e.target.closest('[data-view]');
     if (v) return journeyBar(box, c, { openTab, data: all, view: v.dataset.view === 'next' ? 'next' : +v.dataset.view });
+    if (e.target.closest('[data-plan]')) return edit ? choosePlan(c, plan) : null;
+    const dn = e.target.closest('[data-done]');
+    if (dn) return markDone(step(dn.dataset.done), c, again);
     if (e.target.closest('[data-end]')) return endService(c, sv, () => journeyBar(box, c, { openTab }));
     if (e.target.closest('[data-reopen]')) return reopenService(c, sv, () => journeyBar(box, c, { openTab }));
     if (e.target.closest('[data-free]')) return markFree(c, again);
@@ -193,7 +237,7 @@ export async function journeyBar(box, c, { openTab, view = null, data = null }) 
     try {
       if (a) return await step(a.dataset.act).act[1](c);
       if (sk) return skipStep(steps.filter((x) => x.st !== 'done' && x.st !== 'skip'), sk.dataset.skip, c, again);
-      if (o) { const s = step(o.dataset.open); if (s.st === 'skip' || (c.journey_skips || {})[s.k]?.free) return showSkip(s, c, again); openTab(s.tab); }
+      if (o) { const s = step(o.dataset.open); if (s.st === 'skip' || (c.journey_skips || {})[s.k]?.free || (c.journey_skips || {})[s.k]?.done) return showSkip(s, c, again); openTab(s.tab); }
     } catch (err) { fail(err); }
   };
   box.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('[data-open]')) e.target.click(); };
@@ -226,6 +270,40 @@ async function reopenService(c, sv, done) {
   toast(`Service ${sv.n} reopened`); done();
 }
 
+/** Service type and steps for this client. Consultation agreement and advice can't be removed. */
+function choosePlan(c, plan) {
+  const all = STEPS.filter((s) => !s.show || s.show());
+  modal({ title: 'Service type and steps',
+    body: `<p class="dk-muted" style="margin-top:0">Choose the type of service: the journey then shows only its steps. Tick or untick steps for this client. <b>Consultation agreement</b> and <b>Consultation &amp; advice</b> are always required.</p>
+      <div class="field"><label>Type of service</label><div id="pt">${Object.entries(PLANS).map(([k, p]) => `<label class="check"><input type="radio" name="pt" value="${k}" ${k === plan.type ? 'checked' : ''}><span><b>${esc(p.label)}</b> <small class="dk-muted">${p.steps.length} steps</small></span></label>`).join('')}</div></div>
+      <div class="field"><label>Steps for this client</label><div id="ps"></div></div>`,
+    onOpen: (m) => {
+      const draw = (on) => { m.querySelector('#ps').innerHTML = all.map((s) => `<label class="check"><input type="checkbox" value="${s.k}" ${on.has(s.k) || REQUIRED.includes(s.k) ? 'checked' : ''} ${REQUIRED.includes(s.k) ? 'disabled' : ''}><span>${esc(PLANS[m.querySelector('[name=pt]:checked').value].names?.[s.k] || s.label)}${REQUIRED.includes(s.k) ? ' <small class="dk-muted">(required)</small>' : ''}</span></label>`).join(''); };
+      draw(plan.on);
+      m.querySelector('#pt').onchange = () => draw(new Set(PLANS[m.querySelector('[name=pt]:checked').value].steps));
+    },
+    actions: [{ label: 'Cancel' }, { label: 'Save', cls: 'btn-primary', onClick: async (m) => {
+      const type = m.querySelector('[name=pt]:checked').value, base = new Set(PLANS[type].steps);
+      const on = new Set([...m.querySelectorAll('#ps input:checked')].map((x) => x.value));
+      const val = { type, add: [...on].filter((k) => !base.has(k)), remove: [...base].filter((k) => !on.has(k) && !REQUIRED.includes(k)) };
+      const { error } = await db.from('contacts').update({ journey_plan: val }).eq('id', c.id);
+      if (error) throw error;
+      c.journey_plan = val; toast(`Service type: ${PLANS[type].label}`);
+      window.dispatchEvent(new Event('crm-changed'));
+    } }] });
+}
+
+/** A step with no record of its own (request sent, result sent): mark it done with the date and a note. */
+function markDone(s, c, done) {
+  modal({ title: `Mark “${s.label}” done`,
+    body: `<div class="field"><label>Done on</label><input class="input" type="date" id="dd" value="${new Date().toLocaleDateString('en-CA')}"></div>
+      <div class="field"><label>Note <span class="dk-muted">(optional)</span></label><textarea class="input" id="dn" rows="3" placeholder="e.g. Webform sent to IRCC, confirmation no. …"></textarea></div>`,
+    actions: [{ label: 'Cancel' }, { label: 'Mark done', cls: 'btn-primary', onClick: async (m) => {
+      const on = m.querySelector('#dd').value, note = m.querySelector('#dn').value.trim();
+      await saveSkip(s, c, { done: true, reason: 'Done', on, note, by: state.profile.id, at: new Date().toISOString() }, `Client journey: “${s.label}” done${on ? ' ' + on : ''}${note ? `. ${note}` : ''}`, done);
+    } }] });
+}
+
 async function saveSkip(s, c, val, note, done) {
   const skips = { ...(c.journey_skips || {}) };
   if (val) skips[s.k] = val; else delete skips[s.k];
@@ -233,13 +311,13 @@ async function saveSkip(s, c, val, note, done) {
   if (error) throw error;
   c.journey_skips = skips;
   await db.from('activities').insert({ type: 'note', contact_id: c.id, author_id: state.profile.id, body: note });
-  toast(val ? (val.free ? 'Marked as no fee' : `“${s.label}” skipped`) : `“${s.label}” is back on the list`); done();
+  toast(val ? (val.free ? 'Marked as no fee' : val.done ? `“${s.label}” done` : `“${s.label}” skipped`) : `“${s.label}” is back on the list`); done();
 }
 
 /** A skipped step: why, by whom, and undo. */
 function showSkip(s, c, done) {
   const cur = c.journey_skips[s.k];
-  modal({ title: `${cur.free ? 'No fee' : 'Skipped'}: ${s.label}`, body: `<p><b>Reason:</b> ${esc(cur.reason)}</p>${cur.note ? `<p><b>Note:</b> ${esc(cur.note)}</p>` : ''}<p class="dk-muted">By ${esc(staffName(cur.by))} on ${fmtDate(cur.at)}.</p>`,
+  modal({ title: `${cur.free ? 'No fee' : cur.done ? 'Done' : 'Skipped'}: ${s.label}`, body: `<p><b>Reason:</b> ${esc(cur.reason)}</p>${cur.note ? `<p><b>Note:</b> ${esc(cur.note)}</p>` : ''}<p class="dk-muted">By ${esc(staffName(cur.by))} on ${fmtDate(cur.at)}.</p>`,
     actions: [{ label: 'Close' }, ...(can('crm.edit') ? [{ label: 'Undo skip', cls: 'btn-primary', onClick: () => saveSkip(s, c, null, `Client journey: “${s.label}” is no longer skipped.`, done) }] : [])] });
 }
 
@@ -292,6 +370,7 @@ const CSS = `<style>
 .jr-s.skip .jr-dot{background:#F2F4F7;border-color:#98A2B3;border-style:dashed;color:#475467}.jr-s.skip b{color:#667085}.jr-s.skip small{font-style:italic}
 .jr-s.wait .jr-dot{background:#FFF4D6;border-color:#E2AE45;color:#8A5A00}.jr-s.wait small{color:#B54708}
 .jr-s.next .jr-dot{background:linear-gradient(135deg,#F7D47F,#E2AE45);border-color:#B8861F;color:#3A2A05;box-shadow:0 0 0 4px rgba(226,174,69,.25)}.jr-s.next b{color:#0B2A5C}
+.jr-plan{border:1px solid #E4DAC6;background:#FFFCF4;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700;color:#0B2A5C;cursor:pointer;display:inline-flex;gap:4px;align-items:center}.jr-plan svg{width:12px;height:12px}.jr-plan small{font-weight:500;color:#98A2B3}
 .jr-svc{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .jr-chip{border:1px solid #E4DAC6;background:#fff;border-radius:999px;padding:5px 12px;font-size:12.5px;font-weight:700;color:#344054;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
 .jr-chip small{font-weight:500;color:#667085}.jr-chip.live{border-color:#12B76A}.jr-chip.ended{color:#667085}.jr-chip.new{border-style:dashed;color:#0B2A5C}.jr-chip svg{width:13px;height:13px}

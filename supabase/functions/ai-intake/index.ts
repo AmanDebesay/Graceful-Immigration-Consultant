@@ -183,11 +183,14 @@ Build the new client's profile from these.` });
     const str = (d = "") => ({ type: "string", description: d });
     const schema = { type: "object", additionalProperties: false, required: ["summary", "contact", "case", "deadlines", "documents", "note", "agreement", "todo", "others"], properties: {
       summary: S("Two or three sentences for the RCIC: who this is, what they need, and anything urgent (a deadline, an expiry, a refusal)"),
-      contact: { type: "object", additionalProperties: false, required: ["full_name", "email", "phone", "date_of_birth", "citizenship", "language", "address", "city", "province", "postal_code", "country", "location", "status_in_canada", "source"],
+      contact: { type: "object", additionalProperties: false, required: ["full_name", "email", "phone", "date_of_birth", "citizenship", "language", "address", "city", "province", "postal_code", "country", "location", "status_in_canada", "source", "gender", "place_of_birth", "marital_status", "passport_number", "passport_expiry"],
         properties: { full_name: str("Given names then family name, exactly as on the ID document"), email: str(), phone: str("As written, with country code when shown"), date_of_birth: str("YYYY-MM-DD or \"\""),
           citizenship: str("Country of citizenship"), language: str("Preferred language if stated, e.g. Tigrinya"), address: str("Street address"), city: str(), province: str("Province or state"), postal_code: str(), country: str("Country of residence"),
           location: str("Where the person is now, short, e.g. 'Lethbridge, AB' or 'Addis Ababa, Ethiopia'"), status_in_canada: str("e.g. Visitor, Work permit holder, Student, PR, Refugee claimant, Outside Canada; \"\" if unknown"),
-          source: { type: "string", enum: ["", "phone", "walk-in", "referral", "whatsapp", "social", "website", "email", "other"] } } },
+          source: { type: "string", enum: ["", "phone", "walk-in", "referral", "whatsapp", "social", "website", "email", "other"] },
+          gender: { type: "string", enum: ["", "Female", "Male", "Another gender"] }, place_of_birth: str("City, country of birth"),
+          marital_status: { type: "string", enum: ["", "Single", "Married", "Common-law", "Separated", "Divorced", "Widowed", "Annulled marriage"] },
+          passport_number: str("As on the passport"), passport_expiry: str("YYYY-MM-DD or \"\"") } },
       case: { type: "object", additionalProperties: false, required: ["needed", "application_type", "title", "uci", "ircc_file_number", "visa_office", "applicant_country", "status", "submitted_on", "description"],
         properties: { needed: { type: "boolean", description: "true when the documents show an application to prepare or one already with IRCC" },
           application_type: { type: "string", enum: ["", ...types], description: "Closest application type from the list" }, title: str("Short case title, e.g. 'Outland spousal sponsorship' or 'Status check: private refugee sponsorship'"),
