@@ -32,6 +32,12 @@ export async function render(el, _p, { setTitle } = {}) {
     </span><span id="otools"><div class="seg" id="ov">${[[1, 'Today'], [2, 'Yesterday + today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '12 months']].map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('')}</div></span>
     <div class="grow"></div>${editor ? `<button class="btn btn-primary" id="new">${icon('plus')} New content</button>` : ''}</div>${state.profile?.role === 'marketing' && !(() => { try { return localStorage.getItem('gi_mk_guide_' + state.profile.id); } catch { return false; } })() ? `<div class="pf-push" id="mkGuide" style="margin-bottom:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><span style="font-size:26px">👋</span><div style="flex:1;min-width:220px"><b style="font-size:15px">Welcome, ${esc((state.profile.full_name || '').split(' ')[0] || '')}! New here?</b><br>A short guide explains your dashboard: scripts, approvals, goals, questions and the posting rules.</div><a class="btn btn-gold" href="#/guide?role=marketing">Read: how your dashboard works</a><button class="btn btn-sm" id="mkGuideX">Hide</button></div>` : ''}<div id="mkPerf"></div><div id="body"><div class="loading"><div class="spin"></div></div></div>`;
   import('./goals.js').then((g) => g.perfStrip(el.querySelector('#mkPerf'))).catch(() => {});
+  // The marketing person's home page: the team's clocks and weather (Lethbridge, Toronto, UK, Germany, Asmara, Addis Ababa),
+  // her to-do list and notes, the same "My Desk" the rest of the team has on the dashboard.
+  if (state.profile?.role === 'marketing') {
+    const w = document.createElement('div'); w.className = 'dk-deskwrap'; w.style.marginBottom = '16px'; w.innerHTML = '<aside class="dk-desk"></aside>';
+    el.prepend(w); import('../desk.js').then((d) => d.mountDesk(w.firstChild)).catch((e) => console.warn('desk', e));
+  }
   el.querySelector('#mkGuideX')?.addEventListener('click', () => { try { localStorage.setItem('gi_mk_guide_' + state.profile.id, '1'); } catch { /* ignore */ } el.querySelector('#mkGuide').remove(); });
   el.querySelector('#f').onclick = (e) => { if (e.target.dataset.k) { filter = e.target.dataset.k; draw(); } };
   el.querySelector('#mt').onclick = (e) => { if (e.target.dataset.k) { tab = e.target.dataset.k; draw(); } };

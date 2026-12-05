@@ -3,6 +3,8 @@
 // The dashboard shows it as a formal document on the letterhead, makes the PDF (the same page you preview, so
 // Tigrinya, Amharic and Arabic text print correctly) and saves it, with any images and videos, in OneDrive:
 // Graceful Marketing / Video Scripts / <VS-number> <title>. Publishing gives her a task and adds it to the content plan.
+// The marketing person (marketing.edit) also writes her own scripts, edits and deletes them, and posts them for approval;
+// the owner or the office admin (marketing.approve) clicks Approve and she is notified (bell, pop-up, banner on the script).
 import { db, state, can, esc, icon, fmtDate, modal, confirmBox, toast, fail, callFn, rpc, timeAgo } from '../core.js';
 import { thread as dcThread, counts as dcCounts, badge as dcBadge } from '../discussion.js';
 
@@ -10,11 +12,12 @@ const TYPES = [['short', 'Short video (TikTok / Reels / Shorts)'], ['reel', 'Ree
 const TYPE = Object.fromEntries(TYPES);
 const PLATFORMS = ['TikTok', 'Instagram', 'Facebook', 'YouTube', 'WhatsApp status', 'LinkedIn'];
 const LANGS = ['English', 'Tigrinya', 'Amharic', 'Arabic', 'English + Tigrinya', 'English + Amharic'];
-const ST = { draft: ['Draft', 'b-gold'], ready: ['With marketing', 'b-navy'], filming: ['Filming', 'b-blue'], editing: ['Editing', 'b-blue'], done: ['Done', 'b-GREEN'] };
+const ST = { draft: ['Draft', 'b-gold'], review: ['Waiting for approval', 'b-red'], ready: ['With marketing', 'b-navy'], filming: ['Filming', 'b-blue'], editing: ['Editing', 'b-blue'], done: ['Done', 'b-GREEN'] };
 const LOGO = '../public/img/logo-emblem.png';
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 const staffName = (id) => state.staff.find((x) => x.id === id)?.full_name || '';
-const writer = () => can('marketing.approve');
+const writer = () => can('marketing.approve');   // approves, publishes to marketing, manages the office's files
+const author = () => writer() || can('marketing.edit');   // can write a script
 // Files are kept in three sections (each its own OneDrive sub-folder); files from before the sections follow who uploaded them.
 const SEC = {
   brief: { t: 'From the office', d: 'Reference images, logos and examples for this video', ic: 'briefcase' },
@@ -108,25 +111,25 @@ export async function makePdf(s, media = []) {
 export async function render(el, [id] = []) {
   if (id) return editor(el, id);
   let filter = sessionStorage.getItem('gi_vs_f') || 'all';
-  el.innerHTML = `<div class="toolbar"><div class="seg" id="f">${[['all', 'All'], ['draft', 'Drafts'], ['active', 'With marketing'], ['done', 'Done']].filter(([k]) => writer() || k !== 'draft').map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('')}</div>
-    <div class="grow"></div>${writer() ? `<button class="btn btn-gold" id="new">${icon('plus')} New video script</button>` : ''}</div>
-    <div class="alert info">${writer() ? 'Write a script, attach images or videos, and publish it to your marketing person. Each script is a formal PDF on the letterhead, saved with its files in OneDrive (Graceful Marketing › Video Scripts).' : 'Scripts from the office for your videos. Open one to read it, download the PDF, add your files and update your progress.'}</div>
+  el.innerHTML = `<div class="toolbar"><div class="seg" id="f">${[['all', 'All'], ['draft', 'Drafts'], ['review', 'Waiting for approval'], ['active', 'With marketing'], ['done', 'Done']].filter(([k]) => author() || k !== 'draft').map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('')}</div>
+    <div class="grow"></div>${author() ? `<button class="btn btn-gold" id="new">${icon('plus')} New video script</button>` : ''}</div>
+    <div class="alert info">${writer() ? 'Write a script, attach images or videos, and publish it to your marketing person. Each script is a formal PDF on the letterhead, saved with its files in OneDrive (Graceful Marketing › Video Scripts).' : (author() ? 'Write your own scripts with “New video script”, or open one from the office. When yours is ready, click “Post for approval”: the office approves it and you are notified. Open a script to edit it, download the PDF, add your files and update your progress.' : 'Scripts from the office for your videos. Open one to read it, download the PDF, add your files and update your progress.')}</div>
     <div id="list"><div class="loading"><div class="spin"></div></div></div>${CSS}`;
   el.querySelector('#new')?.addEventListener('click', async () => {
-    const mk = state.staff.find((x) => x.active && x.role === 'marketing');
+    const mk = writer() ? state.staff.find((x) => x.active && x.role === 'marketing') : state.profile;
     const { data, error } = await db.from('video_scripts').insert({ scenes: [], questions: [''], assignee_id: mk?.id || null, due_date: new Date(Date.now() + 3 * 864e5).toLocaleDateString('en-CA') }).select('id').single();
     if (error) return fail(error); location.hash = `#/scripts/${data.id}`;
   });
   let dcPaint = null;
   const draw = async () => {
     el.querySelectorAll('#f button').forEach((b) => b.classList.toggle('on', b.dataset.k === filter));
-    let q = db.from('video_scripts').select('id, number, title, platforms, due_date, assignee_id, status, main_message, questions, pdf_saved_at, updated_at, video_script_media(*)').order('created_at', { ascending: false }).limit(300);
-    if (filter === 'draft') q = q.eq('status', 'draft'); else if (filter === 'active') q = q.in('status', ['ready', 'filming', 'editing']); else if (filter === 'done') q = q.eq('status', 'done');
+    let q = db.from('video_scripts').select('id, number, title, platforms, due_date, assignee_id, status, main_message, questions, pdf_saved_at, updated_at, approved_at, video_script_media(*)').order('created_at', { ascending: false }).limit(300);
+    if (filter === 'draft') q = q.eq('status', 'draft'); else if (filter === 'review') q = q.eq('status', 'review'); else if (filter === 'active') q = q.in('status', ['ready', 'filming', 'editing']); else if (filter === 'done') q = q.eq('status', 'done');
     const { data, error } = await q;
     const box = el.querySelector('#list');
     if (error) { box.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
     box.innerHTML = data.length ? `<div class="vs-cards">${data.map((s) => { const nq = (s.questions || []).filter((x) => String(x || '').trim()).length, late = s.due_date && s.status !== 'done' && s.due_date < new Date().toLocaleDateString('en-CA');
-      return `<a class="card vs-card" href="#/scripts/${s.id}"><div class="card-b"><div class="vs-ct"><span class="vs-no">${esc(s.number)}</span><span class="badge ${ST[s.status][1]}">${ST[s.status][0]}</span></div>
+      return `<a class="card vs-card" href="#/scripts/${s.id}"><div class="card-b"><div class="vs-ct"><span class="vs-no">${esc(s.number)}</span><span class="badge ${ST[s.status][1]}">${ST[s.status][0]}</span>${s.approved_at ? '<span class="badge b-GREEN">✅ Approved</span>' : ''}</div>
         <h4>${esc(s.title)}</h4>${s.main_message ? `<p class="vs-mm">${esc(s.main_message.length > 140 ? s.main_message.slice(0, 140) + '…' : s.main_message)}</p>` : ''}<div class="vs-pl">${(s.platforms || []).map((p) => `<span>${esc(p)}</span>`).join('')}</div>
         <div class="vs-meta"><span>${icon('note')} ${nq} question${nq === 1 ? '' : 's'}</span><span class="vs-dc" data-dc="${s.id}"></span>${(() => { const ms = s.video_script_media || [], n = (k) => ms.filter((m) => secOf(m) === k).length;
           return `<span title="From the office · Raw footage & drafts · Final video">${icon('folder')} ${ms.length ? `${n('brief')} · ${n('work')} · ${n('final')}` : '0 files'}</span>${n('final') ? `<span style="color:#067647;font-weight:700">${icon('award')} Final video in</span>` : ''}`; })()}</div>
@@ -140,18 +143,36 @@ export async function render(el, [id] = []) {
   draw();
 }
 
+// Approval status on top of a script, so it is clear to everyone.
+function reviewBanner(s, A, me) {
+  const by = staffName(s.approved_by) || 'the office', who = staffName(s.created_by) || 'Your marketing person', note = s.review_note ? `<div style="margin-top:4px">“${esc(s.review_note)}”</div>` : '';
+  if (s.approved_at) return `<div class="alert" style="background:#ECFDF3;border:1px solid #ABEFC6;color:#067647;font-size:14.5px;margin-bottom:12px"><b>✅ Approved by ${esc(by)}</b> on ${fmtDate(s.approved_at)}.${A ? '' : ' Go ahead: film it, edit it and post it.'}${note}</div>`;
+  if (s.status === 'review') return A
+    ? `<div class="alert" style="background:#FFF6E0;border:1px solid #F5D78E;color:#7A4D00;font-size:14.5px;margin-bottom:12px"><b>${esc(who)} posted this script for your approval.</b> Read it, then click <b>Approve</b> (they are notified at once) or <b>Ask for changes</b>.</div>`
+    : `<div class="alert" style="background:#FFF6E0;border:1px solid #F5D78E;color:#7A4D00;font-size:14.5px;margin-bottom:12px"><b>⏳ Waiting for approval.</b> You will be notified as soon as the office approves it.</div>`;
+  if (s.status === 'draft' && s.review_note && s.review_at) return `<div class="alert" style="background:#FEF3F2;border:1px solid #FECDCA;color:#B42318;font-size:14.5px;margin-bottom:12px"><b>✏️ Changes asked</b> ${timeAgo(s.review_at)}.${note}${!A && s.created_by === me ? '<div style="margin-top:4px">Make the changes, then click “Post for approval” again.</div>' : ''}</div>`;
+  return '';
+}
+
 async function editor(el, id) {
   const [{ data: s, error }, { data: media }, o] = await Promise.all([db.from('video_scripts').select('*').eq('id', id).single(), db.from('video_script_media').select('*').eq('script_id', id).order('created_at'), org()]);
   if (error) { el.innerHTML = `<div class="card"><div class="empty">${icon('video')}<div><b>This script isn't ready for you yet</b><br>The office is still writing it. You'll get a notification and an email as soon as it is published to you.</div><a class="btn btn-sm" href="#/scripts" style="margin-top:10px">${icon('arrowL')} Back to Video Scripts</a></div></div>`; return; }
-  const W = writer(), M = media || [];
+  const me = state.profile.id, A = writer(), M = media || [];
+  const W = A || (can('marketing.edit') && (s.created_by === me || s.assignee_id === me)), canDel = A || (can('marketing.edit') && s.created_by === me);
   let timer = null, saved = JSON.stringify(s), dirtyPdf = false;
   const reload = () => editor(el, id);
   el.innerHTML = `${CSS}<div class="toolbar"><a class="btn btn-sm" href="#/scripts">${icon('arrowL')} Scripts</a><span class="badge ${ST[s.status][1]}">${ST[s.status][0]}</span><span id="st" class="dk-muted" style="font-size:13px">${W ? 'Saves automatically' : ''}</span><div class="grow"></div>
       <button class="btn" id="dl">${icon('file')} Download PDF</button>
       ${s.drive_folder_url ? `<a class="btn" href="${esc(s.drive_folder_url)}" target="_blank" rel="noopener">${icon('folder')} OneDrive folder</a>` : ''}
-      ${W ? `<button class="btn" id="save">${icon('external')} Save PDF to OneDrive</button>${s.status === 'draft' ? `<button class="btn btn-gold" id="pub">${icon('bell')} Publish to marketing</button>` : ''}<button class="btn btn-danger" id="del" title="Delete">${icon('trash')}</button>` : ''}</div>
+      ${W ? `<button class="btn" id="save">${icon('external')} Save PDF to OneDrive</button>` : ''}
+      ${A && s.status === 'draft' && s.created_by !== me && state.staff.find((x) => x.id === s.created_by)?.role === 'marketing' ? '' : A && s.status === 'draft' ? `<button class="btn btn-gold" id="pub">${icon('bell')} Publish to marketing</button>` : ''}
+      ${!A && W && s.status === 'draft' ? `<button class="btn btn-gold" id="post">${icon('bell')} Post for approval</button>` : ''}
+      ${A && s.status !== 'draft' && !s.approved_at ? `<button class="btn btn-gold" id="approve">${icon('check')} Approve</button>` : ''}
+      ${A && s.status === 'review' ? `<button class="btn" id="changes">${icon('pen')} Ask for changes</button>` : ''}
+      ${canDel ? `<button class="btn btn-danger" id="del" title="Delete">${icon('trash')}</button>` : ''}</div>
+    ${reviewBanner(s, A, me)}
     <div id="ban">${s.pdf_saved_at ? `<div class="alert info">${icon('check')} PDF saved in OneDrive ${timeAgo(s.pdf_saved_at)}${s.pdf_url ? ` · <a href="${esc(s.pdf_url)}" target="_blank" rel="noopener">open it</a>` : ''}. <span id="pdfOld" hidden><b>You changed the script since:</b> click “Save PDF to OneDrive” to update it.</span></div>` : ''}</div>
-    ${s.status !== 'draft' ? `<div class="card" style="margin-bottom:14px"><div class="card-b" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b style="color:#0B2A5C">Progress</b>
+    ${s.status !== 'draft' && s.status !== 'review' ? `<div class="card" style="margin-bottom:14px"><div class="card-b" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b style="color:#0B2A5C">Progress</b>
       <div class="seg" id="prog">${['ready', 'filming', 'editing', 'done'].map((k) => `<button data-k="${k}" class="${s.status === k ? 'on' : ''}">${ST[k][0]}</button>`).join('')}</div>
       <small class="dk-muted">When the video is finished, put it in <b>Final video</b>: it is sent to the RCIC for approval automatically. Post it only after approval.</small></div></div>` : ''}
     <div class="vs-cq"><div class="vs-wrap${W ? '' : ' ro'}">
@@ -240,7 +261,7 @@ async function editor(el, id) {
         due_date: s.due_date || null, assigned_to: s.assignee_id, created_by: state.profile.id, priority: 'high' }).select('id').single();
       const { data: post } = await db.from('content_posts').insert({ title: s.title, kind: 'video',
         platforms: s.platforms, status: 'editing', planned_on: s.due_date || null, caption: s.caption || null, notes: `From script ${s.number}`, assignee_id: s.assignee_id }).select('id').single();
-      const { error: e2 } = await db.from('video_scripts').update({ status: 'ready', published_at: new Date().toISOString(), task_id: task?.id || null, content_post_id: post?.id || null }).eq('id', id);
+      const { error: e2 } = await db.from('video_scripts').update({ status: 'ready', published_at: new Date().toISOString(), approved_at: new Date().toISOString(), approved_by: me, task_id: task?.id || null, content_post_id: post?.id || null }).eq('id', id);
       if (e2) throw e2;
       import('../notifications.js').then((n) => n.emailAssignee(s.assignee_id, `New video script for you: ${s.title}`,
         [`${s.number} · ${s.title}`, ...(s.main_message ? [`Main message: ${s.main_message}`] : []), ...(s.due_date ? [`Due ${fmtDate(s.due_date)}`] : [])], `#/scripts/${id}`));
@@ -249,6 +270,45 @@ async function editor(el, id) {
       reload();
     } catch (err) { fail(err); b.disabled = false; b.innerHTML = old; }
   });
+  // The marketing person posts her own script for approval: everyone who approves is notified.
+  $('#post')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget, old = b.innerHTML;
+    await save();
+    if (!String(s.title || '').trim() || s.title === 'New video script') return fail(new Error('Give the video a title first.'));
+    if (!String(s.main_message || '').trim()) return fail(new Error('Write the main message.'));
+    if (!(await confirmBox('Post for approval', `Send “${s.title}” to the office for approval? You are notified as soon as it is approved, or if changes are asked.`, 'Post for approval'))) return;
+    b.disabled = true; b.innerHTML = 'Posting…';
+    try {
+      if (!s.assignee_id) await db.from('video_scripts').update({ assignee_id: me }).eq('id', id);
+      b.innerHTML = 'Saving the PDF to OneDrive…';
+      await Promise.race([toDrive(), new Promise((_, no) => setTimeout(() => no(new Error('it took too long')), 60000))]).catch((err) => console.warn('script pdf', err));
+      const { error: e2 } = await db.from('video_scripts').update({ status: 'review' }).eq('id', id); if (e2) throw e2;
+      toast('Posted for approval. The office is notified, and you will be notified when it is approved.'); reload();
+    } catch (err) { fail(err); b.disabled = false; b.innerHTML = old; }
+  });
+  // Approve (owner or office admin): the writer and the person making the video are notified.
+  $('#approve')?.addEventListener('click', () => modal({
+    title: `Approve “${s.title}”`,
+    body: `<p>${esc(staffName(s.created_by) || staffName(s.assignee_id) || 'Your marketing person')} is notified at once (bell, pop-up and a green banner on the script) that it is approved and they can go ahead.</p>
+      <div class="field"><label>Message <small class="dk-muted">(optional)</small></label><textarea class="input" id="ap_n" rows="3" maxlength="2000" placeholder="e.g. Great script. Keep it under 60 seconds and add captions."></textarea></div>`,
+    actions: [{ label: 'Cancel' }, { label: 'Approve', cls: 'btn-gold', onClick: async (md) => {
+      await save();
+      await rpc('video_script_review', { p_id: id, p_ok: true, p_note: md.querySelector('#ap_n').value.trim() || null });
+      if (!s.content_post_id) {   // approved: it goes into the Marketing content plan
+        const { data: post } = await db.from('content_posts').insert({ title: s.title, kind: 'video', platforms: s.platforms, status: 'editing', planned_on: s.due_date || null, notes: `From script ${s.number}`, assignee_id: s.assignee_id || s.created_by }).select('id').single();
+        if (post?.id) await db.from('video_scripts').update({ content_post_id: post.id }).eq('id', id);
+      }
+      toast(`Approved. ${staffName(s.created_by) || staffName(s.assignee_id) || 'They'} ${staffName(s.created_by) || staffName(s.assignee_id) ? 'is' : 'are'} notified.`); reload();
+    } }],
+  }));
+  $('#changes')?.addEventListener('click', () => modal({
+    title: 'Ask for changes',
+    body: `<div class="field"><label>What should change?</label><textarea class="input" id="ch_n" rows="4" maxlength="2000" placeholder="e.g. Make the main message shorter and add a question about processing times."></textarea></div><p class="dk-muted">The script goes back to draft and the writer is notified.</p>`,
+    actions: [{ label: 'Cancel' }, { label: 'Send', cls: 'btn-gold', onClick: async (md) => {
+      const n = md.querySelector('#ch_n').value.trim(); if (!n) throw new Error('Say what should change.');
+      await rpc('video_script_review', { p_id: id, p_ok: false, p_note: n }); toast('Sent. They are notified.'); reload();
+    } }],
+  }));
   $('#del')?.addEventListener('click', async () => {
     if (!(await confirmBox('Delete script', `Delete ${s.number}? Its files stay in the OneDrive folder.`, 'Delete', true))) return;
     clearTimeout(timer); timer = null;

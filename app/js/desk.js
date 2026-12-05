@@ -6,16 +6,18 @@ import { db, state, esc, icon, modal, toast, fail } from './core.js';
 const ZONES = [
   ['America/Edmonton', 'Lethbridge'], ['Africa/Asmara', 'Asmara'], ['Africa/Addis_Ababa', 'Addis Ababa'], ['Africa/Khartoum', 'Khartoum'],
   ['Africa/Nairobi', 'Nairobi'], ['Africa/Kampala', 'Kampala'], ['Africa/Juba', 'Juba'], ['Africa/Cairo', 'Cairo'], ['Asia/Riyadh', 'Riyadh'],
-  ['Asia/Dubai', 'Dubai'], ['Asia/Jerusalem', 'Tel Aviv'], ['Europe/London', 'London'], ['Europe/Rome', 'Rome'], ['America/Toronto', 'Toronto / Ottawa'],
+  ['Asia/Dubai', 'Dubai'], ['Asia/Jerusalem', 'Tel Aviv'], ['Europe/London', 'London (UK)'], ['Europe/Berlin', 'Berlin (Germany)'], ['Europe/Rome', 'Rome'], ['America/Toronto', 'Toronto / Ottawa'],
   ['America/Vancouver', 'Vancouver'], ['America/Winnipeg', 'Winnipeg'], ['America/New_York', 'New York'], ['Asia/Kolkata', 'New Delhi'], ['Asia/Manila', 'Manila'],
 ];
 const CITIES = { lethbridge: ['Lethbridge', 49.69, -112.84, 'America/Edmonton'], calgary: ['Calgary', 51.05, -114.07, 'America/Edmonton'],
   edmonton: ['Edmonton', 53.55, -113.49, 'America/Edmonton'], medicinehat: ['Medicine Hat', 50.04, -110.68, 'America/Edmonton'],
   vancouver: ['Vancouver', 49.28, -123.12, 'America/Vancouver'], winnipeg: ['Winnipeg', 49.9, -97.14, 'America/Winnipeg'],
-  toronto: ['Toronto', 43.65, -79.38, 'America/Toronto'], ottawa: ['Ottawa', 45.42, -75.69, 'America/Toronto'], london: ['London', 51.51, -0.13, 'Europe/London'],
+  toronto: ['Toronto', 43.65, -79.38, 'America/Toronto'], ottawa: ['Ottawa', 45.42, -75.69, 'America/Toronto'], london: ['London', 51.51, -0.13, 'Europe/London'], berlin: ['Berlin', 52.52, 13.41, 'Europe/Berlin'],
   asmara: ['Asmara', 15.33, 38.93, 'Africa/Asmara'], addis: ['Addis Ababa', 9.03, 38.74, 'Africa/Addis_Ababa'] };
-const DEFAULTS = { clock: true, weather: true, todo: true, notes: true, daily: 'off', cities: ['lethbridge', 'calgary', 'toronto', 'asmara', 'addis'],
-  zones: ['America/Toronto', 'Europe/London', 'Africa/Asmara', 'Africa/Addis_Ababa'], hidden: false, v: 3 };
+// The team's places: Lethbridge, Toronto, the UK, Germany, Asmara and Addis Ababa (everyone sees these by default).
+const TEAM_CITIES = ['lethbridge', 'toronto', 'london', 'berlin', 'asmara', 'addis'];
+const TEAM_ZONES = ['America/Toronto', 'Europe/London', 'Europe/Berlin', 'Africa/Asmara', 'Africa/Addis_Ababa'];
+const DEFAULTS = { clock: true, weather: true, todo: true, notes: true, daily: 'off', cities: [...TEAM_CITIES], zones: [...TEAM_ZONES], hidden: false, v: 4 };
 
 // Daily verse / quote: references only; the verse text comes from public Bible and Quran services (World English Bible,
 // Saheeh International) the first time each day and is kept for the day.
@@ -61,6 +63,8 @@ export async function mountDesk(box) {
   // Desks saved before several weather cities: keep their city first, add Calgary and Toronto weather and the Toronto and London clocks
   if (!(S.v >= 2)) { S.cities = [...new Set([S.city || 'lethbridge', 'calgary', 'toronto'])].filter((k) => CITIES[k]); S.zones = [...new Set(['America/Toronto', 'Europe/London', ...(S.zones || [])])].slice(0, 6); delete S.city; }
   if (!(S.v >= 3)) { S.cities = [...new Set([...(S.cities || []), 'asmara', 'addis'])].slice(0, 6); S.v = 3; }
+  // Everyone gets the team's clocks and weather: Lethbridge, Toronto, UK, Germany, Asmara, Addis Ababa
+  if (!(S.v >= 4)) { S.cities = [...TEAM_CITIES]; S.zones = [...new Set([...TEAM_ZONES, ...(S.zones || [])])].slice(0, 6); S.clock = true; S.weather = true; S.hidden = false; S.v = 4; }
 
   const save = () => { clearTimeout(saveT); saveT = setTimeout(async () => {
     const r = { settings: S, todos, notes }; store.set(cacheKey, r);

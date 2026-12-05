@@ -33,9 +33,9 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json(req, { error: "Invalid request" }, 400); }
 
   const script = async () => {
-    const { data: s } = await admin.from("video_scripts").select("id, number, title, status, drive_folder_id, content_post_id").eq("id", String(body.script_id ?? "")).maybeSingle();
+    const { data: s } = await admin.from("video_scripts").select("id, number, title, status, drive_folder_id, content_post_id, created_by, assignee_id").eq("id", String(body.script_id ?? "")).maybeSingle();
     if (!s) throw new Error("Script not found.");
-    if (!writer && s.status === "draft") throw new Error("This script isn't published yet.");
+    if (!writer && s.status === "draft" && s.created_by !== caller.id) throw new Error("This script isn't published yet.");
     return s;
   };
   // The script's folder (made the first time; the id is kept so renaming the script never splits its files).
@@ -191,8 +191,10 @@ Deno.serve(async (req) => {
         return json(req, { ok: true });
       }
       case "save_pdf": {
-        if (!writer) return json(req, { error: "Only the owner can save the script PDF." }, 403);
-        const s = await script(), f = await folder(s);
+        const s = await script();
+        // the office, or the marketing person on a script she wrote or makes
+        if (!writer && s.created_by !== caller.id && s.assignee_id !== caller.id) return json(req, { error: "Only the owner or the script's writer can save the script PDF." }, 403);
+        const f = await folder(s);
         const b64 = String(body.pdf ?? "").replace(/^data:[^,]+,/, "");
         const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
         if (bytes.length < 500 || String.fromCharCode(...bytes.slice(0, 5)) !== "%PDF-") return json(req, { error: "The PDF is not valid." }, 400);

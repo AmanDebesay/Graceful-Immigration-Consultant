@@ -561,6 +561,48 @@ ${file}`;
     return new Response(stream, { headers });
   }
 
+  // Meeting minutes (owner only, because minutes can mention clients): the owner's own summary of a team meeting is put
+  // into the formal minutes template. Nothing is saved here; the owner checks it and posts it to the attendees.
+  if (body.mode === "meeting_minutes") {
+    const text = String(body.text ?? "").slice(0, 20000).trim();
+    if (text.length < 20) return json(req, { error: "Type your summary first." }, 400);
+    const mt = (body.meeting ?? {}) as any;
+    const list = (v: any, n: number): any[] => (Array.isArray(v) ? v : []).slice(0, n);
+    const user = `MEETING: ${String(mt.title ?? "").slice(0, 200)}\nWHEN: ${String(mt.when ?? "").slice(0, 200)}\nPURPOSE: ${String(mt.purpose ?? "").slice(0, 1000) || "-"}`
+      + `\nAGENDA:\n${list(mt.agenda, 30).map((a: any, i: number) => `${i + 1}. ${String(a).slice(0, 200)}`).join("\n") || "-"}`
+      + `\nINVITED (and their reply): ${list(mt.attendees, 40).map((a: any) => `${String(a?.name ?? "").slice(0, 80)}${a?.reply ? ` (${a.reply})` : ""}`).join(", ") || "-"}`
+      + `\nTEAM MEMBERS: ${list(mt.team, 40).map((n: any) => String(n).slice(0, 80)).join(", ")}`
+      + `\nTODAY: ${new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" })}\n\nTHE OWNER'S SUMMARY OF THE MEETING:\n${text}`;
+    const S = (d: string) => ({ type: "string", description: d });
+    const schema = { type: "object", additionalProperties: false, required: ["summary", "present", "absent", "discussion", "decisions", "actions", "next_meeting", "unclear"], properties: {
+      summary: S("Two or three sentences: the purpose and the main outcomes"),
+      present: { type: "array", items: { type: "string" }, description: "Full names of those who attended (from the invited list; everyone invited who did not decline, unless the summary says otherwise)" },
+      absent: { type: "array", items: { type: "string" }, description: "Full names of invited people who did not attend, only when the summary or replies say so" },
+      discussion: { type: "array", items: { type: "object", additionalProperties: false, required: ["topic", "points"], properties: {
+        topic: S("Topic heading (use the agenda wording where it fits)"), points: { type: "array", items: { type: "string" }, description: "What was said: short, factual sentences" } } } },
+      decisions: { type: "array", items: { type: "string" }, description: "Each decision as one clear sentence" },
+      actions: { type: "array", items: { type: "object", additionalProperties: false, required: ["title", "who", "due"], properties: {
+        title: S("The action, starting with a verb"), who: S("Full name from the team members list, or empty if not said"), due: S("YYYY-MM-DD, or empty if not said") } } },
+      next_meeting: S("Date, time and focus of the next meeting if said, else empty"),
+      unclear: { type: "array", items: { type: "string" }, description: "Short notes on anything the owner should check (e.g. an action with no person or date); empty if all clear" } } };
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: 6000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        system: `You write the formal minutes of an internal team meeting at a Canadian immigration consulting practice, from the owner's own summary.
+Write in clear, professional Canadian English, third person, past tense ("The team agreed…"). Keep every fact from the summary and add nothing:
+no invented numbers, names, dates or decisions. Group what was said under topics (use the agenda topics where they fit, and add others the summary mentions).
+Turn relative dates ("Friday", "next week") into YYYY-MM-DD using today's date. Use people's full names from the team list.
+Clients may be mentioned: refer to them only as the summary does, and never add personal details.`,
+        messages: [{ role: "user", content: user }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not write the minutes. Try again."); }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
+    catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+  }
+
   // Money into file stages (owner only): for each trust deposit, payment and invoice, which stage it belongs to, from
   // when it came, what it says, the agreements, and what work was done. Asks the RCIC when it isn't sure. Nothing is saved
   // here. Returns { rows: [{ ref, stage, sure, why }], questions, summary }.

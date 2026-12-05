@@ -413,7 +413,7 @@ export async function refreshCounts() {
   try {
     const me = state.profile.id;
     const soon = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-CA');
-    const [s, u, cl, ar, pm, dl, bd, mt, ds, rp, dc, nt, ci, ka, et] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
+    const [s, u, cl, ar, pm, dl, bd, mt, ds, rp, dc, nt, ci, ka, et, mn] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
       db.from('case_checklists').select('id', { count: 'exact', head: true }).eq('assigned_to', me).neq('stage', 'approved'),
       can('agreements.manage') ? db.from('agreements').select('id', { count: 'exact', head: true }).eq('status', 'draft').eq('reviewer_id', me).not('review_requested_at', 'is', null) : { count: 0 },
       can('crm.view') ? db.from('portal_messages').select('id', { count: 'exact', head: true }).eq('from_client', true).is('read_by_staff_at', null) : { count: 0 },
@@ -427,10 +427,12 @@ export async function refreshCounts() {
       can('staff.manage') || can('finance.manage') ? db.from('contractor_invoices').select('id', { count: 'exact', head: true }).eq('status', 'submitted') : { count: 0 },
       // Contractors (a contractor agreement, or an invoice already sent) get "My Invoices".
       state.isContractor ? { data: [1] } : db.from('staff_agreements').select('id').eq('profile_id', me).neq('status', 'void').eq('data->>kind', 'contractor').limit(1),
-      can('finance.manage') ? db.from('etransfers').select('id', { count: 'exact', head: true }).eq('status', 'new') : { count: 0 }]);
+      can('finance.manage') ? db.from('etransfers').select('id', { count: 'exact', head: true }).eq('status', 'new') : { count: 0 },
+      // meeting minutes posted that the person has not confirmed reading yet
+      db.from('meeting_attendees').select('meeting_id, meetings!inner(id)', { count: 'exact', head: true }).eq('user_id', me).is('minutes_read_at', null).not('meetings.minutes_posted_at', 'is', null)]);
     state.isContractor = state.isContractor || !!(ka.data || []).length;
     unreadComments = dc.data || []; myNotes = nt.data || [];
-    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: mt.count || 0, docs_to_sign: ds.count || 0, receipts_pending: (rp.count || 0) + (et.count || 0), goal_comments: unreadComments.filter((x) => x.entity === 'goal').length, script_comments: unreadComments.filter((x) => x.entity === 'script').length, ci_new: ci.count || 0 };
+    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: (mt.count || 0) + (mn.count || 0), docs_to_sign: ds.count || 0, receipts_pending: (rp.count || 0) + (et.count || 0), goal_comments: unreadComments.filter((x) => x.entity === 'goal').length, script_comments: unreadComments.filter((x) => x.entity === 'script').length, ci_new: ci.count || 0 };
   } catch { counts = {}; }
   if (shellBuilt) {
     renderNav();

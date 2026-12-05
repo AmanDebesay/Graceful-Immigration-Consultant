@@ -142,6 +142,21 @@ How to interview:
 - When the important questions are answered, say so and offer to draft the client summary.`;
   }
 
+  // My Development: the AI coach drafts the person's own development plan in the page's guided template.
+  if (body.task === "pd") system += `
+
+PERSONAL DEVELOPMENT PLAN COACH. You help this team member write their own personal development plan (about their growth at work, not about clients).
+Be warm and encouraging. First write 2 to 4 short sentences of advice for them. Then give the plan between a line ---PLAN--- and a line ---END---,
+as ONE JSON object with these keys (all strings unless said):
+{"strengths": "", "improve": "", "vision": "where they will be in 12 months", "title": "one SMART goal, max 120 characters",
+ "area": "skill | course | certificate | language | leadership | tools | other", "why": "why it matters for them and the team",
+ "steps": [{"t": "small action starting with a verb", "by": "YYYY-MM-DD"}], "resources": "courses, books, people, free online options",
+ "support": "what they could ask the office for", "measure": "what will show they reached the goal",
+ "checkin": "Every week | Every 2 weeks | Every month | Every 3 months", "target_date": "YYYY-MM-DD"}
+Rules: 4 to 7 steps, in order, with realistic dates from today's date that fit the time they said they have. The goal must be Specific, Measurable,
+Achievable, Relevant to their role at an immigration consulting practice, and Time-bound (usually 3 to 12 months). Use what they wrote; do not invent
+facts about them. Prefer free or low-cost resources and name real, well-known ones only when you are sure they exist. Canadian English.`;
+
   // Staff questions: identifiers typed by mistake are removed before sending.
   const messages = redactMessages(raw, names);
   system += `
