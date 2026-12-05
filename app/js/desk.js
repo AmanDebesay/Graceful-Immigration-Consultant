@@ -17,7 +17,7 @@ const CITIES = { lethbridge: ['Lethbridge', 49.69, -112.84, 'America/Edmonton'],
 // The team's places: Lethbridge, Toronto, the UK, Germany, Asmara and Addis Ababa (everyone sees these by default).
 const TEAM_CITIES = ['lethbridge', 'toronto', 'london', 'berlin', 'asmara', 'addis'];
 const TEAM_ZONES = ['America/Toronto', 'Europe/London', 'Europe/Berlin', 'Africa/Asmara', 'Africa/Addis_Ababa'];
-const DEFAULTS = { clock: true, weather: true, todo: true, notes: true, daily: 'off', cities: [...TEAM_CITIES], zones: [...TEAM_ZONES], hidden: false, v: 4 };
+const DEFAULTS = { clock: true, weather: true, todo: true, notes: true, daily: 'off', cities: [...TEAM_CITIES], zones: [...TEAM_ZONES], hidden: false, v: 5 };
 
 // Daily verse / quote: references only; the verse text comes from public Bible and Quran services (World English Bible,
 // Saheeh International) the first time each day and is kept for the day.
@@ -60,11 +60,14 @@ export async function mountDesk(box) {
   if (error) online = false; else if (data) row = data;
   let S = { ...DEFAULTS, ...(row.settings || {}) }, todos = Array.isArray(row.todos) ? row.todos : [], notes = row.notes || '';
   let timer = null, saveT = null;
+  if (row.settings) S.v = Number(row.settings.v) || 0;   // a saved desk without a version gets the updates below
   // Desks saved before several weather cities: keep their city first, add Calgary and Toronto weather and the Toronto and London clocks
   if (!(S.v >= 2)) { S.cities = [...new Set([S.city || 'lethbridge', 'calgary', 'toronto'])].filter((k) => CITIES[k]); S.zones = [...new Set(['America/Toronto', 'Europe/London', ...(S.zones || [])])].slice(0, 6); delete S.city; }
   if (!(S.v >= 3)) { S.cities = [...new Set([...(S.cities || []), 'asmara', 'addis'])].slice(0, 6); S.v = 3; }
   // Everyone gets the team's clocks and weather: Lethbridge, Toronto, UK, Germany, Asmara, Addis Ababa
   if (!(S.v >= 4)) { S.cities = [...TEAM_CITIES]; S.zones = [...new Set([...TEAM_ZONES, ...(S.zones || [])])].slice(0, 6); S.clock = true; S.weather = true; S.hidden = false; S.v = 4; }
+  // The clock card always shows the team's zones: Toronto, UK, Germany, Asmara, Addis Ababa (plus any the person added)
+  if (!(S.v >= 5)) { S.zones = [...new Set([...TEAM_ZONES, ...(S.zones || [])])].slice(0, 8); S.clock = true; S.v = 5; }
 
   const save = () => { clearTimeout(saveT); saveT = setTimeout(async () => {
     const r = { settings: S, todos, notes }; store.set(cacheKey, r);
@@ -185,7 +188,7 @@ export async function mountDesk(box) {
         { label: 'Save', cls: 'btn-gold', onClick: (m) => {
           m.querySelectorAll('[data-s]').forEach((c) => (S[c.dataset.s] = c.checked));
           S.daily = m.querySelector('#sDaily').value; S.cities = [...m.querySelectorAll('[data-c]:checked')].map((c) => c.dataset.c).slice(0, 6);
-          S.zones = [...m.querySelectorAll('[data-z]:checked')].map((c) => c.dataset.z).slice(0, 6);
+          S.zones = [...m.querySelectorAll('[data-z]:checked')].map((c) => c.dataset.z).slice(0, 8);
           save(); draw(); toast('Desk updated');
         } }] });
   }
