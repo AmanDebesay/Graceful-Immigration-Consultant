@@ -603,6 +603,62 @@ Clients may be mentioned: refer to them only as the summary does, and never add 
     catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
   }
 
+  // Video script (owner only): drafts the title, main message, questions to answer and content of a marketing video
+  // from the owner's idea. Nothing is saved here; the owner checks it in the script editor. Follows CICC advertising rules.
+  if (body.mode === "video_script") {
+    const idea = String(body.idea ?? "").slice(0, 20000).trim();
+    if (idea.length < 10) return json(req, { error: "Say what the video is about first." }, 400);
+    const v = (body.script ?? {}) as any;
+    const str = (x: any, n: number) => String(x ?? "").slice(0, n);
+    const user = `WHAT THE VIDEO IS ABOUT (the RCIC's idea and notes):
+${idea}`
+      + `
+
+LENGTH: ${str(body.length, 40) || "about 60 seconds"}
+WHO IT IS FOR: ${str(body.audience, 300) || "people thinking of immigrating to Canada, or already in Canada"}`
+      + `
+PLATFORMS: ${(Array.isArray(v.platforms) ? v.platforms : []).slice(0, 10).map((p: any) => str(p, 30)).join(", ") || "-"}
+LANGUAGE OF THE VIDEO: ${str(v.language, 40) || "English"}`
+      + `
+
+WHAT IS IN THE SCRIPT NOW (improve it, keep what is good):
+Title: ${str(v.title, 200) || "-"}
+Main message: ${str(v.main_message, 1000) || "-"}`
+      + `
+Questions: ${(Array.isArray(v.questions) ? v.questions : []).slice(0, 20).map((q: any) => str(q, 300)).filter(Boolean).join(" | ") || "-"}
+Content: ${str(v.body, 12000) || "-"}`
+      + `
+
+TODAY: ${new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" })}`;
+    const S = (d: string) => ({ type: "string", description: d });
+    const schema = { type: "object", additionalProperties: false, required: ["title", "main_message", "questions", "body", "check"], properties: {
+      title: S("Short, catchy video title (max 80 characters), no clickbait, no promises"),
+      main_message: S("The one thing viewers must remember: one or two plain sentences"),
+      questions: { type: "array", items: { type: "string" }, description: "3 to 6 questions the video answers, in the order they come, each a short question viewers would ask" },
+      body: S("The content for the marketing person to film from: a hook line, the answer to each question in short spoken sentences, and a closing call to action with the website and phone. Plain text with blank lines between parts; label the parts (HOOK, Q1 ..., CLOSING). Fit the length."),
+      check: { type: "array", items: { type: "string" }, description: "Facts the RCIC must confirm before filming (fees, processing times, eligibility rules, dates, program names that change), short; empty if none" } } };
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: 8000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        system: `You write short social media video scripts (TikTok, Instagram, Facebook, YouTube) for Graceful Immigration Consultant Inc., a Canadian
+immigration consulting practice in Lethbridge, Alberta. The presenter speaks to camera. Write in the language asked, warm, clear and simple (grade 7 level),
+short spoken sentences. Follow the CICC Code of Professional Conduct rules on advertising:
+- No promises or guarantees of approval, visas, jobs or outcomes; no "100%", "guaranteed", "fast-track" claims; no misleading urgency ("limited time").
+- Information must be accurate. Do not invent numbers, fees, processing times or rules. Where a fact may have changed, say it generally and list it in "check".
+- No client stories, names or testimonials.
+- It is general information, not legal advice: the closing invites viewers to book a consultation.
+- End with how to reach us: gracefulimmigration.ca or (403) 915-4230, and that the consultant is an RCIC (Regulated Canadian Immigration Consultant).
+Keep what the RCIC wrote when it is good, and keep to the RCIC's topic.`,
+        messages: [{ role: "user", content: user }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not draft the script. Try again."); }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
+    catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+  }
+
   // Money into file stages (owner only): for each trust deposit, payment and invoice, which stage it belongs to, from
   // when it came, what it says, the agreements, and what work was done. Asks the RCIC when it isn't sure. Nothing is saved
   // here. Returns { rows: [{ ref, stage, sure, why }], questions, summary }.

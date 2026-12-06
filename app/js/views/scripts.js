@@ -177,6 +177,7 @@ async function editor(el, id) {
       <small class="dk-muted">When the video is finished, put it in <b>Final video</b>: it is sent to the RCIC for approval automatically. Post it only after approval.</small></div></div>` : ''}
     <div class="vs-cq"><div class="vs-wrap${W ? '' : ' ro'}">
       ${W ? `<div class="vs-form" id="form">
+        ${state.profile?.role === 'owner' ? `<div class="vs-ai"><button type="button" class="btn btn-gold" id="aiDraft">✨ Draft with AI</button><small>Title, main message, questions and content. You check before publishing.</small></div>` : ''}
         <div class="field"><label>Video title</label><input class="input vs-big" data-k="title" value="${esc(s.title)}" maxlength="160"></div>
         <div class="field"><label>Main message <b style="color:#B42318">*</b> <small class="dk-muted">the one thing viewers must remember</small></label><textarea class="input vs-hook" rows="3" data-k="main_message" placeholder="e.g. You can sponsor your spouse from inside Canada, and they can work while you wait.">${esc(s.main_message || '')}</textarea></div>
         <div class="vs-sh"><b>${icon('note')} Questions to answer</b><span id="qn"></span></div><div id="qs"></div><button type="button" class="btn btn-sm" id="addQ">${icon('plus')} Add question</button>
@@ -235,6 +236,37 @@ async function editor(el, id) {
     $('#addQ').onclick = () => { s.questions = [...s.questions, '']; drawQs(); schedule(); el.querySelector('.vs-qrow:last-child input').focus(); };
   }
   paint();
+
+  // AI draft (owner only): from the owner's idea, fills the title, main message, questions and content
+  $('#aiDraft')?.addEventListener('click', () => {
+    const had = [s.main_message, s.body, ...(s.questions || [])].some((x) => String(x || '').trim());
+    modal({
+      title: '✨ Draft this video with AI', wide: true,
+      body: `<div class="field"><label>What is the video about? <small class="dk-muted">your idea, the points to make, facts, links. Rough notes are fine.</small></label>
+          <textarea class="input" id="ai_idea" rows="7" placeholder="e.g. Spousal sponsorship from inside Canada: who can sponsor, open work permit while waiting, common mistakes, book a consultation.">${esc(String(s.title || '') === 'New video script' ? '' : s.title || '')}</textarea></div>
+        <div class="pf-g3"><div class="field"><label>Length</label><select class="input" id="ai_len"><option>about 30 seconds</option><option selected>about 60 seconds</option><option>2 to 3 minutes</option><option>5 minutes or more</option></select></div>
+          <div class="field" style="grid-column:span 2"><label>Who is it for? <small class="dk-muted">optional</small></label><input class="input" id="ai_aud" placeholder="e.g. international students in Alberta"></div></div>
+        ${had ? '<div class="alert info" style="margin-top:6px">The AI uses what is already in the script and replaces the title, main message, questions and content with its draft.</div>' : ''}
+        <small class="dk-muted" id="ai_st"></small>`,
+      actions: [{ label: 'Cancel' }, { label: '✨ Draft it', cls: 'btn-gold', onClick: async (md) => {
+        const idea = md.querySelector('#ai_idea').value.trim();
+        if (idea.length < 10) throw new Error('Say what the video is about first.');
+        md.querySelector('#ai_st').textContent = 'The AI is writing the script… (about 20 seconds)';
+        const r = await callFn('ai-intake', { mode: 'video_script', idea, length: md.querySelector('#ai_len').value, audience: md.querySelector('#ai_aud').value.trim(),
+          script: { title: s.title === 'New video script' ? '' : s.title, main_message: s.main_message, questions: s.questions, body: s.body, platforms: s.platforms, language: s.language } });
+        if (r.title) s.title = String(r.title).slice(0, 160);
+        s.main_message = r.main_message || s.main_message;
+        if (Array.isArray(r.questions) && r.questions.length) s.questions = r.questions.map((q) => String(q).slice(0, 300));
+        s.body = r.body || s.body;
+        $('[data-k="title"]').value = s.title || ''; $('[data-k="main_message"]').value = s.main_message || ''; $('[data-k="body"]').value = s.body || '';
+        drawQs(); schedule();
+        const chk = (r.check || []).filter(Boolean);
+        $('#aiNote')?.remove();
+        $('#form').insertAdjacentHTML('afterbegin', `<div class="alert ${chk.length ? 'warn' : 'info'}" id="aiNote" style="margin-bottom:12px"><b>✨ AI draft in.</b> Read it and change anything before publishing.${chk.length ? `<br><b>Check these facts first:</b><ul style="margin:4px 0 0 18px;padding:0">${chk.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}</div>`);
+        toast('Draft written. Check it before publishing.');
+      } }],
+    });
+  });
 
   // PDF: download, save to OneDrive, publish
   const pdfNow = async () => { await save(); return makePdf(s, M); };
@@ -508,6 +540,7 @@ const CSS = `<style>
 .vs-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
 .vs-card{color:inherit;transition:transform .15s,box-shadow .15s}.vs-card:hover{transform:translateY(-2px);box-shadow:0 18px 40px rgba(0,0,0,.3)}
 .vs-card .card-b{display:flex;flex-direction:column;gap:8px}.vs-card h4{margin:0;color:#0B2A5C;font-size:16px;font-family:var(--serif)}
+.vs-ai{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;padding:10px 12px;border-radius:12px;background:linear-gradient(135deg,#FFF8E6,#FDF1D2);border:1px solid #F1D58A}.vs-ai small{flex:1;min-width:160px;color:#7A5A12;font-size:12px}
 .vs-ct{display:flex;justify-content:space-between;align-items:center}.vs-no{font-size:12px;font-weight:700;color:#B8861F;letter-spacing:.06em}
 .vs-pl{display:flex;flex-wrap:wrap;gap:4px}.vs-pl span{font-size:11px;font-weight:600;background:#EEF2F8;color:#0B2A5C;border-radius:99px;padding:2px 8px}
 .vs-meta{display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;color:#475467}.vs-meta span{display:inline-flex;gap:4px;align-items:center}.vs-meta svg{width:14px;height:14px}
