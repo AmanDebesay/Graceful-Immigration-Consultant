@@ -120,25 +120,44 @@ export async function render(el, [id] = []) {
     const { data, error } = await db.from('video_scripts').insert({ scenes: [], questions: [''], assignee_id: mk?.id || null, due_date: new Date(Date.now() + 3 * 864e5).toLocaleDateString('en-CA') }).select('id').single();
     if (error) return fail(error); location.hash = `#/scripts/${data.id}`;
   });
-  let dcPaint = null;
+  let dcPaint = null, rows = [], postSt = {};
   const draw = async () => {
     el.querySelectorAll('#f button').forEach((b) => b.classList.toggle('on', b.dataset.k === filter));
-    let q = db.from('video_scripts').select('id, number, title, platforms, due_date, assignee_id, status, main_message, questions, pdf_saved_at, updated_at, approved_at, video_script_media(*)').order('created_at', { ascending: false }).limit(300);
+    let q = db.from('video_scripts').select('id, number, title, platforms, due_date, assignee_id, status, main_message, questions, pdf_saved_at, updated_at, approved_at, posted_at, created_by, content_post_id, video_script_media(*)').order('created_at', { ascending: false }).limit(300);
     if (filter === 'draft') q = q.eq('status', 'draft'); else if (filter === 'review') q = q.eq('status', 'review'); else if (filter === 'active') q = q.in('status', ['ready', 'filming', 'editing']); else if (filter === 'done') q = q.eq('status', 'done');
     const { data, error } = await q;
     const box = el.querySelector('#list');
     if (error) { box.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
+    const pids = data.map((s) => s.content_post_id).filter(Boolean);
+    const { data: cps } = pids.length ? await db.from('content_posts').select('id, status').in('id', pids) : { data: [] };
+    const cpSt = Object.fromEntries((cps || []).map((c) => [c.id, c.status]));
+    rows = data; postSt = cpSt;
     box.innerHTML = data.length ? `<div class="vs-cards">${data.map((s) => { const nq = (s.questions || []).filter((x) => String(x || '').trim()).length, late = s.due_date && s.status !== 'done' && s.due_date < new Date().toLocaleDateString('en-CA');
-      return `<a class="card vs-card" href="#/scripts/${s.id}"><div class="card-b"><div class="vs-ct"><span class="vs-no">${esc(s.number)}</span><span class="badge ${ST[s.status][1]}">${ST[s.status][0]}</span>${s.approved_at ? '<span class="badge b-GREEN">✅ Script approved</span>' : ''}</div>
+      const posted = isPosted(s, cpSt), vok = ['approved', 'posted'].includes(cpSt[s.content_post_id]), mayPost = writer() || (can('marketing.edit') && (s.created_by === state.profile.id || s.assignee_id === state.profile.id));
+      return `<a class="card vs-card${posted ? ' posted' : ''}" href="#/scripts/${s.id}"><div class="card-b"><div class="vs-ct"><span class="vs-no">${esc(s.number)}</span><span class="badge ${ST[s.status][1]}">${ST[s.status][0]}</span>${posted ? '<span class="badge b-GREEN">✅ Posted</span>' : s.approved_at ? '<span class="badge b-GREEN">✅ Script approved</span>' : ''}</div>
         <h4>${esc(s.title)}</h4>${s.main_message ? `<p class="vs-mm">${esc(s.main_message.length > 140 ? s.main_message.slice(0, 140) + '…' : s.main_message)}</p>` : ''}<div class="vs-pl">${(s.platforms || []).map((p) => `<span>${esc(p)}</span>`).join('')}</div>
         <div class="vs-meta"><span>${icon('note')} ${nq} question${nq === 1 ? '' : 's'}</span><span class="vs-dc" data-dc="${s.id}"></span>${(() => { const ms = s.video_script_media || [], n = (k) => ms.filter((m) => secOf(m) === k).length;
           return `<span title="From the office · Raw footage & drafts · Final video">${icon('folder')} ${ms.length ? `${n('brief')} · ${n('work')} · ${n('final')}` : '0 files'}</span>${n('final') ? `<span style="color:#067647;font-weight:700">${icon('award')} Final video in</span>` : ''}`; })()}</div>
-        <div class="vs-meta"><span>${icon('user')} ${esc(staffName(s.assignee_id) || 'Unassigned')}</span><span style="${late ? 'color:#B42318;font-weight:700' : ''}">${icon('calendar')} ${s.due_date ? 'Due ' + fmtDate(s.due_date, { month: 'short', day: 'numeric' }) : 'No due date'}</span>${s.pdf_saved_at ? `<span style="color:#067647">${icon('check')} PDF in OneDrive</span>` : ''}</div></div></a>`; }).join('')}</div>`
+        <div class="vs-meta"><span>${icon('user')} ${esc(staffName(s.assignee_id) || 'Unassigned')}</span><span style="${late ? 'color:#B42318;font-weight:700' : ''}">${icon('calendar')} ${s.due_date ? 'Due ' + fmtDate(s.due_date, { month: 'short', day: 'numeric' }) : 'No due date'}</span>${s.pdf_saved_at ? `<span style="color:#067647">${icon('check')} PDF in OneDrive</span>` : ''}</div>
+        ${mayPost ? `<div class="vs-post" data-post="${s.id}" ${!posted && !writer() && !vok ? 'title="You can mark it posted once the RCIC approves the video"' : ''}><button type="button" data-v="0" class="${posted ? '' : 'on'}">Not posted</button><button type="button" data-v="1" class="${posted ? 'on' : ''}" ${!posted && !writer() && !vok ? 'disabled' : ''}>✓ Posted</button></div>`
+          : `<div class="vs-post ro"><span class="${posted ? 'on' : ''}">${posted ? '✓ Posted' : 'Not posted'}</span></div>`}</div></a>`; }).join('')}</div>`
       : `<div class="card"><div class="empty">${icon('video')}<div>${filter === 'all' ? 'No video scripts yet.' : 'Nothing here.'}</div></div></div>`;
     dcPaint?.();
   };
   dcPaint = async () => { const ids = [...el.querySelectorAll('[data-dc]')].map((x) => x.dataset.dc); const cs = await dcCounts('script', ids).catch(() => ({}));
     el.querySelectorAll('[data-dc]').forEach((x) => { const c = cs[x.dataset.dc]; x.innerHTML = c?.total ? dcBadge(c) : ''; }); };
+  el.querySelector('#list').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-post] button'); if (!b && !e.target.closest('.vs-post')) return;
+    e.preventDefault(); e.stopPropagation(); if (!b || b.disabled || b.classList.contains('on')) return;
+    const s = rows.find((x) => x.id === b.closest('[data-post]').dataset.post), on = b.dataset.v === '1', cp = postSt[s.content_post_id];
+    b.closest('[data-post]').querySelectorAll('button').forEach((x) => (x.disabled = true));
+    const { error } = await db.from('video_scripts').update({ posted_at: on ? new Date().toISOString() : null }).eq('id', s.id);
+    if (error) { fail(error); return draw(); }
+    // Keep the Marketing content plan in step (posted once approved; back to approved if the owner undoes it)
+    if (s.content_post_id && on && cp === 'approved') await db.from('content_posts').update({ status: 'posted' }).eq('id', s.content_post_id);
+    if (s.content_post_id && !on && cp === 'posted' && writer()) await db.from('content_posts').update({ status: 'approved' }).eq('id', s.content_post_id);
+    toast(on ? 'Marked as posted' : 'Marked as not posted'); draw();
+  });
   el.querySelector('#f').onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return; filter = k; sessionStorage.setItem('gi_vs_f', k); draw(); };
   draw();
 }
@@ -170,6 +189,8 @@ function videoBanner(s, P, A, M) {
     ? box('#EEF2F8', '#C9D4E6', '#0B2A5C', `<b>📤 Published to ${esc(staffName(s.assignee_id) || 'marketing')}${s.published_at ? ` on ${fmtDate(s.published_at)}` : ''}.</b> ${fin ? 'A final video is in.' : 'Waiting for the video: when they put the finished cut in Final video, you are asked to approve it.'}`)
     : box('#EEF2F8', '#C9D4E6', '#0B2A5C', '<b>🎬 Make this video.</b> When it is finished, put it in <b>Final video</b> below: it is sent to the RCIC for approval. <b>Post it only after it is approved.</b>');
 }
+
+const isPosted = (s, cpSt) => !!s.posted_at || cpSt[s.content_post_id] === 'posted';
 
 async function editor(el, id) {
   const [{ data: s, error }, { data: media }, o] = await Promise.all([db.from('video_scripts').select('*').eq('id', id).single(), db.from('video_script_media').select('*').eq('script_id', id).order('created_at'), org()]);
@@ -570,6 +591,14 @@ const CSS = `<style>
 .vs-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
 .vs-card{color:inherit;transition:transform .15s,box-shadow .15s}.vs-card:hover{transform:translateY(-2px);box-shadow:0 18px 40px rgba(0,0,0,.3)}
 .vs-card .card-b{display:flex;flex-direction:column;gap:8px}.vs-card h4{margin:0;color:#0B2A5C;font-size:16px;font-family:var(--serif)}
+.vs-card.posted{background:linear-gradient(180deg,#ECFDF3,#DCFAE6) !important;border:2px solid #12B76A !important;box-shadow:0 6px 18px rgba(18,183,106,.18)}
+.vs-card.posted h4{color:#05603A}
+.vs-card .vs-ct{flex-wrap:wrap;gap:6px}.vs-card .vs-no{white-space:nowrap;margin-right:auto}
+.vs-post{display:flex;margin-top:10px;border:1px solid #D0D5DD;border-radius:10px;overflow:hidden;background:#fff;width:max-content}
+.vs-post button,.vs-post span{border:0;background:none;padding:6px 14px;font:inherit;font-size:12.5px;font-weight:700;color:#475467;cursor:pointer}
+.vs-post button+button{border-left:1px solid #D0D5DD}.vs-post button.on[data-v="0"]{background:#F2F4F7;color:#344054}
+.vs-post button.on[data-v="1"],.vs-post span.on{background:#12B76A;color:#fff}.vs-post button:disabled:not(.on){opacity:.45;cursor:not-allowed}
+.vs-post.ro{border-style:dashed}.vs-post.ro span{cursor:default}
 .vs-ai{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;padding:10px 12px;border-radius:12px;background:linear-gradient(135deg,#FFF8E6,#FDF1D2);border:1px solid #F1D58A}.vs-ai small{flex:1;min-width:160px;color:#7A5A12;font-size:12px}
 .vs-ct{display:flex;justify-content:space-between;align-items:center}.vs-no{font-size:12px;font-weight:700;color:#B8861F;letter-spacing:.06em}
 .vs-pl{display:flex;flex-wrap:wrap;gap:4px}.vs-pl span{font-size:11px;font-weight:600;background:#EEF2F8;color:#0B2A5C;border-radius:99px;padding:2px 8px}
