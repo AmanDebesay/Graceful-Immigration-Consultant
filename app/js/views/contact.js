@@ -275,51 +275,58 @@ export async function render(el, [id], { setTitle }) {
       .fs-st.op{background:#ECFDF3;color:#067647}.fs-st.cl{background:#F2F4F7;color:#475467}.fs-card.fs-all{min-width:130px;justify-content:center}</style>`;
     drawLeft(sums);
   }
-  // One card per stage under the contact: click it to see that stage's details (and the tabs show only that stage).
+  // One card per stage under the contact, each in its own colour: the client's name, email and phone, the stage's dates
+  // and money, and its label (Open, Closed or Abandoned, with a button to change it). Click a card: the page shows that stage.
+  const ST_COL = ['#0B2A5C', '#0E7C66', '#6941C6', '#9E1F4B', '#B54708', '#1570EF', '#475467'];
+  const stStatus = (x) => (x.abandoned_at ? 'abandoned' : x.closed_on ? 'closed' : 'open');
+  const ST_LBL = { open: 'Open', closed: 'Closed', abandoned: 'Abandoned' };
   function drawLeft(sums) {
     const box = el.querySelector('#fsLeft'); if (!box) return;
-    const list = stages.length ? stages : [{ number: 1, name: '', started_on: day(c.created_at), closed_on: null, note: '', whole: true }];
-    const ofSt = (x, kind, row, d) => (x.whole ? true : stageOfM(kind, row, d) === x.number);
-    const agIn = (x) => money3.ag.filter((a) => { if (x.whole) return true; const d = day(a.created_at); return (x.number === 1 || d >= x.started_on) && (!x.closed_on || d <= x.closed_on); });
-    box.innerHTML = `<div class="fsl-h">${icon('layers')} File stages</div>${list.map((x) => {
-      const m3 = x.whole ? { billed: money3.iv.filter((i) => i.status !== 'void' && i.status !== 'draft').reduce((a, i) => a + +i.total, 0), paid: money3.iv.filter((i) => i.status !== 'void' && i.status !== 'draft').reduce((a, i) => a + +(i.amount_paid || 0), 0), trust: money3.tr.reduce((a, t) => a + (t.type === 'deposit' ? +t.amount : -t.amount), 0) } : sums(x);
-      const open = !x.whole && view === String(x.number) && openSt === x.number;
-      const ivs = money3.iv.filter((i) => i.status !== 'void' && ofSt(x, 'invoice', i, i.issue_date)), trs = money3.tr.filter((t) => ofSt(x, 'trust', t, t.txn_date)), ags = agIn(x);
-      return `<div class="fsl ${!x.whole && view === String(x.number) ? 'on' : ''} ${open ? 'open' : ''}" data-fsl="${x.whole ? '' : x.number}">
-        <div class="fsl-top"><b>Stage ${x.number}</b><span class="fs-st ${x.closed_on ? 'cl' : 'op'}">${x.closed_on ? 'Closed' : 'Open'}</span><span class="fsl-ch">${icon('down')}</span></div>
-        ${x.name ? `<div class="fsl-nm">${esc(x.name)}</div>` : x.whole ? '<div class="fsl-nm">The whole file so far</div>' : ''}
-        <small class="fsl-d">${x.started_on ? fmtDate(x.started_on) : 'Start'} – ${x.closed_on ? fmtDate(x.closed_on) : 'now'}</small>
-        ${fin ? `<div class="fsl-m"><span><small>Billed</small>${money(m3.billed)}</span><span><small>Paid</small>${money(m3.paid)}</span><span><small>Trust</small>${money(m3.trust)}</span></div>` : ''}
-        <div class="fsl-det">
-          ${x.note ? `<p class="fsl-note">${esc(x.note)}</p>` : ''}
-          <div class="fsl-sec"><b>Agreements</b>${ags.length ? ags.map((a) => `<div>${esc(a.number || 'Agreement')} · ${esc(String(a.type || '').replace(/_/g, ' '))} <em>${esc(a.status)}</em></div>`).join('') : '<div class="dk-muted">None</div>'}</div>
-          ${fin ? `<div class="fsl-sec"><b>Invoices</b>${ivs.length ? ivs.map((i) => `<div>${esc(i.number || 'Invoice')} · ${fmtDate(i.issue_date)} <em>${money(i.total)} · ${esc(i.status)}</em></div>`).join('') : '<div class="dk-muted">None</div>'}</div>
-          <div class="fsl-sec"><b>Trust</b>${trs.length ? trs.map((t) => `<div>${fmtDate(t.txn_date)} · ${esc(t.type)}${t.memo ? ` · ${esc(String(t.memo).slice(0, 40))}` : ''} <em>${money(t.amount)}</em></div>`).join('') : '<div class="dk-muted">None</div>'}</div>` : ''}
-          <div class="fsl-act">${['activity', 'agreements', 'billing'].filter((k) => tabs.querySelector(`[data-k="${k}"]`)).map((k) => `<button class="btn btn-sm" data-fsgo="${k}">${{ activity: 'Activity', agreements: 'Agreements', billing: 'Billing' }[k]}</button>`).join('')}</div>
+    const list = stages.length ? stages : [{ number: 1, name: '', started_on: day(c.created_at), closed_on: null, whole: true }];
+    box.innerHTML = `<div class="fsl-h">${icon('layers')} File stages <small>click a card to open that stage</small></div>${list.map((x, i) => {
+      const live = money3.iv.filter((v) => v.status !== 'void' && v.status !== 'draft');
+      const m3 = x.whole ? { billed: live.reduce((a, v) => a + +v.total, 0), paid: live.reduce((a, v) => a + +(v.amount_paid || 0), 0), trust: money3.tr.reduce((a, t) => a + (t.type === 'deposit' ? +t.amount : -t.amount), 0) } : sums(x);
+      const st = stStatus(x), on = x.whole || view === String(x.number), last = i === list.length - 1;
+      return `<div class="fsl ${on ? 'on' : ''}" data-fsl="${x.whole ? '' : x.number}" style="--sc:${ST_COL[(x.number - 1) % ST_COL.length]}">
+        <div class="fsl-band"><span class="fsl-no">Stage ${x.number}</span>${x.name ? `<span class="fsl-nm">${esc(x.name)}</span>` : ''}<span class="fsl-st ${st}">${ST_LBL[st]}</span></div>
+        <div class="fsl-b"><b class="fsl-cn">${esc(c.full_name)}</b>
+          <div class="fsl-kv">${icon('mail')}<span>${c.email ? esc(c.email) : '—'}</span></div>
+          <div class="fsl-kv">${icon('phone')}<span>${c.phone ? esc(c.phone) : '—'}</span></div>
+          <div class="fsl-kv">${icon('calendar')}<span>${x.started_on ? fmtDate(x.started_on) : 'Start'} – ${x.closed_on ? fmtDate(x.closed_on) : 'now'}</span></div>
+          ${fin ? `<div class="fsl-m"><span><small>Billed</small>${money(m3.billed)}</span><span><small>Paid</small>${money(m3.paid)}</span><span><small>Trust</small>${money(m3.trust)}</span></div>` : ''}
+          ${edit ? `<div class="fsl-ctl"><label>Mark as</label><select class="input" data-fstat="${x.whole ? 1 : x.number}">${['open', 'closed', 'abandoned'].map((k) => `<option value="${k}" ${k === st ? 'selected' : ''} ${k === 'open' && !last ? 'disabled' : ''}>${ST_LBL[k]}</option>`).join('')}</select></div>` : ''}
         </div></div>`; }).join('')}
       ${stages.length > 1 ? `<button class="fsl-all ${view === 'all' ? 'on' : ''}" data-fsl="all">${icon('layers')} Whole file (all stages)</button>` : ''}
-      <style>#fsLeft{display:flex;flex-direction:column;gap:10px}.fsl-h{color:#F2C462;font-weight:800;font-size:12px;letter-spacing:.12em;text-transform:uppercase;display:flex;gap:6px;align-items:center;margin-top:2px}.fsl-h svg{width:14px;height:14px}
-      .fsl{background:#FFFEFB;border:1px solid rgba(226,174,69,.55);border-radius:16px;padding:12px 14px;cursor:pointer;box-shadow:0 10px 24px rgba(0,0,0,.22);color:#1D2939;transition:box-shadow .15s}
-      .fsl:hover{box-shadow:0 0 0 2px #E2AE45,0 10px 24px rgba(0,0,0,.22)}.fsl.on{box-shadow:0 0 0 3px #D6A23A,0 10px 24px rgba(0,0,0,.25)}
-      .fsl-top{display:flex;align-items:center;gap:8px}.fsl-top b{font-size:16px;color:#0B2A5C;flex:1}.fsl .fs-st{font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:1px 8px}
-      .fsl-ch svg{width:15px;height:15px;color:#98A2B3;transition:transform .15s}.fsl.open .fsl-ch svg{transform:rotate(180deg)}
-      .fsl-nm{font-weight:600;font-size:13px;color:#344054;margin-top:2px}.fsl-d{color:#667085;font-size:12px}
+      <style>#fsLeft{display:flex;flex-direction:column;gap:12px}.fsl-h{color:#F2C462;font-weight:800;font-size:12px;letter-spacing:.12em;text-transform:uppercase;display:flex;gap:6px;align-items:center;flex-wrap:wrap}.fsl-h svg{width:14px;height:14px}.fsl-h small{text-transform:none;letter-spacing:0;font-weight:500;color:#C9D3E6}
+      .fsl{background:#FFFEFB;border-radius:18px;overflow:hidden;cursor:pointer;box-shadow:0 12px 26px rgba(0,0,0,.28);color:#1D2939;border:2px solid transparent;transition:transform .12s,border-color .12s}
+      .fsl:hover{transform:translateY(-1px)}.fsl.on{border-color:#F2C462;box-shadow:0 0 0 3px rgba(242,196,98,.35),0 12px 26px rgba(0,0,0,.3)}
+      .fsl-band{background:linear-gradient(135deg,var(--sc),color-mix(in srgb,var(--sc) 70%,#000));color:#fff;padding:10px 14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+      .fsl-no{font-family:Georgia,serif;font-weight:700;font-size:17px}.fsl-nm{font-size:12.5px;opacity:.9;flex:1;min-width:0}.fsl-band .fsl-st{margin-left:auto}
+      .fsl-st{font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;border-radius:999px;padding:2px 9px}.fsl-st.open{background:#D1FADF;color:#05603A}.fsl-st.closed{background:#EAECF0;color:#344054}.fsl-st.abandoned{background:#FEE4E2;color:#B42318}
+      .fsl-b{padding:10px 14px 12px}.fsl-cn{display:block;font-size:15px;color:var(--sc);margin-bottom:4px}
+      .fsl-kv{display:flex;gap:7px;align-items:center;font-size:12.5px;color:#475467;padding:1px 0;min-width:0}.fsl-kv svg{width:13px;height:13px;flex:none;color:var(--sc)}.fsl-kv span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .fsl-m{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}.fsl-m span{background:#F9F5EC;border-radius:8px;padding:5px 7px;font-weight:700;color:#0B2A5C;font-size:13px}.fsl-m small{display:block;font-weight:600;color:#667085;font-size:10.5px}
-      .fsl-det{display:none;margin-top:10px;border-top:1px solid #EFE9DD;padding-top:8px;font-size:12.5px;cursor:default}.fsl.open .fsl-det{display:block}
-      .fsl-note{margin:0 0 8px;white-space:pre-wrap;color:#475467}.fsl-sec{margin-bottom:8px}.fsl-sec>b{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#98A2B3;margin-bottom:2px}.fsl-sec>div{display:flex;gap:6px;justify-content:space-between;padding:2px 0}.fsl-sec em{font-style:normal;font-weight:700;color:#0B2A5C;white-space:nowrap}
-      .fsl-act{display:flex;gap:6px;flex-wrap:wrap}
+      .fsl-ctl{display:flex;align-items:center;gap:8px;margin-top:8px;cursor:default}.fsl-ctl label{font-size:12px;color:#667085;font-weight:600}.fsl-ctl select{padding:4px 8px;height:auto;font-size:13px;flex:1}
       .fsl-all{border:1px dashed rgba(226,174,69,.7);background:transparent;color:#F2C462;border-radius:12px;padding:8px 12px;font:inherit;font-weight:700;cursor:pointer;display:flex;gap:6px;align-items:center;justify-content:center}.fsl-all.on{background:rgba(226,174,69,.18)}.fsl-all svg{width:14px;height:14px}</style>`;
   }
-  let openSt = null;
   el.querySelector('#fsLeft')?.addEventListener('click', (e) => {
-    const go = e.target.closest('[data-fsgo]');
-    if (go) { tab = go.dataset.fsgo; sessionStorage.setItem('gi_contact_tab', tab); fitTabs(false); showTab(); tabs.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
-    if (e.target.closest('.fsl-det')) return;
-    const card = e.target.closest('[data-fsl]'); if (!card || card.dataset.fsl === '') return;
-    const k = card.dataset.fsl;
-    if (k === 'all') { view = 'all'; openSt = null; }
-    else { openSt = view === k && openSt === +k ? null : +k; view = k; }
-    sessionStorage.setItem(`gi_stage_${id}`, view); drawStages(); showTab();
+    if (e.target.closest('.fsl-ctl')) return;
+    const card = e.target.closest('[data-fsl]'); if (!card) return;
+    if (card.dataset.fsl) { view = card.dataset.fsl; sessionStorage.setItem(`gi_stage_${id}`, view); drawStages(); showTab(); }
+    el.querySelector('.cx-main')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  // Open / Closed / Abandoned
+  el.querySelector('#fsLeft')?.addEventListener('change', async (e) => {
+    const sel = e.target.closest('[data-fstat]'); if (!sel) return;
+    const n = +sel.dataset.fstat, to = sel.value, x = stages.find((y) => y.number === n), today0 = new Date().toLocaleDateString('en-CA');
+    const ok = await confirmBox(`Mark stage ${n} as ${ST_LBL[to]}`, to === 'open' ? `Stage ${n} is open again: new work and money count in it.` : to === 'closed' ? `Stage ${n} is closed${x?.closed_on ? '' : ' today'}. To start the next piece of work, use “Close stage and open the next”.` : `Stage ${n} is marked abandoned (the client stopped)${x?.closed_on ? '' : ' as of today'}. Nothing is deleted.`, `Mark ${ST_LBL[to]}`);
+    if (!ok) { sel.value = x ? stStatus(x) : 'open'; return; }
+    try {
+      const patch = to === 'open' ? { closed_on: null, abandoned_at: null } : { closed_on: x?.closed_on || today0, abandoned_at: to === 'abandoned' ? new Date().toISOString() : null };
+      const { error: er } = x ? await db.from('file_stages').update(patch).eq('id', x.id) : await db.from('file_stages').insert({ contact_id: id, number: 1, started_on: day(c.created_at), ...patch });
+      if (er) throw er;
+      toast(`Stage ${n}: ${ST_LBL[to]}`); await drawStages(); showTab();
+    } catch (err) { fail(err); sel.value = x ? stStatus(x) : 'open'; }
   });
   el.querySelector('#fstages')?.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -341,7 +348,7 @@ export async function render(el, [id], { setTitle }) {
         const n1 = m.querySelector('#fsN1').value.trim() || null, n2 = m.querySelector('#fsN2').value.trim() || null, note = m.querySelector('#fsNote').value.trim() || null;
         if (curSt) {
           if (d < (curSt.started_on || '')) throw new Error(`Stage ${n} started on ${fmtDate(curSt.started_on)}: close it on or after that date.`);
-          const { error: er } = await db.from('file_stages').update({ closed_on: d, name: n1, note: note || curSt.note }).eq('id', curSt.id); if (er) throw er;
+          const { error: er } = await db.from('file_stages').update({ closed_on: curSt.closed_on && curSt.closed_on < d ? curSt.closed_on : d, name: n1 || curSt.name, note: note || curSt.note }).eq('id', curSt.id); if (er) throw er;
         } else {
           const { error: er } = await db.from('file_stages').insert({ contact_id: id, number: 1, name: n1, started_on: day(c.created_at), closed_on: d, note }); if (er) throw er;
         }
