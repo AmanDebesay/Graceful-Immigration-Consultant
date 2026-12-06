@@ -44,7 +44,8 @@ export async function render(el, [id], { setTitle }) {
       ${state.profile.role === 'owner' && !c.file_of ? `<button class="cx-btn" id="joinBtn" title="Join a sponsor, payer, family member or duplicate record into this file">${icon('users')} Join file</button>` : ''}
       ${can('crm.delete') ? `<button class="cx-btn" id="delBtn" aria-label="Delete">${icon('trash')}</button>` : ''}
     </div>
-    <div id="fsHome"></div>
+    <div id="fsHome"></div><div id="fsLeft" hidden></div>
+    <div id="fstages"></div>
     <div class="detail" id="cxDetail">
       <div class="grid" style="gap:16px">
         <div class="cx-prof">
@@ -61,12 +62,10 @@ export async function render(el, [id], { setTitle }) {
           </div></div>
         <div class="cx-money">${tile('handshake', 'Open deals', money((openDeals || []).filter((d) => !['won', 'lost'].includes(d.stage)).reduce((s, d) => s + +d.value, 0)))}
           ${fin ? tile('file', 'Total billed', money(billed)) + tile('wallet', 'Balance owing', money(owing), owing > 0) + tile('shield', 'Held in trust', money(trust)) : ''}</div>
-        <div id="fsLeft"></div>
       </div>
       <div class="cx-main">
         ${c.file_of ? `<div class="alert info" id="partOf" style="margin-bottom:10px">${icon('users')} This person is part of another client’s file. <a href="#/contacts/${c.file_of}">Open the main file →</a></div>` : ''}
         <div id="journey"></div>
-        <div id="fstages"></div>
         <div class="cx-tabs" id="tabs">${TABS.filter(Boolean).map((t) => `<button data-k="${t[0]}" ${CORE.includes(t[0]) ? '' : 'class="opt" hidden'}>${icon(t[2])}<span>${t[1]}</span></button>`).join('')}
           <button data-more class="cx-moreb" title="Show every tab">${icon('down')}<span>More</span></button></div>
         <div class="card-b" id="tabBody"></div>
@@ -243,7 +242,8 @@ export async function render(el, [id], { setTitle }) {
   const stageByDate = (d) => { const x = day(d); const st = stages.find((s2) => (s2.number === 1 || x >= s2.started_on) && (!s2.closed_on || x <= s2.closed_on)); return st ? st.number : (stages[stages.length - 1]?.number || 1); };
   const stageOfM = (kind, row, d) => smap.get(`${kind}:${row.id}`) || stageByDate(d);
   const inStageM = (kind, row, d) => (!stages.length || view === 'all' || !stages.some((x) => String(x.number) === view) ? true : stageOfM(kind, row, d) === +view);
-  const stageNote = () => { const w = win(); const st = stages.find((x) => String(x.number) === view); if (!w) return '';
+  const stageNote = () => '';
+  const stageNoteOld = () => { const w = win(); const st = stages.find((x) => String(x.number) === view); if (!w) return '';
     const what = st.closed_on ? `This stage is <b>closed</b>: this is its record.` : st.number > 1 ? `A <b>new stage</b>: the client’s basic information (What we know) carries over; agreements, billing, cases and activity start fresh.` : '';
     return `<div class="alert info" style="margin-bottom:10px">${icon('layers')} <b>Stage ${st.number}${st.name ? `: ${esc(st.name)}` : ''}</b> (${w.from ? fmtDate(w.from) : 'from the start'} – ${w.to ? fmtDate(w.to) : 'now'}). ${what} <a href="#" data-allst>See the whole file</a></div>`; };
   async function drawStages() {
@@ -265,19 +265,48 @@ export async function render(el, [id], { setTitle }) {
       return { billed: live.reduce((a, i) => a + +i.total, 0), paid: live.reduce((a, i) => a + +(i.amount_paid || 0), 0),
         trust: money3.tr.filter((t) => stageOfM('trust', t, t.txn_date) === st.number).reduce((a, t) => a + (t.type === 'deposit' ? +t.amount : -t.amount), 0) };
     };
-    box.innerHTML = `<div class="fs-bar">${icon('layers')}<b>File stages</b>
-      ${stages.length ? `<span class="dk-muted">Showing: <b style="color:#0B2A5C">${view === 'all' ? 'the whole file' : `Stage ${esc(view)}`}</b></span>${view === 'all' ? '' : '<button data-st="all">Whole file</button>'}<span class="dk-muted">· click a stage card on the left for its details</span>`
-        : '<span class="dk-muted">Stage 1 (the whole file so far)</span>'}
-      <div style="flex:1"></div>
-      <button class="btn btn-sm" data-home title="Back to the stage cards">${icon('layers')} All stage cards</button>
-      ${fin && can('finance.manage') && stages.length > 1 ? `<button class="btn btn-sm" data-sortm title="Choose which stage each payment, trust deposit and invoice belongs to">${icon('dollar')} Sort money into stages</button>` : ''}
-      ${edit ? `<button class="btn btn-sm" data-close>${icon('check')} Close stage ${curSt ? curSt.number : 1} and open stage ${curSt ? curSt.number + 1 : 2}</button>${stages.length ? `<button class="btn btn-ghost btn-sm" data-edst title="Rename stages or change dates">${icon('edit')}</button>` : ''}` : ''}</div>
-      <style>.fs-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 10px;padding:8px 12px;border:1px solid #E4DAC6;border-radius:12px;background:#FFFCF4;font-size:13px}.fs-bar>svg{width:15px;height:15px;color:#C9A24A}
-      .fs-bar button[data-st]{border:1px solid #E4DAC6;background:#fff;border-radius:999px;padding:3px 12px;font:inherit;font-size:12.5px;font-weight:700;color:#0B2A5C;cursor:pointer}.fs-bar button[data-st] small{font-weight:500;color:#98A2B3;margin-left:6px}
-      .fs-bar button[data-st].on{background:#0B2A5C;color:#fff;border-color:#0B2A5C}.fs-bar button[data-st].on small{color:#E9D8AE}
-      .fs-cards{display:flex;gap:8px;flex-wrap:wrap;width:100%;order:5}.fs-bar button.fs-card{border-radius:12px;padding:10px 14px;text-align:left;display:flex;flex-direction:column;gap:2px;min-width:190px;position:relative}
-      .fs-card b{font-size:15px}.fs-card .fs-nm{font-weight:600;font-size:12.5px}.fs-card small{margin:0 !important}.fs-card .fs-st{position:absolute;top:8px;right:10px;font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:1px 7px}
-      .fs-st.op{background:#ECFDF3;color:#067647}.fs-st.cl{background:#F2F4F7;color:#475467}.fs-card.fs-all{min-width:130px;justify-content:center}</style>`;
+    // The stage header: which stage of the file you are in, its status, dates and money, a switcher and the actions.
+    const cur = stages.find((x) => String(x.number) === view), whole = !cur;
+    const col = cur ? ST_COL[(cur.number - 1) % ST_COL.length] : '#0B2A5C', st = cur ? stStatus(cur) : 'open';
+    const live = money3.iv.filter((v) => v.status !== 'void' && v.status !== 'draft');
+    const m3 = cur ? sums(cur) : { billed: live.reduce((a, v) => a + +v.total, 0), paid: live.reduce((a, v) => a + +(v.amount_paid || 0), 0), trust: money3.tr.reduce((a, t) => a + (t.type === 'deposit' ? +t.amount : -t.amount), 0) };
+    const from = cur ? cur.started_on : day(c.created_at), to = cur ? cur.closed_on : null;
+    box.innerHTML = `<div class="sh" style="--sc:${col}">
+      <div class="sh-top">
+        <button class="sh-back" data-home>${icon('arrowL')} All stages</button>
+        ${stages.length ? `<div class="sh-sw">${stages.map((x) => `<button data-st="${x.number}" class="${view === String(x.number) ? 'on' : ''}" style="--c:${ST_COL[(x.number - 1) % ST_COL.length]}"><i></i>Stage ${x.number}</button>`).join('')}${stages.length > 1 ? `<button data-st="all" class="${view === 'all' ? 'on' : ''}" style="--c:#C9A24A"><i></i>Whole file</button>` : ''}</div>` : ''}
+      </div>
+      <div class="sh-main">
+        <div class="sh-id"><div class="sh-k">${whole && stages.length > 1 ? 'Whole file · all stages' : `Stage ${cur ? cur.number : 1}`}<span class="fsl-st ${st}">${ST_LBL[st]}</span></div>
+          <h2>${esc(cur?.name || (whole && stages.length > 1 ? c.full_name : stages.length ? 'Current stage' : 'The whole file so far'))}</h2>
+          <div class="sh-meta"><span>${icon('user')} ${esc(c.full_name)}</span>${c.email ? `<span>${icon('mail')} ${esc(c.email)}</span>` : ''}${c.phone ? `<span>${icon('phone')} ${esc(c.phone)}</span>` : ''}<span>${icon('calendar')} ${from ? fmtDate(from) : 'Start'} – ${to ? fmtDate(to) : 'now'}</span></div>
+          ${cur?.note ? `<p class="sh-note">${esc(cur.note)}</p>` : cur && cur.number > 1 && !to ? '<p class="sh-note">A new stage: What we know carries over; agreements, billing, cases and activity start fresh.</p>' : ''}</div>
+        ${fin ? `<div class="sh-money"><div><small>Billed</small><b>${money(m3.billed)}</b></div><div><small>Paid</small><b>${money(m3.paid)}</b></div><div><small>In trust</small><b>${money(m3.trust)}</b></div><div class="${m3.billed - m3.paid > 0 ? 'due' : ''}"><small>Owing</small><b>${money(Math.max(0, m3.billed - m3.paid))}</b></div></div>` : ''}
+      </div>
+      ${edit || (fin && can('finance.manage')) ? `<div class="sh-act">
+        ${edit && cur ? `<label>Mark as <select class="input" data-fstat="${cur.number}">${['open', 'closed', 'abandoned'].map((k) => `<option value="${k}" ${k === st ? 'selected' : ''} ${k === 'open' && cur !== curSt ? 'disabled' : ''}>${ST_LBL[k]}</option>`).join('')}</select></label>` : ''}
+        <span style="flex:1"></span>
+        ${fin && can('finance.manage') && stages.length > 1 ? `<button class="btn btn-sm" data-sortm>${icon('dollar')} Sort money into stages</button>` : ''}
+        ${edit && stages.length ? `<button class="btn btn-sm" data-edst>${icon('edit')} Names & dates</button>` : ''}
+        ${edit ? `<button class="btn btn-sm btn-gold" data-close>${icon('plus')} Close stage ${curSt ? curSt.number : 1} and open stage ${curSt ? curSt.number + 1 : 2}</button>` : ''}</div>` : ''}
+    </div>
+    <style>
+    .sh{border-radius:22px;overflow:hidden;margin:0 0 18px;background:#FFFEFB;box-shadow:0 18px 40px rgba(0,0,0,.35);border:1px solid rgba(226,174,69,.5)}
+    .sh-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 16px;background:linear-gradient(135deg,var(--sc),color-mix(in srgb,var(--sc) 60%,#000))}
+    .sh-back{border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.1);color:#fff;border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;font-weight:700;cursor:pointer;display:flex;gap:6px;align-items:center}.sh-back:hover{background:rgba(255,255,255,.2)}.sh-back svg{width:14px;height:14px}
+    .sh-sw{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}.sh-sw button{border:0;background:rgba(255,255,255,.12);color:#E6ECF7;border-radius:999px;padding:5px 12px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;display:flex;gap:6px;align-items:center}
+    .sh-sw button i{width:9px;height:9px;border-radius:50%;background:var(--c);box-shadow:0 0 0 2px #fff}.sh-sw button.on{background:#fff;color:#0B2A5C}
+    .sh-main{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;padding:18px 22px;background:linear-gradient(135deg,var(--sc),color-mix(in srgb,var(--sc) 70%,#000));color:#fff;position:relative}
+    .sh-main::after{content:"";position:absolute;right:-60px;bottom:-60px;width:320px;height:120px;border-radius:50%;border-top:4px solid rgba(242,196,98,.8);transform:rotate(-12deg);pointer-events:none}
+    .sh-id{flex:1;min-width:280px}.sh-k{display:flex;gap:10px;align-items:center;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:800;color:#F2C462}
+    .sh-id h2{margin:4px 0 8px;font-family:var(--serif,Georgia,serif);font-size:28px;line-height:1.15;color:#fff}
+    .sh-meta{display:flex;gap:16px;flex-wrap:wrap;font-size:13.5px;color:#E1E8F5}.sh-meta span{display:flex;gap:6px;align-items:center}.sh-meta svg{width:14px;height:14px;color:#F2C462}
+    .sh-note{margin:10px 0 0;font-size:13px;color:#D5DEEE;max-width:720px}
+    .sh-money{display:grid;grid-template-columns:repeat(4,minmax(96px,1fr));gap:8px;position:relative;z-index:1}.sh-money div{background:rgba(255,255,255,.95);border-radius:14px;padding:9px 12px;color:#0B2A5C;box-shadow:0 6px 14px rgba(0,0,0,.18)}
+    .sh-money small{display:block;font-size:11px;font-weight:700;color:#667085;text-transform:uppercase;letter-spacing:.05em}.sh-money b{font-size:18px}.sh-money .due b{color:#B42318}
+    .sh-act{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:#FBF6EA;border-top:1px solid #EFE3C8}.sh-act label{display:flex;gap:8px;align-items:center;font-size:13px;font-weight:700;color:#0B2A5C}.sh-act select{padding:4px 8px;height:auto;width:auto;font-size:13px}
+    @media(max-width:900px){.sh-money{grid-template-columns:repeat(2,1fr);width:100%}}
+    </style>`;
     drawLeft(sums);
   }
   // One card per stage under the contact, each in its own colour: the client's name, email and phone, the stage's dates
@@ -322,7 +351,7 @@ export async function render(el, [id], { setTitle }) {
     }
   }
   // Stage cards first; the full page for a stage after a click
-  const applyOpen = () => { const o = openedFor === id; el.querySelector('#cxDetail').style.display = o ? '' : 'none'; el.querySelector('#fsHome').style.display = o ? 'none' : ''; };
+  const applyOpen = () => { const o = openedFor === id; el.querySelector('#cxDetail').style.display = o ? '' : 'none'; el.querySelector('#fstages').style.display = o ? '' : 'none'; el.querySelector('#fsHome').style.display = o ? 'none' : ''; };
   const leave = () => { if (!location.hash.includes(id)) { openedFor = null; window.removeEventListener('hashchange', leave); } };
   window.addEventListener('hashchange', leave);
   applyOpen();
@@ -354,6 +383,7 @@ export async function render(el, [id], { setTitle }) {
   };
   el.querySelector('#fsLeft')?.addEventListener('change', (e) => { const sel = e.target.closest('[data-fstat]'); if (sel) onStat(sel); });
   el.querySelector('#fsLeft')?.addEventListener('fstat', (e) => onStat(e.detail));
+  el.querySelector('#fstages')?.addEventListener('change', (e) => { const sel = e.target.closest('[data-fstat]'); if (sel) onStat(sel); });
   el.querySelector('#fstages')?.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.st) { view = b.dataset.st; sessionStorage.setItem(`gi_stage_${id}`, view); drawStages(); return showTab(); }
