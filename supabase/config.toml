@@ -494,3 +494,6 @@ verify_jwt = false
 
 [functions.system-updates]
 verify_jwt = false
+
+[functions.tracker]
+verify_jwt = false

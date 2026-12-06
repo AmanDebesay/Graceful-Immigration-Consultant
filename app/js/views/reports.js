@@ -1,5 +1,5 @@
 // Reports centre: P&L, Balance Sheet, Trial Balance, A/R Aging, GST, General Ledger, Sales by client/service, Expenses by category.
-import { db, esc, icon, fmtDate, rpc, today, can } from '../core.js';
+import { db, esc, icon, fmtDate, rpc, today, can, state, callFn, fail, toast, timeAgo } from '../core.js';
 import { money, accounts, downloadCsv, orgSettings } from '../fin.js';
 
 const REPORTS = [
@@ -24,8 +24,28 @@ export async function render(el) {
 
 function drawIndex(el) {
   const groups = [...new Set(REPORTS.map((x) => x[3]))];
-  el.innerHTML = groups.map((g) => `<h3 style="margin:6px 0 10px;color:var(--navy)">${g}</h3><div class="grid g-3" style="margin-bottom:22px">
+  el.innerHTML = (state.profile?.role === 'owner' ? '<div id="xlTrack"></div>' : '') + groups.map((g) => `<h3 style="margin:6px 0 10px;color:var(--navy)">${g}</h3><div class="grid g-3" style="margin-bottom:22px">
     ${REPORTS.filter((x) => x[3] === g).map(([k, t, d]) => `<a class="card kpi" href="#/reports?r=${k}"><div class="kpi-ico gold">${icon('trend')}</div><div><b style="font-size:15px">${t}</b><em>${d}</em></div></a>`).join('')}</div>`).join('');
+  if (state.profile?.role === 'owner') trackerCard(el.querySelector('#xlTrack'));
+}
+
+// Excel tracker in OneDrive (owner only): last update, open it, update it now.
+async function trackerCard(box) {
+  const { data } = await db.from('tracker_runs').select('ran_at, ok, url, files, rows, error').order('ran_at', { ascending: false }).limit(5);
+  const last = (data || [])[0], good = (data || []).find((x) => x.ok);
+  box.innerHTML = `<div class="card" style="margin-bottom:22px"><div class="card-b" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+      <div class="xl-ico">X</div>
+      <div style="flex:1;min-width:260px"><b style="font-size:16px;color:var(--navy)">Excel tracker</b> <small class="dk-muted">OneDrive › Practice Hub Reports › Graceful Tracker.xlsx</small>
+        <div style="font-size:13px;color:#475467;margin-top:3px">Who called and why, the applicant, each file stage (open, closed or abandoned), billed, paid, in trust and owing; plus every call, payment, trust entry and invoice. Updated every night from the dashboard. It is for reading and filtering: changes made in Excel are not kept.</div>
+        <div style="font-size:12.5px;margin-top:5px">${good ? `<span style="color:#067647">✓ Last updated ${timeAgo(good.ran_at)}${good.files != null ? ` · ${good.files} client files, ${good.rows} stage rows` : ''}</span>` : '<span class="dk-muted">Not made yet: click Update now.</span>'}${last && !last.ok ? `<br><span style="color:#B42318">Last try failed ${timeAgo(last.ran_at)}: ${esc(last.error || '')}</span>` : ''}</div></div>
+      ${good?.url ? `<a class="btn" href="${esc(good.url)}" target="_blank" rel="noopener">${icon('external')} Open in Excel</a>` : ''}
+      <button class="btn btn-gold" id="xlUp">${icon('upload')} Update now</button></div></div>
+    <style>.xl-ico{width:46px;height:46px;border-radius:12px;background:linear-gradient(135deg,#1D6F42,#107C41);color:#fff;display:grid;place-items:center;font:800 22px Arial,sans-serif;flex:none;box-shadow:0 4px 12px rgba(16,124,65,.3)}</style>`;
+  box.querySelector('#xlUp').onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Updating… (up to a minute)';
+    try { const r = await callFn('tracker', {}); toast(`Excel tracker updated: ${r.files} client files`); trackerCard(box); }
+    catch (err) { fail(err); trackerCard(box); }
+  };
 }
 
 function periodPresets() {

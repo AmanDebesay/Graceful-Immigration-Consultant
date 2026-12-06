@@ -161,3 +161,20 @@ export async function saveAgreementToDrive(admin: SupabaseClient, agreementId: s
   }).select().single();
   return doc;
 }
+
+/** Saves bytes (e.g. an Excel workbook) as a file, replacing one of the same name. Returns the drive item. */
+export async function putBytes(user: string, folderId: string, name: string, bytes: Uint8Array, type: string) {
+  if (bytes.length < 3_500_000)
+    return g(`${base(user)}/items/${folderId}:/${enc(name)}:/content?@microsoft.graph.conflictBehavior=replace`, { method: "PUT", raw: true, headers: { "Content-Type": type }, body: bytes });
+  const s = await uploadSessionReplace(user, folderId, name);
+  const CH = 5 * 327680;
+  let last: any = null;
+  for (let at = 0; at < bytes.length; at += CH) {
+    const part = bytes.slice(at, at + CH);
+    const res = await fetch(s.uploadUrl, { method: "PUT", headers: { "Content-Length": String(part.length), "Content-Range": `bytes ${at}-${at + part.length - 1}/${bytes.length}` }, body: part });
+    if (res.status === 423) throw new Error("locked");
+    if (!res.ok && res.status !== 202) throw new Error(`OneDrive upload failed (${res.status})`);
+    last = res.status === 202 ? null : await res.json();
+  }
+  return last;
+}
