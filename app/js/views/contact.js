@@ -3,6 +3,9 @@ import { db, state, can, canDraftAgreements, esc, icon, STAGES, triageBadge, pri
 import { money, invoiceBadge, newInvoice, receivePayment, trustTxn } from '../fin.js';
 import { logActivity, editDeal, editCase, dealBadge, caseBadge, ACT_LABEL, ACT_ICON, composeEmail } from '../crm.js';
 
+// The client page opens on the file's stage cards; clicking a card opens the full page for that stage (kept while you
+// stay on this client).
+let openedFor = null;
 export async function render(el, [id], { setTitle }) {
   const { data: c, error } = await db.from('contacts').select('*, companies(id, name)').eq('id', id).single();
   if (error) { el.innerHTML = '<div class="alert err">Contact not found.</div>'; return; }
@@ -41,7 +44,8 @@ export async function render(el, [id], { setTitle }) {
       ${state.profile.role === 'owner' && !c.file_of ? `<button class="cx-btn" id="joinBtn" title="Join a sponsor, payer, family member or duplicate record into this file">${icon('users')} Join file</button>` : ''}
       ${can('crm.delete') ? `<button class="cx-btn" id="delBtn" aria-label="Delete">${icon('trash')}</button>` : ''}
     </div>
-    <div class="detail">
+    <div id="fsHome"></div>
+    <div class="detail" id="cxDetail">
       <div class="grid" style="gap:16px">
         <div class="cx-prof">
           <div class="cx-head">${clientAvatar(c, 'cx-av')}
@@ -265,6 +269,7 @@ export async function render(el, [id], { setTitle }) {
       ${stages.length ? `<span class="dk-muted">Showing: <b style="color:#0B2A5C">${view === 'all' ? 'the whole file' : `Stage ${esc(view)}`}</b></span>${view === 'all' ? '' : '<button data-st="all">Whole file</button>'}<span class="dk-muted">· click a stage card on the left for its details</span>`
         : '<span class="dk-muted">Stage 1 (the whole file so far)</span>'}
       <div style="flex:1"></div>
+      <button class="btn btn-sm" data-home title="Back to the stage cards">${icon('layers')} All stage cards</button>
       ${fin && can('finance.manage') && stages.length > 1 ? `<button class="btn btn-sm" data-sortm title="Choose which stage each payment, trust deposit and invoice belongs to">${icon('dollar')} Sort money into stages</button>` : ''}
       ${edit ? `<button class="btn btn-sm" data-close>${icon('check')} Close stage ${curSt ? curSt.number : 1} and open stage ${curSt ? curSt.number + 1 : 2}</button>${stages.length ? `<button class="btn btn-ghost btn-sm" data-edst title="Rename stages or change dates">${icon('edit')}</button>` : ''}` : ''}</div>
       <style>.fs-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 10px;padding:8px 12px;border:1px solid #E4DAC6;border-radius:12px;background:#FFFCF4;font-size:13px}.fs-bar>svg{width:15px;height:15px;color:#C9A24A}
@@ -281,7 +286,7 @@ export async function render(el, [id], { setTitle }) {
   const stStatus = (x) => (x.abandoned_at ? 'abandoned' : x.closed_on ? 'closed' : 'open');
   const ST_LBL = { open: 'Open', closed: 'Closed', abandoned: 'Abandoned' };
   function drawLeft(sums) {
-    const box = el.querySelector('#fsLeft'); if (!box) return;
+    const box = el.querySelector('#fsLeft'), home = el.querySelector('#fsHome'); if (!box) return;
     const list = stages.length ? stages : [{ number: 1, name: '', started_on: day(c.created_at), closed_on: null, whole: true }];
     box.innerHTML = `<div class="fsl-h">${icon('layers')} File stages <small>click a card to open that stage</small></div>${list.map((x, i) => {
       const live = money3.iv.filter((v) => v.status !== 'void' && v.status !== 'draft');
@@ -308,7 +313,27 @@ export async function render(el, [id], { setTitle }) {
       .fsl-m{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}.fsl-m span{background:#F9F5EC;border-radius:8px;padding:5px 7px;font-weight:700;color:#0B2A5C;font-size:13px}.fsl-m small{display:block;font-weight:600;color:#667085;font-size:10.5px}
       .fsl-ctl{display:flex;align-items:center;gap:8px;margin-top:8px;cursor:default}.fsl-ctl label{font-size:12px;color:#667085;font-weight:600}.fsl-ctl select{padding:4px 8px;height:auto;font-size:13px;flex:1}
       .fsl-all{border:1px dashed rgba(226,174,69,.7);background:transparent;color:#F2C462;border-radius:12px;padding:8px 12px;font:inherit;font-weight:700;cursor:pointer;display:flex;gap:6px;align-items:center;justify-content:center}.fsl-all.on{background:rgba(226,174,69,.18)}.fsl-all svg{width:14px;height:14px}</style>`;
+    if (home) {
+      home.innerHTML = `<div class="fsh-top"><div><div class="fsl-h">${icon('layers')} File stages</div><p>Click a stage card to open the client’s file for that stage.</p></div>
+        ${edit ? `<button class="btn btn-gold" data-newst>${icon('plus')} Close stage ${stages.length ? stages[stages.length - 1].number : 1} and open stage ${stages.length ? stages[stages.length - 1].number + 1 : 2}</button>` : ''}</div>
+        <div class="fsh-grid">${box.innerHTML.replace(/^<div class="fsl-h">[\s\S]*?<\/div>/, '')}</div>
+        <style>#fsHome .fsh-top{display:flex;gap:12px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin:4px 0 14px}#fsHome .fsh-top p{margin:4px 0 0;color:#C9D3E6;font-size:13.5px}#fsHome .fsl-h{font-size:14px}
+        #fsHome .fsh-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px;align-items:start}#fsHome .fsl.on{border-color:transparent;box-shadow:0 12px 26px rgba(0,0,0,.28)}#fsHome .fsl:hover{border-color:#F2C462}#fsHome .fsl-all{min-height:60px}</style>`;
+    }
   }
+  // Stage cards first; the full page for a stage after a click
+  const applyOpen = () => { const o = openedFor === id; el.querySelector('#cxDetail').style.display = o ? '' : 'none'; el.querySelector('#fsHome').style.display = o ? 'none' : ''; };
+  const leave = () => { if (!location.hash.includes(id)) { openedFor = null; window.removeEventListener('hashchange', leave); } };
+  window.addEventListener('hashchange', leave);
+  applyOpen();
+  el.querySelector('#fsHome')?.addEventListener('click', (e) => {
+    if (e.target.closest('.fsl-ctl')) return;
+    if (e.target.closest('[data-newst]')) return closeStage();
+    const card = e.target.closest('[data-fsl]'); if (!card) return;
+    view = card.dataset.fsl || 'all'; sessionStorage.setItem(`gi_stage_${id}`, view); openedFor = id; applyOpen(); drawStages(); showTab(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  el.querySelector('#fsHome')?.addEventListener('change', (e) => { const sel = e.target.closest('[data-fstat]'); if (sel) el.querySelector('#fsLeft').dispatchEvent(new CustomEvent('fstat', { detail: sel })); });
+  el.querySelector('#fstages')?.addEventListener('click', (e) => { if (e.target.closest('[data-home]')) { openedFor = null; applyOpen(); drawStages(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
   el.querySelector('#fsLeft')?.addEventListener('click', (e) => {
     if (e.target.closest('.fsl-ctl')) return;
     const card = e.target.closest('[data-fsl]'); if (!card) return;
@@ -316,8 +341,7 @@ export async function render(el, [id], { setTitle }) {
     el.querySelector('.cx-main')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   // Open / Closed / Abandoned
-  el.querySelector('#fsLeft')?.addEventListener('change', async (e) => {
-    const sel = e.target.closest('[data-fstat]'); if (!sel) return;
+  const onStat = async (sel) => {
     const n = +sel.dataset.fstat, to = sel.value, x = stages.find((y) => y.number === n), today0 = new Date().toLocaleDateString('en-CA');
     const ok = await confirmBox(`Mark stage ${n} as ${ST_LBL[to]}`, to === 'open' ? `Stage ${n} is open again: new work and money count in it.` : to === 'closed' ? `Stage ${n} is closed${x?.closed_on ? '' : ' today'}. To start the next piece of work, use “Close stage and open the next”.` : `Stage ${n} is marked abandoned (the client stopped)${x?.closed_on ? '' : ' as of today'}. Nothing is deleted.`, `Mark ${ST_LBL[to]}`);
     if (!ok) { sel.value = x ? stStatus(x) : 'open'; return; }
@@ -327,7 +351,9 @@ export async function render(el, [id], { setTitle }) {
       if (er) throw er;
       toast(`Stage ${n}: ${ST_LBL[to]}`); await drawStages(); showTab();
     } catch (err) { fail(err); sel.value = x ? stStatus(x) : 'open'; }
-  });
+  };
+  el.querySelector('#fsLeft')?.addEventListener('change', (e) => { const sel = e.target.closest('[data-fstat]'); if (sel) onStat(sel); });
+  el.querySelector('#fsLeft')?.addEventListener('fstat', (e) => onStat(e.detail));
   el.querySelector('#fstages')?.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.st) { view = b.dataset.st; sessionStorage.setItem(`gi_stage_${id}`, view); drawStages(); return showTab(); }
