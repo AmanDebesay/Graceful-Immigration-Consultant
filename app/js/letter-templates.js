@@ -348,7 +348,27 @@ const STYLE = `<style>
 @media print{@page{size:letter;margin:0.6in}.sl{padding:0;max-width:none}.sl .ph{background:none}}
 </style>`;
 
-/** ctx: { org, logo, signer: { name, credentials, title, college_id }, signature, clean } */
+// ── Letterhead (editable: double-click it on the letter) ──
+// lh: { name, lines, align: left|center|right, logo: left|right|top|none, logo_size, name_size, line_size }
+export function defaultLetterhead(o = {}) {
+  return { name: o.business_name || '', align: 'right', logo: 'left', logo_size: 104, name_size: 17, line_size: 9.5,
+    lines: [o.address || '', [o.phone, o.email].filter(Boolean).join(' · '), 'www.gracefulimmigration.ca',
+      [o.rcic_name, 'RCIC-IRB'].filter(Boolean).join(', ') + (o.licence_number ? ' · CICC College ID ' + o.licence_number : '')].filter((x) => x.trim()).join('\n') };
+}
+const clampN = (v, lo, hi, dflt) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt; };
+export function letterheadHtml(ctx) {
+  const lh = { ...defaultLetterhead(ctx.org || {}), ...(ctx.letterhead || {}) };
+  const al = ['left', 'center', 'right'].includes(lh.align) ? lh.align : 'right';
+  const pos = ['left', 'right', 'top', 'none'].includes(lh.logo) ? lh.logo : 'left';
+  const ls = clampN(lh.logo_size, 50, 200, 104), ns = clampN(lh.name_size, 10, 28, 17), ts = clampN(lh.line_size, 7, 14, 9.5);
+  const img = ctx.logo && pos !== 'none' ? `<img src="${esc(ctx.logo)}" alt="" style="width:${ls}px;height:auto;display:block${pos === 'top' ? `;margin:${al === 'center' ? '0 auto 8px' : al === 'right' ? '0 0 8px auto' : '0 0 8px'}` : ''}">` : '';
+  const text = `<div class="org" style="font-size:${ns}pt">${esc(lh.name || '')}</div><div class="oline" style="font-size:${ts}pt">${String(lh.lines || '').split('\n').map(esc).join('<br>')}</div>`;
+  const cell = `<td style="text-align:${al}">${pos === 'top' ? img : ''}${text}</td>`;
+  const side = `<td style="width:${ls + 16}px${pos === 'right' ? ';text-align:right' : ''}">${pos === 'right' ? `<div style="display:inline-block">${img}</div>` : img}</td>`;
+  return `<table class="lh" width="100%"${ctx.editLh ? ' data-lh title="Double-click to edit the letterhead"' : ''}><tr>${pos === 'left' ? side : ''}${cell}${pos === 'right' ? side : ''}</tr></table>`;
+}
+
+/** ctx: { org, logo, letterhead, signer: { name, credentials, title, college_id }, signature, clean } */
 export function letterHtml(L, type, ctx) {
   const t = TYPES[type] || TYPES.general, d = L || {}, o = ctx.org || {};
   const pl = t.particulars.map((p) => (Array.isArray(p) ? p : [p, P[p]?.[0] || p]));
@@ -361,9 +381,7 @@ export function letterHtml(L, type, ctx) {
   const fee = { online: 'The processing fees were paid online; the receipt is enclosed.', included: 'Payment of the processing fees is included with this application.', exempt: 'No processing fee is payable for this request.' }[d.fees] || '';
   const rep = d.rep_statement ? `<p>We have been retained by ${esc(name || 'the Applicant')} to represent them in this matter. Enclosed is the Use of a Representative form (IMM 5476), which authorizes us under the <i>Privacy Act</i> to act and receive information on the Applicant’s behalf, together with the completed application forms and supporting documents. ${fee} We ask that all correspondence be directed to our office.</p>` : (fee ? `<p>${fee}</p>` : '');
   return `${STYLE}<div class="sl${ctx.clean ? ' print-clean' : ''}">
-  <table class="lh" width="100%"><tr><td style="width:120px">${ctx.logo ? `<img src="${esc(ctx.logo)}" alt="">` : ''}</td>
-    <td style="text-align:right"><div class="org">${esc(o.business_name || '')}</div>
-    <div class="oline">${esc(o.address || '')}<br>${esc([o.phone, o.email].filter(Boolean).join(' · '))}<br>www.gracefulimmigration.ca<br>${esc([o.rcic_name, 'RCIC-IRB'].filter(Boolean).join(', '))}${o.licence_number ? ' · CICC College ID ' + esc(o.licence_number) : ''}</div></td></tr></table>
+  ${letterheadHtml(ctx)}
   <div class="rule"></div>
   <p>${esc(fmtLong(d.date))}</p>
   ${d.delivery && DELIVERY[d.delivery] ? `<p style="font-weight:bold;font-size:10.5pt;letter-spacing:.04em;text-transform:uppercase">${esc(DELIVERY[d.delivery])}</p>` : ''}

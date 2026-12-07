@@ -1501,3 +1501,4 @@ html[data-theme="dark"] body{background:#050E1F}
 /* Who else has this file open */
 .viewing{display:inline-flex;gap:6px;align-items:center;margin-left:10px;padding:4px 10px;border-radius:999px;background:rgba(18,183,106,.16);border:1px solid rgba(18,183,106,.45);color:#fff;font-size:12.5px}.viewing svg{width:14px;height:14px;color:#6CE9A6}
 .md-tw{overflow-x:auto;margin:6px 0 10px}.md-t{border-collapse:collapse;width:100%;font-size:13px;background:#fff}.md-t th,.md-t td{border:1px solid #E4DAC6;padding:6px 8px;vertical-align:top;text-align:left}.md-t th{background:#F7F1E3;color:#0B2A5C;font-weight:700}.md-t tr:nth-child(even) td{background:#FDFBF6}
+#pv [data-lh]{cursor:pointer;border-radius:6px;transition:outline-color .15s;outline:2px dashed transparent;outline-offset:6px}#pv [data-lh]:hover{outline-color:#C9A24A}

@@ -1,7 +1,7 @@
 // Submission letter editor: guided form on the left, readiness check + live letter on the right.
 // Drafts autosave. The RCIC finalizes (locks) the letter; their saved handwritten signature is placed on it then.
 import { db, state, can, esc, icon, fmtDate, fmtDateTime, modal, confirmBox, toast, fail, callFn } from '../core.js';
-import { TYPES, COACH, DELIVERY, letterHtml, letterText, checkLetter } from '../letter-templates.js';
+import { TYPES, COACH, DELIVERY, letterHtml, letterText, checkLetter, defaultLetterhead, letterheadHtml } from '../letter-templates.js';
 import { letterBadge } from './letters.js';
 
 const P_LABEL = { applicant: 'Principal applicant', dob: 'Date of birth', passport: 'Passport number', our_file: 'Our file number', uci: 'UCI', app_no: 'Application number', citizenship: 'Country of citizenship', residence: 'Country of residence', status: 'Current status in Canada', app_type: 'Application' };
@@ -26,7 +26,7 @@ export async function render(el, [id], { setTitle }) {
 
   const sg = me?.email_sig || {};
   const draftSigner = { name: me?.full_name || org?.rcic_name, credentials: sg.credentials || 'RCIC-IRB', title: sg.title || me?.job_title || '', college_id: sg.college_id || org?.licence_number };
-  const ctx = (clean = false) => ({ org, logo: LOGO(), clean, signer: d.signed || (canFinal ? draftSigner : { name: org?.rcic_name, credentials: 'RCIC-IRB', college_id: org?.licence_number }), signature: L.status === 'final' ? d.signed?.signature : '' });
+  const ctx = (clean = false) => ({ org, logo: LOGO(), clean, letterhead: d.letterhead || org?.letterhead || null, editLh: !clean && !locked, signer: d.signed || (canFinal ? draftSigner : { name: org?.rcic_name, credentials: 'RCIC-IRB', college_id: org?.licence_number }), signature: L.status === 'final' ? d.signed?.signature : '' });
   const tmplSec = (key) => t.sections.find((s) => s.key === key);
   const pList = t.particulars.map((p) => (Array.isArray(p) ? p : [p, P_LABEL[p] || p]));
   const dis = locked ? 'disabled' : '';
@@ -94,7 +94,7 @@ export async function render(el, [id], { setTitle }) {
     ${L.status === 'final' ? `<div class="alert ok no-print">Final — signed by ${esc(d.signed?.name || '')} on ${fmtDate(L.finalized_at)}. ${canFinal ? 'Reopen it to make changes.' : ''}</div>` : ''}
     <div class="agr-layout"><div class="card agr-form" id="form">${form()}</div>
       <div><div class="card sl-ready" id="ready"></div>
-        <div class="card agr-preview"><div class="card-h"><h3>Letter</h3><small style="color:var(--muted)">Yellow = still to fill in</small></div><div class="card-b" id="pv" style="padding:0;overflow:auto"></div></div></div></div>`;
+        <div class="card agr-preview"><div class="card-h"><h3>Letter</h3><small style="color:var(--muted)">Yellow = still to fill in${locked ? '' : ' · Double-click the letterhead to edit it'}</small></div><div class="card-b" id="pv" style="padding:0;overflow:auto"></div></div></div></div>`;
 
   const pv = el.querySelector('#pv'), ready = el.querySelector('#ready'), saved = el.querySelector('#saved');
   const knownNames = () => [d.particulars.sponsor].filter(Boolean).flatMap((n) => String(n).split(/\s+/));
@@ -400,6 +400,55 @@ ${text.slice(0, 600)}…` : text });
     if (er) return fail(er);
     toast('Draft deleted'); location.hash = `#/contacts/${L.contact_id}`;
   });
+
+  // ── Letterhead editor: double-click the letterhead on the letter ──
+  pv.addEventListener('dblclick', (e) => { if (!locked && e.target.closest('[data-lh]')) { window.getSelection()?.removeAllRanges(); editLetterhead(); } });
+  function editLetterhead() {
+    const std = defaultLetterhead(org || {});
+    let lh = { ...std, ...(d.letterhead || org?.letterhead || {}) };
+    const mayDefault = can('settings.manage');
+    const seg = (k, opts) => `<div class="lh-seg" data-seg="${k}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(lh[k]) === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+    const mm = modal({ title: 'Edit letterhead', wide: true,
+      body: `<style>.lh-seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}.lh-seg button{border:0;background:#fff;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;color:#344054}
+        .lh-seg button+button{border-left:1px solid var(--line)}.lh-seg button.on{background:var(--navy);color:#fff}.lh-pv{border:1px dashed #D9CBA8;border-radius:10px;background:#fff;overflow:auto;margin-bottom:12px}
+        .lh-pv .sl{padding:18px 26px 4px}.lh-g{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.lh-g input[type=range]{width:100%}</style>
+        <div class="lh-pv" id="lhPv"></div>
+        <div class="field"><label>Business name</label><input class="input" id="lhName" value="${esc(lh.name)}"></div>
+        <div class="field"><label>Lines under the name (one per line)</label><textarea class="input" id="lhLines" rows="5">${esc(lh.lines)}</textarea></div>
+        <div class="row" style="gap:18px;flex-wrap:wrap;margin-bottom:10px">
+          <div><label style="display:block;font-size:12.5px;font-weight:600;margin-bottom:4px">Align text</label>${seg('align', [['left', '⇤ Left'], ['center', '↔ Centre'], ['right', 'Right ⇥']])}</div>
+          <div><label style="display:block;font-size:12.5px;font-weight:600;margin-bottom:4px">Logo</label>${seg('logo', [['left', 'Left'], ['top', 'Above'], ['right', 'Right'], ['none', 'Hide']])}</div></div>
+        <div class="lh-g"><div class="field"><label>Logo size <span id="lsV"></span></label><input type="range" id="lhLs" min="50" max="200" step="2" value="${lh.logo_size}"></div>
+          <div class="field"><label>Name size <span id="nsV"></span></label><input type="range" id="lhNs" min="10" max="28" step="0.5" value="${lh.name_size}"></div>
+          <div class="field"><label>Line size <span id="tsV"></span></label><input type="range" id="lhTs" min="7" max="14" step="0.5" value="${lh.line_size}"></div></div>
+        <p class="dk-muted" style="font-size:12.5px;margin:4px 0 0"><b>Save for this letter</b> changes only this letter.${mayDefault ? ' <b>Save for all letters</b> makes it the standard letterhead for every submission letter (letters with their own letterhead keep it).' : ''}</p>`,
+      actions: [{ label: 'Cancel' }, { label: 'Reset to standard', onClick: () => { lh = { ...std, ...(org?.letterhead || {}) }; fill(); return false; } },
+        ...(mayDefault ? [{ label: 'Save for all letters', onClick: async () => {
+          const { error: er } = await db.from('org_settings').update({ letterhead: lh }).eq('id', 1);
+          if (er) throw er;
+          org.letterhead = lh; delete d.letterhead; changed(); toast('Letterhead saved for all letters');
+        } }] : []),
+        { label: 'Save for this letter', cls: 'btn-primary', onClick: () => { d.letterhead = lh; changed(); toast('Letterhead updated'); } }] });
+    const m = mm.el, $ = (q) => m.querySelector(q);
+    const draw = () => {
+      $('#lhPv').innerHTML = `<div class="sl" style="font-family:Arial,Helvetica,sans-serif;color:#1C2333">${letterheadHtml({ org, logo: LOGO(), letterhead: lh })}</div>`;
+      $('#lsV').textContent = lh.logo_size + 'px'; $('#nsV').textContent = lh.name_size + 'pt'; $('#tsV').textContent = lh.line_size + 'pt';
+    };
+    const fill = () => {
+      $('#lhName').value = lh.name; $('#lhLines').value = lh.lines; $('#lhLs').value = lh.logo_size; $('#lhNs').value = lh.name_size; $('#lhTs').value = lh.line_size;
+      m.querySelectorAll('[data-seg]').forEach((g) => g.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(lh[g.dataset.seg]))));
+      draw();
+    };
+    m.addEventListener('input', (e) => {
+      const id = e.target.id;
+      if (id === 'lhName') lh.name = e.target.value; else if (id === 'lhLines') lh.lines = e.target.value;
+      else if (id === 'lhLs') lh.logo_size = +e.target.value; else if (id === 'lhNs') lh.name_size = +e.target.value; else if (id === 'lhTs') lh.line_size = +e.target.value;
+      else return;
+      draw();
+    });
+    m.addEventListener('click', (e) => { const b = e.target.closest('[data-seg] button'); if (!b) return; lh[b.closest('[data-seg]').dataset.seg] = b.dataset.v; fill(); });
+    draw();
+  }
 
   refresh();
 }
