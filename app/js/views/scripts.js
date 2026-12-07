@@ -175,7 +175,7 @@ function reviewBanner(s, A, me) {
 
 // Where the video stands, on top of the script. Marketing sends numbered versions (video, text or PDF);
 // the RCIC approves one or comments what to change, and marketing sends the next version.
-function videoBanner(s, P, A, M, V, mayS) {
+function videoBanner(s, P, A, M, V, mayS, unsent = []) {
   const box = (bg, bd, c, html) => `<div class="alert" style="background:${bg};border:1px solid ${bd};color:${c};font-size:14.5px;margin-bottom:12px">${html}</div>`;
   const last = V[V.length - 1], who = esc(staffName(s.assignee_id) || 'Your marketing person');
   const sendBtn = (label) => mayS ? `<button class="btn btn-sm btn-gold" data-send>${icon('bell')} ${label}</button>` : '';
@@ -185,6 +185,13 @@ function videoBanner(s, P, A, M, V, mayS) {
     ? box('#FFF6E0', '#F5D78E', '#7A4D00', `${row(`<b>📨 ${esc(staffName(last.submitted_by) || 'Marketing')} sent version ${last.version} for your approval</b> ${timeAgo(last.submitted_at)}. Check it below, then approve it or comment what to change. They are notified at once.`,
         `<button class="btn btn-sm btn-gold" id="vok">${icon('check')} Approve</button><button class="btn btn-sm" id="vno">${icon('pen')} Comment &amp; ask for changes</button>`)}${versionBody(last, M)}`)
     : box('#FFF6E0', '#F5D78E', '#7A4D00', `<b>⏳ Version ${last.version} is waiting for the RCIC’s approval.</b> Do not post it yet: you are notified as soon as it is approved or a change is asked.${versionBody(last, M)}`);
+  if (unsent.length) {
+    const up = staffName(unsent[0].uploaded_by) || 'Marketing', chips = `<div class="vs-vfiles" style="margin-top:8px">${unsent.map((m) => `<button type="button" class="vs-vf" data-vpv="${m.id}">${icon(/^video/.test(m.mime || '') ? 'video' : 'file')} ${esc(m.name)}</button>`).join('')}</div>`;
+    return A
+      ? box('#FFF6E0', '#F5D78E', '#7A4D00', `${row(`<b>📥 ${esc(up)} put ${unsent.length === 1 ? 'a file' : unsent.length + ' files'} in Marketing’s version</b> ${timeAgo(unsent[unsent.length - 1].created_at)}, without clicking Send for approval. Watch ${unsent.length === 1 ? 'it' : 'them'}, then approve or comment: it is recorded as version ${(last?.version || 0) + 1} and ${esc(up)} is notified.`,
+          `<button class="btn btn-sm btn-gold" data-rv>${icon('check')} Approve or comment</button>`)}${chips}`)
+      : box('#EEF2F8', '#C9D4E6', '#0B2A5C', `${row(`<b>📤 You put ${unsent.length === 1 ? 'a file' : unsent.length + ' files'} in Marketing’s version but haven’t sent ${unsent.length === 1 ? 'it' : 'them'}.</b> When your version is ready, click <b>Send for approval</b>.`, sendBtn('Send for approval'))}${chips}`);
+  }
   if (last?.decision === 'approved') return box('#ECFDF3', '#ABEFC6', '#067647', row(`<b>✅ Version ${last.version} approved</b>${last.decided_by ? ` by ${esc(staffName(last.decided_by))}` : ''} ${timeAgo(last.decided_at)}.${A ? '' : ' You can post it now, then switch the card to <b>Posted</b>.'}${last.decision_note ? `<div style="margin-top:4px">“${esc(last.decision_note)}”</div>` : ''}`, sendBtn('Send a new version')));
   if (last?.decision === 'changes') return box('#FEF3F2', '#FECDCA', '#B42318', row(`<b>✏️ Changes asked on version ${last.version}</b> ${timeAgo(last.decided_at)}.<div style="margin-top:4px;white-space:pre-wrap">“${esc(last.decision_note || '')}”</div>${A ? `<div style="margin-top:4px">${who} is fixing it and will send version ${last.version + 1}.</div>` : `<div style="margin-top:4px">Fix it, then send version ${last.version + 1}.</div>`}`, sendBtn(`Send version ${last.version + 1}`)));
   // Before the first version (a video put in the old "Final video" may already be waiting)
@@ -220,6 +227,8 @@ async function editor(el, id) {
     db.from('video_script_versions').select('*').eq('script_id', id).order('version').then((r) => r.data || [])]) : [null, []];
   if (error) { el.innerHTML = `<div class="card"><div class="empty">${icon('video')}<div><b>This script isn't ready for you yet</b><br>The office is still writing it. You'll get a notification and an email as soon as it is published to you.</div><a class="btn btn-sm" href="#/scripts" style="margin-top:10px">${icon('arrowL')} Back to Video Scripts</a></div></div>`; return; }
   const me = state.profile.id, A = writer(), M = media || [];
+  APPR = {}; for (const v of V) for (const mid of v.media_ids || []) APPR[mid] = { st: v.decision || 'waiting', v: v.version };
+  const unsent = M.filter((m) => secOf(m) === 'final' && !APPR[m.id]).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
   const W = A || (can('marketing.edit') && (s.created_by === me || s.assignee_id === me)), mayS = W && (!A || s.assignee_id === me), canDel = A || (can('marketing.edit') && s.created_by === me);
   let timer = null, saved = JSON.stringify(s), dirtyPdf = false;
   const reload = () => editor(el, id);
@@ -232,7 +241,7 @@ async function editor(el, id) {
       ${A && s.status === 'review' ? `<button class="btn btn-gold" id="approve">${icon('check')} Approve</button>` : ''}
       ${A && s.status === 'review' ? `<button class="btn" id="changes">${icon('pen')} Ask for changes</button>` : ''}
       ${canDel ? `<button class="btn btn-danger" id="del" title="Delete">${icon('trash')}</button>` : ''}</div>
-    ${s.status !== 'draft' && s.status !== 'review' ? videoBanner(s, P, A, M, V, mayS) + versionsCard(V, M) : reviewBanner(s, A, me)}
+    ${s.status !== 'draft' && s.status !== 'review' ? videoBanner(s, P, A, M, V, mayS, unsent) + versionsCard(V, M) : reviewBanner(s, A, me)}
     <div id="ban">${s.pdf_saved_at ? `<div class="alert info">${icon('check')} PDF saved in OneDrive ${timeAgo(s.pdf_saved_at)}${s.pdf_url ? ` · <a href="${esc(s.pdf_url)}" target="_blank" rel="noopener">open it</a>` : ''}. <span id="pdfOld" hidden><b>You changed the script since:</b> click “Save PDF to OneDrive” to update it.</span></div>` : ''}</div>
     ${s.status !== 'draft' && s.status !== 'review' ? `<div class="card" style="margin-bottom:14px"><div class="card-b" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b style="color:#0B2A5C">Progress</b>
       <div class="seg" id="prog">${['ready', 'filming', 'editing', 'done'].map((k) => `<button data-k="${k}" class="${s.status === k ? 'on' : ''}">${ST[k][0]}</button>`).join('')}</div>
@@ -402,6 +411,24 @@ async function editor(el, id) {
   $('#vno')?.addEventListener('click', () => modal({ title: `Comment on version ${pend.version}`,
     body: `<div class="field"><label>What should be changed? <small class="dk-muted">be specific: the time in the video, the line of text, the word</small></label><textarea class="input" id="vn" rows="6" maxlength="4000" placeholder="e.g. At 0:20 say “may be eligible”, not “will qualify”. Translate the closing line too."></textarea></div><p class="dk-muted">They are notified, fix it and send version ${pend.version + 1}.</p>`,
     actions: [{ label: 'Cancel' }, { label: 'Ask for changes', cls: 'btn-gold', onClick: (md) => { const n = md.querySelector('#vn').value.trim(); if (!n) throw new Error('Say what to change.'); return decide(false, n); } }] }));
+  // Files put in Marketing's version but never sent: the RCIC approves or comments on them directly (recorded as a version)
+  const reviewFiles = (only) => {
+    if (pend) { window.scrollTo({ top: 0, behavior: 'smooth' }); return toast(`Version ${pend.version} is waiting: approve it or comment at the top.`); }
+    if (!unsent.length) return;
+    const go = async (md, ok) => {
+      const ids = [...md.querySelectorAll('.vs-pick input:checked')].map((x) => x.value), n = md.querySelector('#rv_n').value.trim();
+      if (!ids.length) throw new Error('Choose the files.');
+      if (!ok && !n) throw new Error('Say what to change.');
+      await rpc('video_version_review_files', { p_script: id, p_media: ids, p_ok: ok, p_note: n || null });
+      toast(ok ? 'Approved and recorded. They are notified and can post it.' : 'Sent. They are notified to fix it and send the next version.'); reload();
+    };
+    modal({ title: `Approve or comment: version ${(V[V.length - 1]?.version || 0) + 1}`, wide: true,
+      body: `<div class="field"><label>Files</label><div class="vs-pick">${unsent.map((m) => `<label><input type="checkbox" value="${m.id}" ${!only || only === m.id ? 'checked' : ''}> ${icon(/^video/.test(m.mime || '') ? 'video' : 'file')} ${esc(m.name)} <small class="dk-muted">${fsize(m.size)} · ${esc(staffName(m.uploaded_by) || '')} · ${timeAgo(m.created_at)}</small></label>`).join('')}</div></div>
+        <div class="field"><label>Comment <small class="dk-muted">needed to ask for changes; optional to approve</small></label><textarea class="input" id="rv_n" rows="5" maxlength="4000" placeholder="e.g. Good. Or: At 0:20 say “may be eligible”, not “will qualify”."></textarea></div>
+        <p class="dk-muted" style="margin:0">It is recorded as a version on the script, the files get an approval label, and ${esc(staffName(unsent[0].uploaded_by) || 'your marketing person')} is notified.</p>`,
+      actions: [{ label: 'Cancel' }, { label: 'Ask for changes', onClick: (md) => go(md, false) }, { label: 'Approve', cls: 'btn-gold', onClick: (md) => go(md, true) }] });
+  };
+  el.querySelectorAll('[data-rv]').forEach((b) => (b.onclick = () => reviewFiles(null)));
   el.querySelectorAll('[data-send]').forEach((b) => (b.onclick = () => {
     const fin = M.filter((m) => secOf(m) === 'final'), prev = V[V.length - 1], used = new Set(V.flatMap((v) => v.media_ids || []));
     modal({ title: `Send version ${(prev?.version || 0) + 1} for approval`, wide: true,
@@ -487,6 +514,7 @@ async function editor(el, id) {
   $('#fbox').addEventListener('click', async (e) => {
     const f = e.target.closest('[data-fo],[data-back]');
     if (f) { who = f.dataset.back !== undefined ? null : f.dataset.fo; drawFiles(); return; }
+    const rv = e.target.closest('[data-rvf]'); if (rv) return reviewFiles(rv.dataset.rvf);
     const b = e.target.closest('[data-pv],[data-dl],[data-od],[data-to],[data-rm]'); if (!b) return;
     b.closest('details')?.removeAttribute('open');
     const m = byId(b.dataset.pv || b.dataset.dl || b.dataset.od || b.dataset.mvid || b.dataset.rm); if (!m) return;
@@ -595,6 +623,15 @@ function viewer(list, at, { link, download, thumbs }) {
   show();
 }
 
+// Approval label on files in Marketing's version (set when a script opens): media id → { st, v }
+let APPR = {};
+function apprPill(m) {
+  const a = APPR[m.id];
+  if (!a) return `<div class="vs-ap none">Not sent for approval${writer() ? `<button type="button" data-rvf="${m.id}">Approve or comment</button>` : ''}</div>`;
+  if (a.st === 'approved') return `<div class="vs-ap ok">✅ Approved · version ${a.v}</div>`;
+  if (a.st === 'changes') return `<div class="vs-ap ch">✏️ Changes asked · version ${a.v}</div>`;
+  return `<div class="vs-ap wt">⏳ Waiting for approval · version ${a.v}${writer() ? '<button type="button" data-rvf="top">Review</button>' : ''}</div>`;
+}
 const UPL = 'image/*,video/*,audio/*,.pdf,.doc,.docx,.ppt,.pptx,.zip,.srt,.psd,.ai';
 function sectionsHtml(M, W) {
   return Object.entries(SEC).map(([k, x]) => { const fs = M.filter((m) => secOf(m) === k);
@@ -628,7 +665,7 @@ function tile(m, k, chip = false) {
   const kind = kindOf(m), mine = m.uploaded_by === state.profile.id, moves = Object.keys(SEC).filter((x) => x !== k && canPut(x) && (writer() || mine));
   return `<div class="vs-tile"><button class="vs-th ${kind}" data-pv="${m.id}" data-thumb="${m.id}" title="Preview">${icon(kind === 'vid' ? 'video' : kind === 'img' ? 'camera' : kind === 'aud' ? 'pulse' : 'file')}
       ${kind === 'vid' || kind === 'aud' ? `<i class="vs-play">${SVG.play}</i>` : ''}<span class="vs-dur" hidden></span>${chip ? `<span class="vf-chip ${k}">${SEC[k].t}</span>` : ''}</button>
-    <div class="vs-tb"><b title="${esc(m.name)}">${esc(m.name)}</b><small><span class="vs-av" title="${esc(staffName(m.uploaded_by))}">${initials(m.uploaded_by)}</span>${ext(m) ? `<span class="vs-ext">${ext(m)}</span>` : ''}${fsize(m.size)} · ${timeAgo(m.created_at)}</small></div>
+    <div class="vs-tb"><b title="${esc(m.name)}">${esc(m.name)}</b><small><span class="vs-av" title="${esc(staffName(m.uploaded_by))}">${initials(m.uploaded_by)}</span>${ext(m) ? `<span class="vs-ext">${ext(m)}</span>` : ''}${fsize(m.size)} · ${timeAgo(m.created_at)}</small>${k === 'final' ? apprPill(m) : ''}</div>
     <div class="vs-ta"><button data-pv="${m.id}">${SVG.eye}<span>Preview</span></button><button data-dl="${m.id}">${SVG.dl}<span>Download</span></button>
       <details class="vs-more"><summary title="More">${SVG.more}</summary><div>
         <button data-od="${m.id}">${icon('external')} Open in OneDrive</button>
@@ -642,6 +679,8 @@ const CSS = `<style>
 .vs-vtext{white-space:pre-wrap;background:#fff;border:1px solid #EADFC4;border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.55;max-height:320px;overflow:auto;unicode-bidi:plaintext}
 .vs-vers>summary{cursor:pointer;list-style:none}.vs-vers>summary::-webkit-details-marker{display:none}.vs-vrow{padding:10px 0;border-top:1px dashed var(--line)}.vs-vrow:first-child{border-top:0;padding-top:0}
 .vs-vdec{margin-top:8px;padding:8px 10px;border-radius:8px;font-size:13.5px}.vs-vdec.approved{background:#ECFDF3;color:#067647}.vs-vdec.changes{background:#FEF3F2;color:#B42318}
+.vs-ap{margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;font-weight:700;border-radius:8px;padding:4px 8px}.vs-ap.ok{background:#ECFDF3;color:#067647}.vs-ap.ch{background:#FEF3F2;color:#B42318}.vs-ap.wt{background:#FFF6E0;color:#7A4D00}.vs-ap.none{background:#F2F4F7;color:#475467}
+.vs-ap button{margin-left:auto;border:1px solid #C9A24A;background:#FDF6E3;color:#7A4D00;border-radius:99px;padding:2px 10px;font:inherit;font-size:11.5px;cursor:pointer}.vs-ap button:hover{background:#C9A24A;color:#fff}
 .vs-pick{display:flex;flex-direction:column;gap:6px;max-height:200px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:8px 10px}.vs-pick label{display:flex;gap:8px;align-items:center;font-size:13.5px}
 .vs-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
 .vs-card{color:inherit;transition:transform .15s,box-shadow .15s}.vs-card:hover{transform:translateY(-2px);box-shadow:0 18px 40px rgba(0,0,0,.3)}
