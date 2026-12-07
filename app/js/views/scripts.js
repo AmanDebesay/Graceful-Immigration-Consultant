@@ -22,7 +22,7 @@ const author = () => writer() || can('marketing.edit');   // can write a script
 const SEC = {
   brief: { t: 'From the office', d: 'Reference images, logos and examples for this video', ic: 'briefcase' },
   work: { t: 'Raw footage & drafts', d: 'Clips, voice-overs and rough cuts while the video is being made', ic: 'camera' },
-  final: { t: 'Final video', d: 'The finished cut. Adding it here sends it to the RCIC for approval', ic: 'award' },
+  final: { t: 'Marketing’s version', d: 'The video, PDF or text you send for approval. When it is ready, click “Send for approval” at the top', ic: 'award' },
 };
 const secOf = (m) => m.section || (state.staff.find((x) => x.id === m.uploaded_by)?.role === 'marketing' ? 'work' : 'brief');
 const canPut = (k) => writer() || k !== 'brief';
@@ -76,7 +76,7 @@ export function scriptDoc(s, o, media = []) {
       <li>No promises or guarantees of approval, visas, jobs or outcomes.</li><li>Information must be accurate and current; no misleading “limited time” claims.</li>
       <li>Show the consultant’s name, “RCIC” and CICC licence number where required.</li><li>No client stories, photos or testimonials without the client’s written consent.</li>
       <li>End with how to reach us: gracefulimmigration.ca or (403) 915-4230.</li>
-      <li>Put the finished video in “Final video” on this script; it goes to the RCIC for approval. Wait for approval before posting.</li></ul></div>
+      <li>Review and translate the script, put your video or PDF in “Marketing’s version” (or type your text), then click “Send for approval”. Post only after it is approved.</li></ul></div>
     <div class="vs-sign"><div>Approved by ${e(o.rcic_name || 'RCIC')}, RCIC-IRB</div><div>Received by ${e(staffName(s.assignee_id) || 'marketing')}</div></div>
   </div>`;
 }
@@ -137,7 +137,7 @@ export async function render(el, [id] = []) {
       return `<a class="card vs-card${posted ? ' posted' : ''}" href="#/scripts/${s.id}"><div class="card-b"><div class="vs-ct"><span class="vs-no">${esc(s.number)}</span><span class="badge ${ST[s.status][1]}">${ST[s.status][0]}</span>${posted ? '<span class="badge b-GREEN">✅ Posted</span>' : s.approved_at ? '<span class="badge b-GREEN">✅ Script approved</span>' : ''}</div>
         <h4>${esc(s.title)}</h4>${s.main_message ? `<p class="vs-mm">${esc(s.main_message.length > 140 ? s.main_message.slice(0, 140) + '…' : s.main_message)}</p>` : ''}<div class="vs-pl">${(s.platforms || []).map((p) => `<span>${esc(p)}</span>`).join('')}</div>
         <div class="vs-meta"><span>${icon('note')} ${nq} question${nq === 1 ? '' : 's'}</span><span class="vs-dc" data-dc="${s.id}"></span>${(() => { const ms = s.video_script_media || [], n = (k) => ms.filter((m) => secOf(m) === k).length;
-          return `<span title="From the office · Raw footage & drafts · Final video">${icon('folder')} ${ms.length ? `${n('brief')} · ${n('work')} · ${n('final')}` : '0 files'}</span>${n('final') ? `<span style="color:#067647;font-weight:700">${icon('award')} Final video in</span>` : ''}`; })()}</div>
+          return `<span title="From the office · Raw footage & drafts · Marketing’s version">${icon('folder')} ${ms.length ? `${n('brief')} · ${n('work')} · ${n('final')}` : '0 files'}</span>${n('final') ? `<span style="color:#067647;font-weight:700">${icon('award')} Version in</span>` : ''}`; })()}</div>
         <div class="vs-meta"><span>${icon('user')} ${esc(staffName(s.assignee_id) || 'Unassigned')}</span><span style="${late ? 'color:#B42318;font-weight:700' : ''}">${icon('calendar')} ${s.due_date ? 'Due ' + fmtDate(s.due_date, { month: 'short', day: 'numeric' }) : 'No due date'}</span>${s.pdf_saved_at ? `<span style="color:#067647">${icon('check')} PDF in OneDrive</span>` : ''}</div>
         ${mayPost ? `<div class="vs-post" data-post="${s.id}"><button type="button" data-v="0" class="${posted ? '' : 'on'}">Not posted</button><button type="button" data-v="1" class="${posted ? 'on' : ''}">✓ Posted</button></div>`
           : `<div class="vs-post ro"><span class="${posted ? 'on' : ''}">${posted ? '✓ Posted' : 'Not posted'}</span></div>`}</div></a>`; }).join('')}</div>`
@@ -165,7 +165,7 @@ export async function render(el, [id] = []) {
 // Approval status on top of a script, so it is clear to everyone.
 function reviewBanner(s, A, me) {
   const by = staffName(s.approved_by) || 'the office', who = staffName(s.created_by) || 'Your marketing person', note = s.review_note ? `<div style="margin-top:4px">“${esc(s.review_note)}”</div>` : '';
-  if (s.approved_at) return `<div class="alert" style="background:#ECFDF3;border:1px solid #ABEFC6;color:#067647;font-size:14.5px;margin-bottom:12px"><b>✅ Script approved by ${esc(by)}</b> on ${fmtDate(s.approved_at)}.${A ? '' : ' Go ahead: film it, then put the finished video in <b>Final video</b>. It goes to the RCIC for approval: post it only after it is approved.'}${note}</div>`;
+  if (s.approved_at) return `<div class="alert" style="background:#ECFDF3;border:1px solid #ABEFC6;color:#067647;font-size:14.5px;margin-bottom:12px"><b>✅ Script approved by ${esc(by)}</b> on ${fmtDate(s.approved_at)}.${A ? '' : ' Go ahead: make it, then send your version (video, text or PDF) for approval with <b>Send for approval</b>. Post it only after it is approved.'}${note}</div>`;
   if (s.status === 'review') return A
     ? `<div class="alert" style="background:#FFF6E0;border:1px solid #F5D78E;color:#7A4D00;font-size:14.5px;margin-bottom:12px"><b>${esc(who)} posted this script for your approval.</b> Read it, then click <b>Approve</b> (they are notified at once) or <b>Ask for changes</b>.</div>`
     : `<div class="alert" style="background:#FFF6E0;border:1px solid #F5D78E;color:#7A4D00;font-size:14.5px;margin-bottom:12px"><b>⏳ Waiting for approval.</b> You will be notified as soon as the office approves it.</div>`;
@@ -173,31 +173,54 @@ function reviewBanner(s, A, me) {
   return '';
 }
 
-// The finished video's approval (the Marketing item made when the script was published), on top of the script.
-function videoBanner(s, P, A, M) {
+// Where the video stands, on top of the script. Marketing sends numbered versions (video, text or PDF);
+// the RCIC approves one or comments what to change, and marketing sends the next version.
+function videoBanner(s, P, A, M, V, mayS) {
   const box = (bg, bd, c, html) => `<div class="alert" style="background:${bg};border:1px solid ${bd};color:${c};font-size:14.5px;margin-bottom:12px">${html}</div>`;
-  const note = P?.review_note ? `<div style="margin-top:4px">“${esc(P.review_note)}”</div>` : '', fin = M.some((m) => m.section === 'final');
-  const st = P?.status;
-  if (st === 'posted') return box('#ECFDF3', '#ABEFC6', '#067647', '<b>✅ Video approved and posted.</b>');
-  if (st === 'approved') return box('#ECFDF3', '#ABEFC6', '#067647', `<b>✅ Video approved</b>${P.approved_by ? ` by ${esc(staffName(P.approved_by))}` : ''}${P.approved_at ? ` on ${fmtDate(P.approved_at)}` : ''}.${A ? '' : ' You can post it now.'}${note}`);
-  if (st === 'for_approval') return A
-    ? box('#FFF6E0', '#F5D78E', '#7A4D00', `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px"><b>🎬 The finished video is in and waiting for your approval.</b> Watch it in <b>Final video</b> below, then approve it or ask for changes. ${esc(staffName(s.assignee_id) || 'Your marketing person')} is notified at once.</div>
-        <button class="btn btn-sm btn-gold" id="vok">${icon('check')} Approve video</button><button class="btn btn-sm" id="vno">${icon('pen')} Ask for changes</button></div>`)
-    : box('#FFF6E0', '#F5D78E', '#7A4D00', '<b>⏳ Your video is waiting for the RCIC’s approval.</b> Do not post it yet: you will be notified as soon as it is approved.');
-  if (st === 'rejected') return box('#FEF3F2', '#FECDCA', '#B42318', `<b>✏️ Changes asked on the video.</b>${note}${A ? '' : '<div style="margin-top:4px">Make the changes and put the new cut in <b>Final video</b>: it goes back for approval.</div>'}`);
+  const last = V[V.length - 1], who = esc(staffName(s.assignee_id) || 'Your marketing person');
+  const sendBtn = (label) => mayS ? `<button class="btn btn-sm btn-gold" data-send>${icon('bell')} ${label}</button>` : '';
+  const row = (html, btns = '') => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:220px">${html}</div>${btns}</div>`;
+  if (P?.status === 'posted' || s.posted_at) return box('#ECFDF3', '#ABEFC6', '#067647', `<b>✅ Approved and posted.</b>${last ? ` Version ${last.version}.` : ''}`);
+  if (last && !last.decision) return A
+    ? box('#FFF6E0', '#F5D78E', '#7A4D00', `${row(`<b>📨 ${esc(staffName(last.submitted_by) || 'Marketing')} sent version ${last.version} for your approval</b> ${timeAgo(last.submitted_at)}. Check it below, then approve it or comment what to change. They are notified at once.`,
+        `<button class="btn btn-sm btn-gold" id="vok">${icon('check')} Approve</button><button class="btn btn-sm" id="vno">${icon('pen')} Comment &amp; ask for changes</button>`)}${versionBody(last, M)}`)
+    : box('#FFF6E0', '#F5D78E', '#7A4D00', `<b>⏳ Version ${last.version} is waiting for the RCIC’s approval.</b> Do not post it yet: you are notified as soon as it is approved or a change is asked.${versionBody(last, M)}`);
+  if (last?.decision === 'approved') return box('#ECFDF3', '#ABEFC6', '#067647', row(`<b>✅ Version ${last.version} approved</b>${last.decided_by ? ` by ${esc(staffName(last.decided_by))}` : ''} ${timeAgo(last.decided_at)}.${A ? '' : ' You can post it now, then switch the card to <b>Posted</b>.'}${last.decision_note ? `<div style="margin-top:4px">“${esc(last.decision_note)}”</div>` : ''}`, sendBtn('Send a new version')));
+  if (last?.decision === 'changes') return box('#FEF3F2', '#FECDCA', '#B42318', row(`<b>✏️ Changes asked on version ${last.version}</b> ${timeAgo(last.decided_at)}.<div style="margin-top:4px;white-space:pre-wrap">“${esc(last.decision_note || '')}”</div>${A ? `<div style="margin-top:4px">${who} is fixing it and will send version ${last.version + 1}.</div>` : `<div style="margin-top:4px">Fix it, then send version ${last.version + 1}.</div>`}`, sendBtn(`Send version ${last.version + 1}`)));
+  // Before the first version (a video put in the old "Final video" may already be waiting)
+  if (P?.status === 'for_approval') return A
+    ? box('#FFF6E0', '#F5D78E', '#7A4D00', row(`<b>🎬 The finished video is waiting for your approval.</b> Watch it in <b>Marketing’s version</b> below, then approve it or comment what to change.`,
+        `<button class="btn btn-sm btn-gold" id="lok">${icon('check')} Approve</button><button class="btn btn-sm" id="lno">${icon('pen')} Comment &amp; ask for changes</button>`))
+    : box('#FFF6E0', '#F5D78E', '#7A4D00', '<b>⏳ Your video is waiting for the RCIC’s approval.</b> Do not post it yet.');
+  if (P?.status === 'approved') return box('#ECFDF3', '#ABEFC6', '#067647', `<b>✅ Video approved.</b>${A ? '' : ' You can post it now.'}`);
   return A
-    ? box('#EEF2F8', '#C9D4E6', '#0B2A5C', `<b>📤 Published to ${esc(staffName(s.assignee_id) || 'marketing')}${s.published_at ? ` on ${fmtDate(s.published_at)}` : ''}.</b> ${fin ? 'A final video is in.' : 'Waiting for the video: when they put the finished cut in Final video, you are asked to approve it.'}`)
-    : box('#EEF2F8', '#C9D4E6', '#0B2A5C', '<b>🎬 Make this video.</b> When it is finished, put it in <b>Final video</b> below: it is sent to the RCIC for approval. <b>Post it only after it is approved.</b>');
+    ? box('#EEF2F8', '#C9D4E6', '#0B2A5C', `<b>📤 Published to ${who}${s.published_at ? ` on ${fmtDate(s.published_at)}` : ''}.</b> They review and translate it and send their version (video, text or PDF). You are notified to approve it or comment.`)
+    : box('#EEF2F8', '#C9D4E6', '#0B2A5C', row(`<b>🎬 Your turn.</b><ol style="margin:6px 0 0 18px;padding:0"><li>Read the script and ask anything in <b>Comments</b>.</li><li>Translate it and make the video.</li><li>Put the video or PDF in <b>Marketing’s version</b> (Files), and/or type your text.</li><li>Click <b>Send for approval</b>. Post only after it is approved.</li></ol>`, sendBtn('Send for approval')));
+}
+// One version: the text, the files and the note sent with it.
+function versionBody(v, M) {
+  const files = (v.media_ids || []).map((mid) => M.find((m) => m.id === mid)).filter(Boolean);
+  return `<div class="vs-ver">${v.note ? `<div class="vs-vnote">💬 ${esc(v.note)}</div>` : ''}
+    ${files.length ? `<div class="vs-vfiles">${files.map((m) => `<button type="button" class="vs-vf" data-vpv="${m.id}">${icon(/^video/.test(m.mime || '') ? 'video' : 'file')} ${esc(m.name)}</button>`).join('')}</div>` : ''}
+    ${v.text ? `<div class="vs-vtext">${esc(v.text)}</div>` : ''}</div>`;
+}
+function versionsCard(V, M) {
+  if (!V.length) return '';
+  const badge = (v) => v.decision === 'approved' ? '<span class="badge b-GREEN">Approved</span>' : v.decision === 'changes' ? '<span class="badge b-red">Changes asked</span>' : '<span class="badge b-gold">Waiting for approval</span>';
+  return `<details class="card vs-vers" style="margin-bottom:14px"><summary class="card-h"><h3>${icon('layers')} Versions sent (${V.length})</h3><small class="dk-muted">every version, with the RCIC’s comments</small></summary><div class="card-b">
+    ${[...V].reverse().map((v) => `<div class="vs-vrow"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>Version ${v.version}</b>${badge(v)}<small class="dk-muted">sent by ${esc(staffName(v.submitted_by) || '?')} ${fmtDate(v.submitted_at)}</small></div>
+      ${versionBody(v, M)}${v.decision ? `<div class="vs-vdec ${v.decision}"><b>${v.decision === 'approved' ? '✅ Approved' : '✏️ Changes asked'}</b> by ${esc(staffName(v.decided_by) || '?')} ${fmtDate(v.decided_at)}${v.decision_note ? `<div style="white-space:pre-wrap">“${esc(v.decision_note)}”</div>` : ''}</div>` : ''}</div>`).join('')}</div></details>`;
 }
 
 const isPosted = (s, cpSt) => !!s.posted_at || cpSt[s.content_post_id] === 'posted';
 
 async function editor(el, id) {
   const [{ data: s, error }, { data: media }, o] = await Promise.all([db.from('video_scripts').select('*').eq('id', id).single(), db.from('video_script_media').select('*').eq('script_id', id).order('created_at'), org()]);
-  const P = s?.content_post_id ? (await db.from('content_posts').select('id, status, review_note, approved_at, approved_by').eq('id', s.content_post_id).maybeSingle()).data : null;
+  const [P, V] = s ? await Promise.all([s.content_post_id ? db.from('content_posts').select('id, status, review_note, approved_at, approved_by').eq('id', s.content_post_id).maybeSingle().then((r) => r.data) : null,
+    db.from('video_script_versions').select('*').eq('script_id', id).order('version').then((r) => r.data || [])]) : [null, []];
   if (error) { el.innerHTML = `<div class="card"><div class="empty">${icon('video')}<div><b>This script isn't ready for you yet</b><br>The office is still writing it. You'll get a notification and an email as soon as it is published to you.</div><a class="btn btn-sm" href="#/scripts" style="margin-top:10px">${icon('arrowL')} Back to Video Scripts</a></div></div>`; return; }
   const me = state.profile.id, A = writer(), M = media || [];
-  const W = A || (can('marketing.edit') && (s.created_by === me || s.assignee_id === me)), canDel = A || (can('marketing.edit') && s.created_by === me);
+  const W = A || (can('marketing.edit') && (s.created_by === me || s.assignee_id === me)), mayS = W && (!A || s.assignee_id === me), canDel = A || (can('marketing.edit') && s.created_by === me);
   let timer = null, saved = JSON.stringify(s), dirtyPdf = false;
   const reload = () => editor(el, id);
   el.innerHTML = `${CSS}<div class="toolbar"><a class="btn btn-sm" href="#/scripts">${icon('arrowL')} Scripts</a><span class="badge ${ST[s.status][1]}">${ST[s.status][0]}</span><span id="st" class="dk-muted" style="font-size:13px">${W ? 'Saves automatically' : ''}</span><div class="grow"></div>
@@ -209,11 +232,11 @@ async function editor(el, id) {
       ${A && s.status === 'review' ? `<button class="btn btn-gold" id="approve">${icon('check')} Approve</button>` : ''}
       ${A && s.status === 'review' ? `<button class="btn" id="changes">${icon('pen')} Ask for changes</button>` : ''}
       ${canDel ? `<button class="btn btn-danger" id="del" title="Delete">${icon('trash')}</button>` : ''}</div>
-    ${s.status !== 'draft' && s.status !== 'review' ? videoBanner(s, P, A, media || []) : reviewBanner(s, A, me)}
+    ${s.status !== 'draft' && s.status !== 'review' ? videoBanner(s, P, A, M, V, mayS) + versionsCard(V, M) : reviewBanner(s, A, me)}
     <div id="ban">${s.pdf_saved_at ? `<div class="alert info">${icon('check')} PDF saved in OneDrive ${timeAgo(s.pdf_saved_at)}${s.pdf_url ? ` · <a href="${esc(s.pdf_url)}" target="_blank" rel="noopener">open it</a>` : ''}. <span id="pdfOld" hidden><b>You changed the script since:</b> click “Save PDF to OneDrive” to update it.</span></div>` : ''}</div>
     ${s.status !== 'draft' && s.status !== 'review' ? `<div class="card" style="margin-bottom:14px"><div class="card-b" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b style="color:#0B2A5C">Progress</b>
       <div class="seg" id="prog">${['ready', 'filming', 'editing', 'done'].map((k) => `<button data-k="${k}" class="${s.status === k ? 'on' : ''}">${ST[k][0]}</button>`).join('')}</div>
-      <small class="dk-muted">When the video is finished, put it in <b>Final video</b>: it is sent to the RCIC for approval automatically. Post it only after approval.</small></div></div>` : ''}
+      <small class="dk-muted">When your version is ready (video, text or PDF), click <b>Send for approval</b>. Post it only after it is approved.</small></div></div>` : ''}
     <div class="vs-cq"><div class="vs-wrap${W ? '' : ' ro'}">
       ${W ? `<div class="vs-form" id="form">
         ${state.profile?.role === 'owner' ? `<div class="vs-ai"><button type="button" class="btn btn-gold" id="aiDraft">✨ Draft with AI</button><small>Title, main message, questions and content. You check before publishing.</small></div>` : ''}
@@ -328,7 +351,7 @@ async function editor(el, id) {
       b.innerHTML = 'Saving the PDF to OneDrive…';
       try { await Promise.race([toDrive(), new Promise((_, no) => setTimeout(() => no(new Error('it took too long')), 60000))]); } catch (err) { pdfErr = err; console.warn('script pdf', err); }
       b.innerHTML = 'Publishing…';
-      const { data: task } = await db.from('tasks').insert({ title: `Make video: ${s.title} (${s.number})`, details: `Script ${s.number}: open Video Scripts in the dashboard (#/scripts/${id}). Put the finished video in Final video on the script: it is sent to the RCIC for approval. Post it only after approval.`,
+      const { data: task } = await db.from('tasks').insert({ title: `Make video: ${s.title} (${s.number})`, details: `Script ${s.number}: open Video Scripts in the dashboard (#/scripts/${id}). Review and translate the script, make your version (video, text or PDF) and click Send for approval on the script. Post it only after it is approved.`,
         due_date: s.due_date || null, assigned_to: s.assignee_id, created_by: state.profile.id, priority: 'high' }).select('id').single();
       const { data: post } = await db.from('content_posts').insert({ title: s.title, kind: 'video',
         platforms: s.platforms, status: 'editing', planned_on: s.due_date || null, caption: s.caption || null, notes: `From script ${s.number}`, assignee_id: s.assignee_id }).select('id').single();
@@ -364,12 +387,37 @@ async function editor(el, id) {
     if (e) throw e;
     toast(ok ? 'Video approved. They are notified and can post it.' : 'Changes asked. They are notified.'); reload();
   };
-  $('#vok')?.addEventListener('click', () => modal({ title: `Approve the video “${s.title}”`,
+  $('#lok')?.addEventListener('click', () => modal({ title: `Approve the video “${s.title}”`,
     body: `<p>${esc(staffName(s.assignee_id) || 'Your marketing person')} is notified at once that they can post it.</p><div class="field"><label>Note <small class="dk-muted">optional</small></label><textarea class="input" id="vn" rows="3"></textarea></div>`,
     actions: [{ label: 'Cancel' }, { label: 'Approve video', cls: 'btn-gold', onClick: (md) => videoDecide(true, md.querySelector('#vn').value.trim()) }] }));
-  $('#vno')?.addEventListener('click', () => modal({ title: 'Ask for changes on the video',
+  $('#lno')?.addEventListener('click', () => modal({ title: 'Ask for changes on the video',
     body: `<div class="field"><label>What should be changed?</label><textarea class="input" id="vn" rows="4"></textarea></div>`,
     actions: [{ label: 'Cancel' }, { label: 'Ask for changes', cls: 'btn-gold', onClick: (md) => { const n = md.querySelector('#vn').value.trim(); if (!n) throw new Error('Say what to change.'); return videoDecide(false, n); } }] }));
+  // Versions: marketing sends one; the RCIC approves it or comments what to change
+  const pend = V.length && !V[V.length - 1].decision ? V[V.length - 1] : null;
+  const decide = async (ok, note) => { await rpc('video_version_decide', { p_version: pend.id, p_ok: ok, p_note: note || null }); toast(ok ? 'Approved. They are notified and can post it.' : 'Sent. They are notified to fix it and send the next version.'); reload(); };
+  $('#vok')?.addEventListener('click', () => modal({ title: `Approve version ${pend.version} of “${s.title}”`,
+    body: `<p>${esc(staffName(pend.submitted_by) || 'Your marketing person')} is notified at once that they can post it.</p><div class="field"><label>Comment <small class="dk-muted">optional</small></label><textarea class="input" id="vn" rows="3" maxlength="4000"></textarea></div>`,
+    actions: [{ label: 'Cancel' }, { label: 'Approve', cls: 'btn-gold', onClick: (md) => decide(true, md.querySelector('#vn').value.trim()) }] }));
+  $('#vno')?.addEventListener('click', () => modal({ title: `Comment on version ${pend.version}`,
+    body: `<div class="field"><label>What should be changed? <small class="dk-muted">be specific: the time in the video, the line of text, the word</small></label><textarea class="input" id="vn" rows="6" maxlength="4000" placeholder="e.g. At 0:20 say “may be eligible”, not “will qualify”. Translate the closing line too."></textarea></div><p class="dk-muted">They are notified, fix it and send version ${pend.version + 1}.</p>`,
+    actions: [{ label: 'Cancel' }, { label: 'Ask for changes', cls: 'btn-gold', onClick: (md) => { const n = md.querySelector('#vn').value.trim(); if (!n) throw new Error('Say what to change.'); return decide(false, n); } }] }));
+  el.querySelectorAll('[data-send]').forEach((b) => (b.onclick = () => {
+    const fin = M.filter((m) => secOf(m) === 'final'), prev = V[V.length - 1], used = new Set(V.flatMap((v) => v.media_ids || []));
+    modal({ title: `Send version ${(prev?.version || 0) + 1} for approval`, wide: true,
+      body: `<p class="dk-muted" style="margin:0 0 10px">Send your version of “${esc(s.title)}”: the video, a PDF and/or the text (for example your translation). The RCIC approves it or comments what to change.</p>
+        <div class="field"><label>Files in your version <small class="dk-muted">from Marketing’s version</small></label>${fin.length
+          ? `<div class="vs-pick">${fin.map((m) => `<label><input type="checkbox" value="${m.id}" ${!used.has(m.id) ? 'checked' : ''}> ${icon(/^video/.test(m.mime || '') ? 'video' : 'file')} ${esc(m.name)} <small class="dk-muted">${fsize(m.size)} · ${fmtDate(m.created_at)}${used.has(m.id) ? ' · sent before' : ''}</small></label>`).join('')}</div>`
+          : `<div class="alert info" style="margin:0">No files yet. To send a video or PDF, close this, put it in <b>Marketing’s version</b> under Files, then click Send for approval again. Or just type your text below.</div>`}</div>
+        <div class="field"><label>Text <small class="dk-muted">optional: your translated script, captions or the post text</small></label><textarea class="input" id="sv_t" rows="9" maxlength="60000" dir="auto">${esc(prev?.text || '')}</textarea></div>
+        <div class="field"><label>Message to the RCIC <small class="dk-muted">optional: what you changed</small></label><textarea class="input" id="sv_n" rows="2" maxlength="4000" placeholder="${prev?.decision === 'changes' ? 'e.g. Fixed the line at 0:20 and translated the closing.' : ''}"></textarea></div>`,
+      actions: [{ label: 'Cancel' }, { label: 'Send for approval', cls: 'btn-gold', onClick: async (md) => {
+        const ids = [...md.querySelectorAll('.vs-pick input:checked')].map((x) => x.value), t = md.querySelector('#sv_t').value.trim();
+        if (!ids.length && !t) throw new Error('Choose a file or type your text.');
+        await rpc('video_version_submit', { p_script: id, p_text: t || null, p_note: md.querySelector('#sv_n').value.trim() || null, p_media: ids });
+        toast('Sent for approval. The RCIC is notified, and you are notified when it is approved or a change is asked.'); reload();
+      } }] });
+  }));
   $('#approve')?.addEventListener('click', () => modal({
     title: `Approve “${s.title}”`,
     body: `<p>${esc(staffName(s.created_by) || staffName(s.assignee_id) || 'Your marketing person')} is notified at once (bell, pop-up and a green banner on the script) that it is approved and they can go ahead.</p>
@@ -413,7 +461,7 @@ async function editor(el, id) {
         row.querySelector('small').textContent = '✓ in OneDrive';
       } catch (err) { row.querySelector('small').textContent = 'Failed'; fail(err); }
     }
-    toast(sentOk ? 'Final video saved and sent to the RCIC for approval' : `Saved in ${SEC[sec].t}`); reload();
+    toast(sentOk ? 'Saved and sent to the RCIC for approval' : sec === 'final' && !A ? `Saved in ${SEC[sec].t}. When your version is ready, click “Send for approval”.` : `Saved in ${SEC[sec].t}`); reload();
   };
   // The files card: by section (where uploads go) or as folders, one per person who uploaded
   let view = (() => { try { return localStorage.getItem('gi_vs_view') || 'sec'; } catch (e) { return 'sec'; } })(), who = null;
@@ -435,6 +483,7 @@ async function editor(el, id) {
   el.querySelectorAll('[data-go]').forEach((a) => (a.onclick = () => $(`#sec-${a.dataset.go}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })));
   const { link, download } = mkLinks();
   const byId = (mid) => M.find((m) => m.id === mid);
+  el.querySelectorAll('[data-vpv]').forEach((b) => (b.onclick = (e) => { e.preventDefault(); const m = byId(b.dataset.vpv); if (m) viewer([m], 0, { link, download, thumbs }); }));
   $('#fbox').addEventListener('click', async (e) => {
     const f = e.target.closest('[data-fo],[data-back]');
     if (f) { who = f.dataset.back !== undefined ? null : f.dataset.fo; drawFiles(); return; }
@@ -588,6 +637,12 @@ function tile(m, k, chip = false) {
 }
 
 const CSS = `<style>
+.vs-ver{margin-top:10px;display:flex;flex-direction:column;gap:8px;color:#1C2333}.vs-vnote{font-size:13.5px}
+.vs-vfiles{display:flex;flex-wrap:wrap;gap:6px}.vs-vf{display:inline-flex;align-items:center;gap:6px;border:1px solid #E4DAC6;background:#fff;border-radius:99px;padding:4px 12px;font:inherit;font-size:13px;cursor:pointer;color:#0B2A5C}.vs-vf:hover{border-color:#C9A24A}
+.vs-vtext{white-space:pre-wrap;background:#fff;border:1px solid #EADFC4;border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.55;max-height:320px;overflow:auto;unicode-bidi:plaintext}
+.vs-vers>summary{cursor:pointer;list-style:none}.vs-vers>summary::-webkit-details-marker{display:none}.vs-vrow{padding:10px 0;border-top:1px dashed var(--line)}.vs-vrow:first-child{border-top:0;padding-top:0}
+.vs-vdec{margin-top:8px;padding:8px 10px;border-radius:8px;font-size:13.5px}.vs-vdec.approved{background:#ECFDF3;color:#067647}.vs-vdec.changes{background:#FEF3F2;color:#B42318}
+.vs-pick{display:flex;flex-direction:column;gap:6px;max-height:200px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:8px 10px}.vs-pick label{display:flex;gap:8px;align-items:center;font-size:13.5px}
 .vs-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
 .vs-card{color:inherit;transition:transform .15s,box-shadow .15s}.vs-card:hover{transform:translateY(-2px);box-shadow:0 18px 40px rgba(0,0,0,.3)}
 .vs-card .card-b{display:flex;flex-direction:column;gap:8px}.vs-card h4{margin:0;color:#0B2A5C;font-size:16px;font-family:var(--serif)}

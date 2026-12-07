@@ -132,13 +132,8 @@ Deno.serve(async (req) => {
         const { data, error } = await admin.from("video_script_media").insert({ script_id: s.id, section: sec, name: item.name, mime: item.file?.mimeType ?? null, size: item.size,
           drive_item_id: item.id, web_url: item.webUrl, note: String(body.note ?? "").slice(0, 300) || null, uploaded_by: caller.id }).select().single();
         if (error) throw error;
-        // The finished video is in: ask the RCIC to approve the Marketing item made when the script was published.
-        let sent = false;
-        if (sec === "final" && s.content_post_id) {
-          const { data: up } = await admin.from("content_posts").update({ status: "for_approval", review_note: null })
-            .eq("id", s.content_post_id).in("status", ["idea", "editing", "rejected"]).select("id");
-          sent = !!up?.length;
-        }
+        // Approval is asked with "Send for approval" on the script (a numbered version), not by uploading.
+        const sent = false;
         return json(req, { ...data, sent_for_approval: sent });
       }
       case "open": {
