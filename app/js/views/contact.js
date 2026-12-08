@@ -57,7 +57,7 @@ export async function render(el, [id], { setTitle }) {
             <div class="cx-field">${icon('idcard')}<div class="field"><label>Lifecycle stage</label><select class="input" id="stage" ${edit ? '' : 'disabled'}>
               ${STAGES.map(([k, l]) => `<option value="${k}" ${k === c.stage ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
             <div class="cx-field">${icon('user')}<div class="field"><label>Owner</label><select class="input" id="assign" ${edit ? '' : 'disabled'}>${staffOptions(c.assigned_to)}</select></div></div>
-            ${kv('mail', 'Email', c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '—')}${kv('phone', 'Phone', esc(c.phone || '—'))}
+            ${kv('mail', 'Email', c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '—')}${kv('phone', 'Phone', esc(c.phone || '—'))}<div id="cxPayer"></div>
             <a href="#" id="allDetails" style="display:block;margin-top:10px;font-size:13px;font-weight:600">${icon('idcard')} All details in What we know →</a>
           </div></div>
         <div class="cx-money">${tile('handshake', 'Open deals', money((openDeals || []).filter((d) => !['won', 'lost'].includes(d.stage)).reduce((s, d) => s + +d.value, 0)))}
@@ -226,6 +226,7 @@ export async function render(el, [id], { setTitle }) {
   const rerender = () => render(el, [id], { setTitle });
   window.addEventListener('crm-changed', rerender, { once: true });
   window.addEventListener('books-changed', rerender, { once: true });
+  import('../link-payment.js').then((x) => x.payerSponsorBox(el.querySelector('#cxPayer'), c, edit)).catch(() => {});
   showTab();
   // The client's journey above the tabs: click a step to open its tab.
   import('../journey.js').then(({ journeyBar }) => journeyBar(el.querySelector('#journey'), c, {
@@ -286,6 +287,7 @@ export async function render(el, [id], { setTitle }) {
       ${edit || (fin && can('finance.manage')) ? `<div class="sh-act">
         ${edit && cur ? `<label>Mark as <select class="input" data-fstat="${cur.number}">${['open', 'closed', 'abandoned'].map((k) => `<option value="${k}" ${k === st ? 'selected' : ''} ${k === 'open' && cur !== curSt ? 'disabled' : ''}>${ST_LBL[k]}</option>`).join('')}</select></label>` : ''}
         <span style="flex:1"></span>
+        ${fin && can('finance.manage') ? `<button class="btn btn-sm" data-linkpay title="Money sent by a parent, spouse or sponsor: issue the receipt to this client, or move a receipt issued under the sender's name">${icon('dollar')} Link a payment</button>` : ''}
         ${fin && can('finance.manage') && stages.length > 1 ? `<button class="btn btn-sm" data-sortm>${icon('dollar')} Sort money into stages</button>` : ''}
         ${edit && stages.length ? `<button class="btn btn-sm" data-edst>${icon('edit')} Names & dates</button>` : ''}
         ${edit ? `<button class="btn btn-sm btn-gold" data-close>${icon('plus')} Close stage ${curSt ? curSt.number : 1} and open stage ${curSt ? curSt.number + 1 : 2}</button>` : ''}</div>` : ''}
@@ -390,6 +392,7 @@ export async function render(el, [id], { setTitle }) {
     if (b.hasAttribute('data-close')) return closeStage();
     if (b.hasAttribute('data-edst')) return editStages();
     if (b.hasAttribute('data-sortm')) return sortMoney();
+    if (b.hasAttribute('data-linkpay')) return import('../link-payment.js').then((x) => x.linkPayment(c)).catch(fail);
   });
   el.addEventListener('click', (e) => { if (e.target.closest('[data-allst]')) { e.preventDefault(); view = 'all'; sessionStorage.setItem(`gi_stage_${id}`, view); drawStages(); showTab(); } });
   function closeStage() {
