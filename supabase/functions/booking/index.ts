@@ -509,8 +509,8 @@ Deno.serve(async (req) => {
         const why = String(body.skip_reason ?? "").trim().slice(0, 200), note = String(body.skip_note ?? "").trim().slice(0, 500);
         if (!why) return json(req, { error: "Choose why the payment is skipped." }, 400);
         const r = await makeBooking(service, d, slot.staff);
-        const how = `Payment skipped by staff: ${why}${note ? ` (${note})` : ""}.`;
-        await admin.from("pending_bookings").insert({ details: { ...d, staff_id: staff.id, skip_reason: why, skip_note: note }, status: "free", booked_at: new Date().toISOString(),
+        const how = body.paid_outside === true ? `Already paid: ${why}${note ? ` (${note})` : ""}. No payment email sent.` : `Payment skipped by staff: ${why}${note ? ` (${note})` : ""}.`;
+        await admin.from("pending_bookings").insert({ details: { ...d, staff_id: staff.id, skip_reason: why, skip_note: note, paid_outside: body.paid_outside === true ? why : undefined }, status: body.paid_outside === true ? "paid" : "free", booked_at: new Date().toISOString(),
           paid_at: new Date().toISOString(), event_id: r.eventId, cal_mode: cat.cal, appointment_id: r.appointmentId });
         await linkContact(r.appointmentId, how);
         return json(req, { ok: true, free: true, start: r.start, end: r.end, service: r.service, joinUrl: r.joinUrl });
@@ -559,6 +559,54 @@ Deno.serve(async (req) => {
     }
 
     // Promo code check while booking: shows the client the discounted price before they book.
+    // Staff: this booking was paid another way (e-Transfer, cash…) or has no fee. A booking still waiting for payment is
+    // confirmed (the pay link is cancelled); one already released is booked again at the same time if it is still open.
+    if (body.action === "staff_paid") {
+      const staff = await callerProfile(req, admin);
+      if (!staff || staff.role === "client" || !(await hasPerm(admin, staff.role, "crm.edit"))) return json(req, { error: "Only staff can do this." }, 403);
+      const { data: p } = await admin.from("pending_bookings").select("*").eq("id", String(body.id ?? "")).maybeSingle();
+      if (!p) return json(req, { error: "Booking not found." }, 404);
+      if (!["awaiting_payment", "cancelled_unpaid"].includes(p.status)) return json(req, { error: "This booking is not waiting for payment or released." }, 400);
+      const why = String(body.reason ?? "").trim().slice(0, 200), note = String(body.note ?? "").trim().slice(0, 500), free = body.free === true;
+      if (!why) return json(req, { error: "Choose how it was paid." }, 400);
+      const d = p.details as Booking, svc = serviceOf(d);
+      if (d.start <= Date.now()) return json(req, { error: "This appointment time has passed. Book a new time instead." }, 400);
+      const how = free ? `No fee: ${why}${note ? ` (${note})` : ""}.` : `Already paid: ${why}${note ? ` (${note})` : ""}.`;
+      const det = { ...d, staff_id: staff.id, paid_outside: free ? undefined : why, skip_reason: why, skip_note: note };
+      let apptId: string | null = p.appointment_id, joinUrl: string | null = null;
+      if (p.status === "awaiting_payment") {
+        const { data: claim } = await admin.from("pending_bookings").update({ status: free ? "free" : "paid", paid_at: new Date().toISOString(), details: det })
+          .eq("id", p.id).eq("status", "awaiting_payment").select("id");
+        if (!claim?.length) return json(req, { error: "This booking just changed. Refresh the page." }, 409);
+        if (p.session_id) await stripe(`checkout/sessions/${p.session_id}/expire`, {}).catch(() => null);
+      } else {
+        const day = localDate(d.start);
+        const slots = cat.cal ? await calSlots(svc.minutes, addDays(day, -1), addDays(day, 1)) : await openSlots(svc, addDays(day, -1), addDays(day, 1));
+        const slot = slots.find((x) => x.t === d.start);
+        if (!slot) return json(req, { error: "That time is no longer open in the calendar. Book the client a new time from their file." }, 409);
+        const { data: claim } = await admin.from("pending_bookings").update({ status: free ? "free" : "paid", paid_at: new Date().toISOString(), details: det, cancelled_at: null, cancel_reason: null })
+          .eq("id", p.id).eq("status", "cancelled_unpaid").select("id");
+        if (!claim?.length) return json(req, { error: "This booking just changed. Refresh the page." }, 409);
+        const r = await makeBooking(svc, d, slot.staff);
+        apptId = r.appointmentId; joinUrl = r.joinUrl;
+        await admin.from("pending_bookings").update({ event_id: r.eventId, appointment_id: r.appointmentId, booked_at: new Date().toISOString(), cal_mode: cat.cal }).eq("id", p.id);
+      }
+      if (apptId) {
+        const { data: c } = await admin.from("contacts").select("id").ilike("email", d.email).order("created_at").limit(1).maybeSingle();
+        const { data: a } = await admin.from("appointments").select("notes, meeting_link").eq("id", apptId).maybeSingle();
+        joinUrl = joinUrl ?? a?.meeting_link ?? null;
+        await admin.from("appointments").update({ contact_id: c?.id ?? undefined, notes: String(a?.notes ?? "").replace(/ Payment: awaiting card payment \(due [^)]*\)\./, "") + `\n${how} (recorded by ${staff.full_name ?? "staff"})` }).eq("id", apptId);
+        if (c?.id) await admin.from("activities").insert({ type: "note", contact_id: c.id, author_id: staff.id, body: `Consultation ${fmtAB(d.start)} (Alberta time): ${how}` });
+      }
+      if (body.email !== false) await sendEmail(d.email, `Confirmed: your consultation on ${fmtAB(d.start, { month: "short", day: "numeric" })}`, mailShell(
+        `<p>Hello ${escapeHtml(d.name)},</p><p>${p.status === "cancelled_unpaid" ? "Please ignore our earlier email saying this time was released. " : ""}${free ? "Your consultation is confirmed." : "Thank you, your payment is recorded. Your consultation is confirmed."} <b>You do not need to pay online.</b></p>
+        ${apptCard(svc.name, d.start, d.tz)}
+        ${joinUrl ? `<p style="margin:22px 0 8px">${btn(joinUrl, "Join the Microsoft Teams meeting")}</p>
+        <p style="font-size:13px;color:${MUTED}">Save this email. At the time of your consultation, click the button above to join. No Teams account is needed.</p>` : ""}
+        <p style="font-size:13px;color:${MUTED};background:#FBF6EA;border-radius:8px;padding:12px 14px"><b style="color:#1C2333">Need to cancel or change?</b> ${REFUND_POLICY} Reply to this email or call (403) 915-4230.</p>`,
+        { title: "Your consultation is confirmed", sub: escapeHtml(fmtAB(d.start)) + " (Alberta time)", pre: `Your consultation on ${fmtAB(d.start, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} is confirmed.` }));
+      return json(req, { ok: true, rebooked: p.status === "cancelled_unpaid", joinUrl });
+    }
     if (body.action === "promo") {
       if (!service) return json(req, { error: "Please choose a consultation." }, 400);
       if (!(await rateLimit(req, admin, "booking-promo", 20, 10)).allowed) return json(req, { error: "Too many tries. Please wait a few minutes." }, 429);

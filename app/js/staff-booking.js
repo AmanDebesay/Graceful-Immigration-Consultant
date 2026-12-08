@@ -1,10 +1,11 @@
 // Book a consultation for a client from the dashboard, the same way the website does: real open times, a Microsoft Teams
-// meeting and the confirmation emails. Staff choose to email the client the pay link (as on the website), or skip the payment
-// with a reason (pro bono, paid another way, existing client…), which is kept on the appointment and the client's file.
+// meeting and the confirmation emails. Booked from the dashboard = already paid by default (no payment email); staff can instead
+// email the client the pay link (as on the website) or mark it as no fee. The choice is kept on the appointment and the client's file.
 import { db, state, esc, icon, toast, fail, callFn, modal } from './core.js';
 import { ZONES, pickedZones, timeIn, awake } from './tz.js';
 
-const REASONS = ['Pro bono / no fee', 'Paid by e-transfer', 'Paid in cash', 'Paid by cheque', 'Existing client (covered by the retainer)', 'Free follow-up', 'Other'];
+const PAID = ['Paid by e-Transfer', 'Paid in cash', 'Paid by cheque', 'Paid by card in the office', 'Paid another way'];
+const REASONS = ['Pro bono / no fee', 'Existing client (covered by the retainer)', 'Free follow-up', 'Other'];
 const TZ = 'America/Edmonton';
 const fmtDay = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric' });
 const fmtTime = (iso) => new Date(iso).toLocaleTimeString('en-CA', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
@@ -24,10 +25,14 @@ export async function bookConsultation({ contact = null, done } = {}) {
       <div class="row-2"><label class="row" style="gap:8px"><input type="checkbox" id="bkCa" checked> Client is in Canada (GST applies)</label></div>
       <div class="field"><label>Note for the meeting <small class="dk-muted">(optional)</small></label><input class="input" id="bkNote" placeholder="e.g. Spousal sponsorship question, speaks Tigrinya"></div>
       <div class="field"><label>Payment</label>
-        <label class="row" style="gap:8px;margin-bottom:6px"><input type="radio" name="bkPay" value="link" checked> Email the client the pay link (as on the website; the time is held 2 hours until paid)</label>
-        <label class="row" style="gap:8px"><input type="radio" name="bkPay" value="skip"> Skip the payment (staff)</label>
-        <div id="bkSkip" hidden style="margin-top:8px;padding:10px;border:1px dashed #E2AE45;border-radius:10px"><div class="row-2"><div class="field" style="margin:0"><label>Why</label><select class="input" id="bkWhy">${REASONS.map((r) => `<option>${r}</option>`).join('')}</select></div>
-          <div class="field" style="margin:0"><label>Note</label><input class="input" id="bkWhyN" placeholder="e.g. e-Transfer ref, or the reason in your words"></div></div></div></div>`,
+        <label class="row" style="gap:8px;margin-bottom:6px"><input type="radio" name="bkPay" value="paid" checked> <span><b>Already paid</b>: no payment email to the client</span></label>
+        <div data-for="paid" style="margin:0 0 10px 24px;padding:10px;border:1px dashed #12B76A;border-radius:10px"><div class="row-2"><div class="field" style="margin:0"><label>How</label><select class="input" id="bkHow">${PAID.map((r) => `<option>${r}</option>`).join('')}</select></div>
+          <div class="field" style="margin:0"><label>Note <small class="dk-muted">(optional)</small></label><input class="input" id="bkHowN" placeholder="e.g. e-Transfer ref or date"></div></div>
+          <small class="dk-muted">Issue the receipt in Client Receipts when the money shows in the bank.</small></div>
+        <label class="row" style="gap:8px;margin-bottom:6px"><input type="radio" name="bkPay" value="link"> <span><b>Not paid yet</b>: email the client the pay link (2 hours to pay, or the time is released)</span></label>
+        <label class="row" style="gap:8px"><input type="radio" name="bkPay" value="skip"> <span><b>No fee</b> (pro bono, free follow-up, covered by the retainer)</span></label>
+        <div data-for="skip" hidden style="margin:8px 0 0 24px;padding:10px;border:1px dashed #E2AE45;border-radius:10px"><div class="row-2"><div class="field" style="margin:0"><label>Why</label><select class="input" id="bkWhy">${REASONS.map((r) => `<option>${r}</option>`).join('')}</select></div>
+          <div class="field" style="margin:0"><label>Note</label><input class="input" id="bkWhyN" placeholder="The reason in your words"></div></div></div></div>`,
     actions: [{ label: 'Cancel' }, { label: 'Book', cls: 'btn-gold', onClick: (m) => book(m) }] });
   const m = mm.el, $ = (q) => m.querySelector(q);
   const who = () => {
@@ -61,7 +66,7 @@ export async function bookConsultation({ contact = null, done } = {}) {
     } catch (e) { $('#bkSlots').innerHTML = `<span style="color:#B42318">${esc(e.message)}</span>`; }
   };
   $('#bkSvc').onchange = loadSlots; $('#bkFrom').onchange = loadSlots; $('#bkTz').onchange = drawSlots; loadSlots();
-  m.querySelectorAll('[name="bkPay"]').forEach((r) => (r.onchange = () => { $('#bkSkip').hidden = m.querySelector('[name="bkPay"]:checked').value !== 'skip'; }));
+  m.querySelectorAll('[name="bkPay"]').forEach((r) => (r.onchange = () => { const v = m.querySelector('[name="bkPay"]:checked').value; m.querySelectorAll('[data-for]').forEach((x) => (x.hidden = x.dataset.for !== v)); }));
 
   async function book() {
     if (!slot) throw new Error('Choose a time.');
@@ -74,9 +79,9 @@ export async function bookConsultation({ contact = null, done } = {}) {
       picked = data;
     }
     if (!picked.email) throw new Error('This client has no email address. Add it on their file first (the meeting link is emailed).');
-    const skip = m.querySelector('[name="bkPay"]:checked').value === 'skip';
+    const pay = m.querySelector('[name="bkPay"]:checked').value, skip = pay !== 'link', paid = pay === 'paid';
     const r = await callFn('booking', { action: 'staff_book', serviceId: $('#bkSvc').value, start: slot, name: picked.full_name, email: picked.email, phone: picked.phone || '', notes: $('#bkNote').value.trim(),
-      tz: TZ, inCanada: $('#bkCa').checked, contact_id: picked.id, skip_payment: skip, skip_reason: skip ? $('#bkWhy').value : undefined, skip_note: skip ? $('#bkWhyN').value.trim() : undefined });
+      tz: TZ, inCanada: $('#bkCa').checked, contact_id: picked.id, skip_payment: skip, paid_outside: paid, skip_reason: paid ? $('#bkHow').value : skip ? $('#bkWhy').value : undefined, skip_note: paid ? $('#bkHowN').value.trim() : skip ? $('#bkWhyN').value.trim() : undefined });
     await db.from('contacts').update({ stage: 'consultation_booked' }).eq('id', picked.id).in('stage', ['new', 'contacted']);
     toast(r.held ? `Booked ${fmtDay(r.start)} ${fmtTime(r.start)}. The pay link was emailed to ${picked.email}.` : `Booked ${fmtDay(r.start)} ${fmtTime(r.start)}. The Teams invitation was sent to ${picked.email}.`);
     window.dispatchEvent(new Event('crm-changed')); done?.(r);

@@ -1,6 +1,6 @@
 // Online Bookings: every consultation booked on the website (paid, awaiting payment, released, refunded),
 // and the promo codes clients can use when booking.
-import { db, can, canDraftAgreements, esc, icon, modal, toast, fail, fmtDate, fmtDateTime, confirmBox, state } from '../core.js';
+import { db, can, canDraftAgreements, esc, icon, modal, toast, fail, fmtDate, fmtDateTime, confirmBox, state, callFn } from '../core.js';
 import { money, orgSettings } from '../fin.js';
 
 const STATUS = {
@@ -42,13 +42,14 @@ export async function render(el, _p, { setTitle } = {}) {
         <td><b>${esc(at(d))}</b><br><small style="color:var(--muted)">${d.serviceId === 'cal-30' ? '30-minute' : d.serviceId === 'cal-60' ? '1-hour' : ''} consultation${d.inCanada === false ? ' · lives outside Canada' : ''}</small></td>
         <td>${esc(d.name || '')}<br><small style="color:var(--muted)">${esc(d.email || '')}${d.phone ? ' · ' + esc(d.phone) : ''}</small></td>
         <td>${badge(r.status)}${r.status === 'awaiting_payment' && r.pay_deadline ? `<br><small style="color:var(--muted)">pay by ${esc(fmtDateTime(r.pay_deadline))}</small>` : ''}
-          ${r.cancel_reason ? `<br><small style="color:var(--muted)">${esc(r.cancel_reason)}</small>` : ''}</td>
+          ${r.cancel_reason ? `<br><small style="color:var(--muted)">${esc(r.cancel_reason)}</small>` : ''}${d.paid_outside ? `<br><small style="color:var(--muted)">${esc(d.paid_outside)} (recorded by staff)</small>` : r.status === 'free' && d.skip_reason ? `<br><small style="color:var(--muted)">${esc(d.skip_reason)}</small>` : ''}</td>
         <td style="text-align:right">${money(total(d))}${r.promo_code ? `<br><small style="color:var(--muted)">${esc(r.promo_code)} −${money(r.discount)}</small>` : ''}</td>
         <td>${esc(fmtDateTime(r.booked_at || r.created_at))}${r.paid_at ? `<br><small style="color:var(--muted)">paid ${esc(fmtDateTime(r.paid_at))}</small>` : ''}</td>
         <td>${agrCell(r, agrOf.get(r.id))}</td>
-        <td style="text-align:right">${manage && ['paid', 'paid_after_cancel', 'free', 'awaiting_payment'].includes(r.status) ? `<button class="btn btn-sm" data-m="${r.id}">Mark…</button>` : ''}</td></tr>`; }).join('')}
+        <td style="text-align:right;white-space:nowrap">${can('crm.edit') && ['awaiting_payment', 'cancelled_unpaid'].includes(r.status) && d.start > Date.now() ? `<button class="btn btn-sm btn-gold" data-pd="${r.id}" title="Paid by e-Transfer, cash… or no fee: ${r.status === 'cancelled_unpaid' ? 'books the same time again and emails the client the confirmation' : 'confirms it and cancels the pay link'}">${icon('check')} ${r.status === 'cancelled_unpaid' ? 'Paid already: rebook' : 'Paid already'}</button> ` : ''}${manage && ['paid', 'paid_after_cancel', 'free', 'awaiting_payment'].includes(r.status) ? `<button class="btn btn-sm" data-m="${r.id}">Mark…</button>` : ''}</td></tr>`; }).join('')}
       </tbody></table>` : `<div class="empty">${icon('calendar')}<div>No website bookings ${filter === 'all' ? 'yet' : 'with this status'}.</div></div>`}</div></div>`;
     body.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => mark(rows.find((x) => x.id === b.dataset.m))));
+    body.querySelectorAll('[data-pd]').forEach((b) => (b.onclick = () => paidAlready(rows.find((x) => x.id === b.dataset.pd))));
     body.querySelectorAll('[data-ga]').forEach((b) => (b.onclick = async () => {
       b.disabled = true; b.textContent = 'Generating…';
       try { await generate(rows.find((x) => x.id === b.dataset.ga)); } catch (e) { fail(e); b.disabled = false; b.textContent = 'Generate agreement'; }
@@ -97,6 +98,24 @@ export async function render(el, _p, { setTitle } = {}) {
     if (error) throw error;
     toast('Agreement ready: check it, then Send to client for signature');
     location.hash = `#/agreements/${row.id}`;
+  }
+
+  // Booked for a client who already paid another way (or has no fee): confirm it, or book the released time again.
+  function paidAlready(r) {
+    const d = r.details || {}, rel = r.status === 'cancelled_unpaid';
+    modal({
+      title: `${d.name}: ${at(d)}`,
+      body: `<p style="margin-top:0">${rel ? 'This time was released because it was not paid online. If the client already paid another way, it is <b>booked again at the same time</b> (if the time is still open) with a new Teams meeting.' : 'The client already paid another way: the booking is confirmed and the online pay link is cancelled.'}</p>
+        <div class="row-2"><div class="field"><label>How</label><select class="input" id="pdHow">${['Paid by e-Transfer', 'Paid in cash', 'Paid by cheque', 'Paid by card in the office', 'Paid another way', 'No fee (pro bono / covered by the retainer)'].map((x) => `<option>${x}</option>`).join('')}</select></div>
+          <div class="field"><label>Note <small class="dk-muted">(optional)</small></label><input class="input" id="pdNote" placeholder="e.g. e-Transfer ref or date"></div></div>
+        <label class="row" style="gap:8px"><input type="checkbox" id="pdMail" checked> Email ${esc(d.email || 'the client')} the confirmation with the Teams link${rel ? ' (it tells them to ignore the “time released” email)' : ''}</label>
+        <small class="dk-muted" style="display:block;margin-top:8px">Issue the receipt in Client Receipts when the money shows in the bank.</small>`,
+      actions: [{ label: 'Cancel' }, { label: rel ? 'Rebook as paid' : 'Confirm as paid', cls: 'btn-gold', onClick: async (m) => {
+        const how = m.querySelector('#pdHow').value, free = how.startsWith('No fee');
+        const res = await callFn('booking', { action: 'staff_paid', id: r.id, reason: free ? 'No fee (pro bono / covered by the retainer)' : how, free, note: m.querySelector('#pdNote').value.trim(), email: m.querySelector('#pdMail').checked });
+        toast(res.rebooked ? 'Booked again at the same time' : 'Confirmed as paid'); window.dispatchEvent(new Event('crm-changed')); bookings();
+      } }],
+    });
   }
 
   function mark(r) {
