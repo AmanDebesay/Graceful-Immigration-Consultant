@@ -134,7 +134,7 @@ export async function render(el, [id] = []) {
     rows = data; postSt = cpSt;
     box.innerHTML = data.length ? `<div class="vs-cards">${data.map((s) => { const nq = (s.questions || []).filter((x) => String(x || '').trim()).length, late = s.due_date && s.status !== 'done' && s.due_date < new Date().toLocaleDateString('en-CA');
       const posted = isPosted(s, cpSt), mayPost = writer() || (can('marketing.edit') && (s.created_by === state.profile.id || s.assignee_id === state.profile.id));
-      return `<a class="card vs-card${posted ? ' posted' : ''}" href="#/scripts/${s.id}"><div class="card-b"><div class="vs-ct"><span class="vs-no">${esc(s.number)}</span><span class="badge ${ST[s.status][1]}">${ST[s.status][0]}</span>${posted ? '<span class="badge b-GREEN">✅ Posted</span>' : s.approved_at ? '<span class="badge b-GREEN">✅ Script approved</span>' : ''}</div>
+      return `<a class="card vs-card${posted ? ' posted' : ''}${s.status === 'done' ? ' done' : ''}" href="#/scripts/${s.id}"><div class="card-b"><div class="vs-ct"><span class="vs-no">${esc(s.number)}</span><span class="badge ${s.status === 'done' ? 'vs-done-b' : ST[s.status][1]}">${s.status === 'done' ? '✅ ' : ''}${ST[s.status][0]}</span>${posted ? '<span class="badge b-GREEN">✅ Posted</span>' : s.approved_at ? '<span class="badge b-GREEN">✅ Script approved</span>' : ''}</div>
         <h4>${esc(s.title)}</h4>${s.main_message ? `<p class="vs-mm">${esc(s.main_message.length > 140 ? s.main_message.slice(0, 140) + '…' : s.main_message)}</p>` : ''}<div class="vs-pl">${(s.platforms || []).map((p) => `<span>${esc(p)}</span>`).join('')}</div>
         <div class="vs-meta"><span>${icon('note')} ${nq} question${nq === 1 ? '' : 's'}</span><span class="vs-dc" data-dc="${s.id}"></span>${(() => { const ms = s.video_script_media || [], n = (k) => ms.filter((m) => secOf(m) === k).length;
           return `<span title="From the office · Raw footage & drafts · Marketing’s version">${icon('folder')} ${ms.length ? `${n('brief')} · ${n('work')} · ${n('final')}` : '0 files'}</span>${n('final') ? `<span style="color:#067647;font-weight:700">${icon('award')} Version in</span>` : ''}`; })()}</div>
@@ -687,6 +687,8 @@ const CSS = `<style>
 .vs-card .card-b{display:flex;flex-direction:column;gap:8px}.vs-card h4{margin:0;color:#0B2A5C;font-size:16px;font-family:var(--serif)}
 .vs-card.posted{background:linear-gradient(180deg,#ECFDF3,#DCFAE6) !important;border:2px solid #12B76A !important;box-shadow:0 6px 18px rgba(18,183,106,.18)}
 .vs-card.posted h4{color:#05603A}
+.vs-card.done{background:linear-gradient(180deg,#E3F6EA,#C2EBD3) !important;border:2px solid #12B76A !important;border-left:8px solid #039855 !important;box-shadow:0 6px 18px rgba(18,183,106,.25)}.vs-card.done h4{color:#05603A}
+.vs-card .vs-done-b{background:#039855;color:#fff;font-weight:700}
 .vs-card .vs-ct{flex-wrap:wrap;gap:6px}.vs-card .vs-no{white-space:nowrap;margin-right:auto}
 .vs-post{display:flex;margin-top:10px;border:1px solid #D0D5DD;border-radius:10px;overflow:hidden;background:#fff;width:max-content}
 .vs-post button,.vs-post span{border:0;background:none;padding:6px 14px;font:inherit;font-size:12.5px;font-weight:700;color:#475467;cursor:pointer}

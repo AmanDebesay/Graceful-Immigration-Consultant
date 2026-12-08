@@ -26,7 +26,8 @@ export async function accounts() {
   return cache.accounts;
 }
 export async function contactsList() {
-  if (!cache.contacts) cache.contacts = (await db.from('contacts').select('id, full_name, email, location, country').order('full_name').limit(2000)).data || [];
+  // Always fresh: a client added on the Contacts page (or in another tab) shows in every client list right away.
+  cache.contacts = (await db.from('contacts').select('id, full_name, email, location, country').order('full_name').limit(2000)).data || [];
   return cache.contacts;
 }
 /** Client lives outside Canada: services to a non-resident outside Canada are zero-rated (no GST). Uses the contact's Location, or a country other than Canada. */
