@@ -481,6 +481,9 @@ export async function payerFor(contactId) {
   const { data } = await db.from('agreements').select('data').eq('contact_id', contactId).in('type', ['consultation', 'retainer']).neq('status', 'void')
     .order('created_at', { ascending: false }).limit(1);
   const d = data?.[0]?.data;
+  // Agreement made with the payer (the payer is the Client there): invoices and receipts go to them.
+  if (d?.party === 'payer' && String(d.applicant_name || '').trim() && String(d.client_name || '').trim())
+    return { name: d.client_name.trim(), relationship: d.client_relationship || 'Fee payer', email: d.client_email || '', phone: d.client_phone || '', address: d.client_address || '', refund_to: 'payer' };
   if (d?.payer_other && String(d.payer_name || '').trim())
     return { name: d.payer_name.trim(), relationship: d.payer_relationship || '', email: d.payer_email || '', phone: d.payer_phone || '', address: d.payer_address || '', refund_to: d.payer_refund_to || 'payer' };
   // Otherwise the payer recorded on the client file (File tab).

@@ -98,12 +98,25 @@ function relationshipClause(d) {
 // invoices and receipts are addressed to the payer. Shared with the invoice and receipt pages.
 export const hasPayer = (d) => !!d.payer_other && !!String(d.payer_name || '').trim();
 const payerWho = (d) => `${e(d.payer_name)}${d.payer_relationship ? ` (${e(d.payer_relationship)})` : ''}`;
+// The agreement can be made with the payer instead of the applicant: the payer is the Client (signs and pays),
+// and the person the services are for is named as the Applicant.
+export const byPayer = (d) => d.party === 'payer' && !!String(d.applicant_name || '').trim();
+function applicantBox(d) {
+  const contact = [d.applicant_address, [d.applicant_phone, d.applicant_email].filter(Boolean).join(' · ')].filter((x) => String(x || '').trim()).map(e).join('<br>');
+  return `<div class="payer" data-sec="parties"><span class="lbl">Applicant — the person the services are for (not a party to this Agreement)</span><span class="nm">${e(d.applicant_name)}</span>${d.applicant_dob ? `Date of birth: ${longDate(d.applicant_dob)}<br>` : ''}${contact}</div>`;
+}
+function applicantClause(d) {
+  const A = e(d.applicant_name);
+  return `<p class="callout"><b>Services for another person.</b> The Client engages the RCIC to provide the services in this Agreement for ${A} (the “Applicant”)${d.client_relationship ? `, the Client's ${e(d.client_relationship)}` : ''}, and is responsible for the fees and disbursements. The immigration application is the Applicant's: the Applicant will be asked to appoint the RCIC as their representative (Use of a Representative form, IMM 5476) and to give or confirm instructions about it, and the RCIC acts honestly and in the Applicant's best interests in the application. Information about the Applicant's application is shared with the Client as the Applicant allows. Refunds of unearned fees go to the Client.</p>`;
+}
 function payerBox(d) {
+  if (byPayer(d)) return applicantBox(d);
   if (!hasPayer(d)) return '';
   const contact = [d.payer_address, [d.payer_phone, d.payer_email].filter(Boolean).join(' · ')].filter((x) => String(x || '').trim()).map(e).join('<br>');
   return `<div class="payer" data-sec="parties"><span class="lbl">Fee payer — pays on the Client's behalf (not a client)</span><span class="nm">${e(d.payer_name)}</span>${d.payer_relationship ? `${e(d.payer_relationship)}<br>` : ''}${contact || 'Address: ________________'}</div>`;
 }
 function payerClause(d) {
+  if (byPayer(d)) return applicantClause(d);
   if (!hasPayer(d)) return '';
   const C = isJoint(d) ? 'the Clients' : 'the Client';
   return `<p class="callout"><b>Fees paid by another person.</b> The fees under this Agreement will be paid on ${isJoint(d) ? "the Clients'" : "the Client's"} behalf by ${payerWho(d)} (the “Payer”), and ${C} consent${isJoint(d) ? '' : 's'} to this. Invoices and receipts will be addressed to the Payer${d.payer_email ? ` and sent to ${e(d.payer_email)}` : ''}. The Payer is not a client of the RCIC and is not a party to this Agreement: the RCIC's duties, including loyalty and confidentiality, are owed only to ${C}, and only ${C} give${isJoint(d) ? '' : 's'} instructions on the file. The RCIC will share with the Payer only what is needed for billing (invoices, receipts and amounts owing), unless ${C} authorize${isJoint(d) ? '' : 's'} more in writing. ${C.charAt(0).toUpperCase() + C.slice(1)} remain${isJoint(d) ? '' : 's'} responsible for any fees the Payer does not pay. Any refund of unearned fees will be paid to ${d.payer_refund_to === 'client' ? C : 'the Payer, who provided the funds'}.</p>`;
@@ -196,7 +209,7 @@ function letterhead(d, title, kind, extra = '') {
   <div class="title" data-sec="title"><h1>${e(String(d.doc_title || '').trim() || title)}</h1><div class="kind">${e(String(d.doc_subtitle || '').trim() || kind)}</div><div class="orn"><i></i>✦<i></i></div></div>
   <div class="meta" data-sec="title">${d.number ? `<span>${e(d.number_label || 'Agreement no.')} <b>${e(d.number)}</b></span>` : ''}<span>Date <b>${longDate(d.agreement_date)}</b></span>${extra}<span>Written in <b>English</b></span></div>
   <div class="parties" data-sec="parties"><div><span class="lbl">Licensee (RCIC)</span><span class="nm">${e(d.rcic_name)}</span>${e(lhv(d, 'rcic_designation'))} · College ID ${e(d.rcic_id)}<br>${e(d.business_name)}<br>${e(d.business_address)}<br>${e(d.business_phone)} · ${e(d.business_email)}</div>
-    <div><span class="lbl">${isJoint(d) ? 'Clients (joint)' : 'Client'}</span><span class="nm">${e(d.client_name)}</span>${d.client_dob ? `Date of birth: ${longDate(d.client_dob)}<br>` : ''}${e(d.client_address || 'Address: ________________')}<br>${e(d.client_phone || 'Phone: ________________')}${d.client_email ? ' · ' + e(d.client_email) : ''}
+    <div><span class="lbl">${isJoint(d) ? 'Clients (joint)' : byPayer(d) ? 'Client (pays and signs)' : 'Client'}</span><span class="nm">${e(d.client_name)}</span>${d.client_dob ? `Date of birth: ${longDate(d.client_dob)}<br>` : ''}${e(d.client_address || 'Address: ________________')}<br>${e(d.client_phone || 'Phone: ________________')}${d.client_email ? ' · ' + e(d.client_email) : ''}
       ${coClients(d).map((c) => `<span class="nm" style="margin-top:10px">${e(c.name)}</span>${c.relationship ? `${e(c.relationship)}<br>` : ''}${c.dob ? `Date of birth: ${longDate(c.dob)}<br>` : ''}${c.address ? e(c.address) : `Address: same as ${e(d.client_name)}`}<br>${[c.phone, c.email].filter(Boolean).map(e).join(' · ')}`).join('')}</div></div>${payerBox(d)}`;
 }
 // Printed page footer, drawn in the page's bottom margin so it can never overlap the text.

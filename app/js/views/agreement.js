@@ -232,20 +232,22 @@ async function shareModal(token, a) {
   const { data: co } = await db.from('agreement_signers').select('position, name, email, phone, token, signed_at').eq('agreement_id', a.id).order('position');
   if ((co || []).length) return jointShare(token, a, co);
   const link = signLink(token);
-  const first = (a.contacts?.full_name || '').split(' ')[0];
+  const pd = a.data || {}, viaPayer = pd.party === 'payer' && String(pd.client_name || '').trim();
+  const who = viaPayer ? { full_name: pd.client_name, email: pd.client_email || '', phone: pd.client_phone || '' } : a.contacts || {};
+  const first = (who.full_name || '').split(' ')[0];
   const msg = `Hello ${first}, please ${isLetter(a.type) ? 'read and acknowledge' : 'review and sign'} your ${AGR_TYPE[a.type]} (${a.number}) from Graceful Immigration Consultant Inc. here: ${link}  The link is private to you and valid for 30 days.`;
   modal({
     title: 'Send to client for signature',
-    body: `<p style="margin-bottom:10px">Share this private link with <b>${esc(a.contacts?.full_name || '')}</b>. Anyone with the link can view and sign, so send it only to the client.</p>
+    body: `<p style="margin-bottom:10px">Share this private link with <b>${esc(who.full_name || '')}</b>${viaPayer ? ` (the payer: this agreement is with them, for ${esc(pd.applicant_name || a.contacts?.full_name || '')})` : ''}. Anyone with the link can view and sign, so send it only to them.</p>
       <div class="row" style="flex-wrap:nowrap"><input class="input" id="lk" value="${esc(link)}" readonly><button class="btn" id="cp">Copy</button></div>
       <div class="row" style="margin-top:14px">
-        ${a.contacts?.email ? `<button class="btn btn-primary" id="em">${icon('mail')} Email link</button>` : ''}
-        ${a.contacts?.phone ? `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${String(a.contacts.phone).replace(/\D/g, '').replace(/^(?=\d{10}$)/, '1')}?text=${encodeURIComponent(msg)}">WhatsApp link</a>` : ''}
+        ${who.email ? `<button class="btn btn-primary" id="em">${icon('mail')} Email link</button>` : ''}
+        ${who.phone ? `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${String(who.phone).replace(/\D/g, '').replace(/^(?=\d{10}$)/, '1')}?text=${encodeURIComponent(msg)}">WhatsApp link</a>` : ''}
         <button class="btn" id="rn">Issue new link</button></div>
       <p style="font-size:12.5px;color:var(--muted);margin-top:12px">Email is sent from your Outlook mailbox, saved in Sent Items and logged on the client's file.</p>`,
     onOpen: (m) => {
       m.querySelector('#cp').onclick = async () => { await navigator.clipboard.writeText(link).catch(() => {}); toast('Link copied'); };
-      m.querySelector('#em')?.addEventListener('click', async () => { m.closest('.overlay').remove(); (await import('../crm.js')).composeEmail({ contact: a.contacts, subject: `Please sign: ${AGR_TYPE[a.type]} ${a.number}`,
+      m.querySelector('#em')?.addEventListener('click', async () => { m.closest('.overlay').remove(); (await import('../crm.js')).composeEmail({ contact: a.contacts, to: who.email || undefined, subject: `Please sign: ${AGR_TYPE[a.type]} ${a.number}`,
         body: `Hello ${first},\n\nPlease ${isLetter(a.type) ? 'read and acknowledge' : 'review and sign'} your ${AGR_TYPE[a.type]} (${a.number}) from Graceful Immigration Consultant Inc. using this private link:\n\n${link}\n\nThe link is private to you and valid for 30 days. If you have any questions before signing, reply to this email or call (403) 915-4230.` }); });
       m.querySelector('#rn').onclick = async () => { try { const r = await rpc('renew_agreement_link', { p_id: a.id }); toast('New link issued — the old link no longer works'); m.closest('.overlay').remove(); shareModal(r.token, a); } catch (e) { fail(e); } };
     },
@@ -282,7 +284,7 @@ async function editor(el, a, setTitle) {
       ${Object.entries(PRO_BONO_REASON).map(([k, l]) => `<option value="${k}" ${(d.pro_bono_reason || 'family') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
     <div class="pb-only" ${free() ? '' : 'hidden'}><div class="row-2">${f('relationship', 'Relationship to you (family/friend, e.g. “cousin”, “friend for 10 years”)')}${f('pro_bono_note', 'Reason in your words (used for “Other reason”)')}</div>
       <small style="color:var(--muted)">Family and friend files add a personal-relationship disclosure the client consents to. Government fees stay the client's responsibility.</small></div>
-    <div class="paid-only" ${free() ? 'hidden' : ''}>
+    <div class="paid-only" ${free() || byP ? 'hidden' : ''}>
       <label class="row" style="gap:8px;margin:12px 0 8px;align-items:flex-start"><input type="checkbox" data-k="payer_other" ${d.payer_other ? 'checked' : ''} style="margin-top:3px">
         <span><b>Someone else pays the fees</b> ${tag('payer_other')}<br><small style="color:var(--muted)">For example a spouse, parent or employer. The client stays the client (the consultation and the file are theirs); invoices and receipts are addressed to the payer.</small></span></label>
       <div id="payerBox" ${d.payer_other ? '' : 'hidden'} style="padding:12px;border:1px dashed var(--line);border-radius:10px;margin-bottom:6px">
@@ -301,6 +303,7 @@ async function editor(el, a, setTitle) {
     <button class="btn btn-ghost btn-sm" data-delm="${i}" aria-label="Remove">${icon('trash')}</button></div>`).join('');
 
   d.co_clients = d.co_clients || [];
+  const PARTY_TYPES = ['retainer', 'consultation', 'limited_scope', 'doc_review', 'monitoring'], byP = d.party === 'payer';
   const coRows = () => d.co_clients.map((c, i) => `<div class="co-row" data-i="${i}" style="display:grid;grid-template-columns:1fr 1fr 34px;gap:8px;margin-bottom:8px;padding:10px;border:1px solid var(--line);border-radius:10px">
       <input class="input" data-c="name" placeholder="Full legal name" value="${esc(c.name || '')}"><input class="input" data-c="relationship" placeholder="Relationship (e.g. spouse)" value="${esc(c.relationship || '')}">
       <button class="btn btn-ghost btn-sm" type="button" data-delc="${i}" aria-label="Remove client" title="Remove">${icon('trash')}</button>
@@ -319,8 +322,15 @@ async function editor(el, a, setTitle) {
     ${f('business_address', 'Business address (street, city, postal code)')}
     <div class="row-2">${f('business_phone', 'Business phone')}${f('business_email', 'Business email')}</div>${f('website', 'Website', 'text', ph(LH_DEFAULTS.website))}`);
   const parties = letter + sec('Parties & date', `<div class="row-2">${f('agreement_date', 'Agreement date', 'date')}${f('language', 'Language of service (English or French)')}</div>
-    <div class="row-2">${f('client_name', 'Client full legal name')}${f('client_dob', 'Client date of birth', 'date')}</div>
-    ${f('client_address', 'Client home address')}<div class="row-2">${f('client_phone', 'Client phone')}${f('client_email', 'Client email')}</div>
+    ${PARTY_TYPES.includes(T) ? `<div class="field"><label>Who is this agreement with? <small class="dk-muted">(who signs it)</small></label>
+      <div class="seg" id="partySeg"><button type="button" data-party="applicant" class="${byP ? '' : 'on'}">The applicant</button><button type="button" data-party="payer" class="${byP ? 'on' : ''}">The payer</button></div>
+      <small class="dk-muted" style="display:block;margin-top:4px">${byP ? 'The payer is the Client: they sign and pay, and the signing link goes to them. The applicant is named as the person the services are for.' : 'The applicant is the Client and signs. To make the agreement with the person paying (a parent, spouse or sponsor), choose The payer.'}</small></div>` : ''}
+    ${byP ? `<div class="row" style="gap:8px;margin-bottom:8px"><select class="input" id="partyPick" style="max-width:340px"><option value="">Fill in the payer from Contacts…</option></select></div>` : ''}
+    <div class="row-2">${f('client_name', byP ? 'Payer full legal name (the Client)' : 'Client full legal name')}${f(byP ? 'client_relationship' : 'client_dob', byP ? 'Relationship to the applicant (e.g. father, spouse)' : 'Client date of birth', byP ? 'text' : 'date')}</div>
+    ${f('client_address', byP ? 'Payer home address' : 'Client home address')}<div class="row-2">${f('client_phone', byP ? 'Payer phone' : 'Client phone')}${f('client_email', byP ? 'Payer email (the signing link goes here)' : 'Client email')}</div>
+    ${byP ? `<div style="padding:12px;border:1px dashed var(--line);border-radius:10px;margin:6px 0 10px"><b style="font-size:13px;color:var(--navy)">Applicant: the person the services are for</b>
+      <div class="row-2">${f('applicant_name', 'Applicant full legal name')}${f('applicant_dob', 'Applicant date of birth', 'date')}</div>
+      ${f('applicant_address', 'Applicant address')}<div class="row-2">${f('applicant_phone', 'Applicant phone')}${f('applicant_email', 'Applicant email')}</div></div>` : ''}
     <div class="row-2">${f('gst_rate', 'GST rate % (0 = not applicable)', 'number', 'step="0.01"')}${f('province', 'Governing law (province)')}</div>
     <div class="co-wrap"><label style="font-size:12.5px;font-weight:600;display:block;margin:14px 0 6px">${{ payer: 'The payer — signs this agreement with their own link (set “Relationship” to e.g. “Fee payer — father”)', conflict: 'Other people who consent (e.g. the sponsor) — each signs with their own link', consent_share: 'Other clients giving this consent (optional)' }[T] || `Additional clients — joint ${T === 'consultation' ? 'consultation' : 'retainer'} (e.g. spouse, dependent adult child)`} ${tag('co')}</label>
       <div id="co">${coRows()}</div>
@@ -488,6 +498,19 @@ async function editor(el, a, setTitle) {
         preview();
       };
     }
+    const pp2 = el.querySelector('#partyPick');
+    if (pp2) {
+      pp2.innerHTML += (list || []).filter((c) => c.id !== a.contact_id).map((c) => `<option value="${c.id}">${esc(c.full_name)}${c.email ? ' · ' + esc(c.email) : ''}</option>`).join('');
+      pp2.onchange = async () => {
+        if (!pp2.value) return;
+        const { data: c } = await db.from('contacts').select('*').eq('id', pp2.value).single();
+        pp2.value = ''; if (!c) return;
+        const set = (k, v) => { const i = el.querySelector(`[data-k="${k}"]`); if (i) i.value = v || ''; };
+        set('client_name', c.full_name); set('client_email', c.email); set('client_phone', c.phone);
+        set('client_address', [c.address, c.city, c.province, c.postal_code, c.country].filter(Boolean).join(', ')); d.client_contact_id = c.id;
+        preview();
+      };
+    }
     const pick = el.querySelector('#coPick');
     pick.innerHTML += (list || []).filter((c) => c.id !== a.contact_id).map((c) => `<option value="${c.id}">${esc(c.full_name)}${c.email ? ' · ' + esc(c.email) : ''}</option>`).join('');
     pick.onchange = async () => {
@@ -501,6 +524,32 @@ async function editor(el, a, setTitle) {
     };
   }).catch(() => {});
   wireMs(); syncFree(); drawCo();
+  el.querySelector('#partySeg')?.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-party]'); if (!b || (b.dataset.party === 'payer') === byP) return;
+    try {
+      read();
+      const C = ['name', 'dob', 'address', 'phone', 'email'];
+      if (b.dataset.party === 'payer') {
+        C.forEach((k) => { d['applicant_' + k] = d['client_' + k] || ''; });
+        let p = d.payer_other && String(d.payer_name || '').trim() ? { name: d.payer_name, email: d.payer_email, phone: d.payer_phone, address: d.payer_address, rel: d.payer_relationship, id: d.payer_contact_id } : null;
+        if (!p) {
+          const { data: f } = await db.from('client_files').select('payer_contact_id').eq('contact_id', a.contact_id).maybeSingle();
+          const { data: c } = f?.payer_contact_id && f.payer_contact_id !== a.contact_id ? await db.from('contacts').select('*').eq('id', f.payer_contact_id).single() : { data: null };
+          if (c) p = { name: c.full_name, email: c.email, phone: c.phone, address: [c.address, c.city, c.province, c.postal_code, c.country].filter(Boolean).join(', '), rel: '', id: c.id };
+        }
+        Object.assign(d, { party: 'payer', payer_other: false, client_name: p?.name || '', client_email: p?.email || '', client_phone: p?.phone || '', client_address: p?.address || '', client_dob: '',
+          client_relationship: p?.rel || '', client_contact_id: p?.id || '' });
+      } else {
+        Object.assign(d, { party: 'applicant', payer_other: !!String(d.client_name || '').trim(), payer_name: d.client_name || '', payer_email: d.client_email || '', payer_phone: d.client_phone || '',
+          payer_address: d.client_address || '', payer_relationship: d.client_relationship || '', payer_contact_id: d.client_contact_id || '' });
+        C.forEach((k) => { d['client_' + k] = d['applicant_' + k] || ''; delete d['applicant_' + k]; });
+        delete d.client_relationship; delete d.client_contact_id;
+      }
+      const { error } = await db.from('agreements').update({ data: d }).eq('id', a.id); if (error) throw error;
+      toast(b.dataset.party === 'payer' ? 'The agreement is now with the payer' : 'The agreement is now with the applicant');
+      render(el, [a.id], { setTitle });
+    } catch (err) { fail(err); }
+  });
 
   const save = async () => { read(); d.co_clients = d.co_clients.filter((c) => Object.entries(c).some(([k, v]) => k !== 'contact_id' && v)); const { error } = await db.from('agreements').update({ data: d }).eq('id', a.id); if (error) throw error; };
   el.querySelector('#save').onclick = async () => { try { await save(); toast('Draft saved'); } catch (e) { fail(e); } };
