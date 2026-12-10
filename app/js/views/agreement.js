@@ -133,7 +133,7 @@ export async function render(el, [id], { setTitle }) {
 
   const people = [{ name: a.contacts?.full_name, email: a.contacts?.email, token: a.signing_token, signed_at: a.client_signed_at },
     ...[...(a.agreement_signers || [])].sort((x, y) => x.position - y.position)];
-  const { data: events } = await db.from('agreement_events').select('*').eq('agreement_id', id).order('created_at');
+  const [{ data: events }, versions] = await Promise.all([db.from('agreement_events').select('*').eq('agreement_id', id).order('created_at'), loadVersions(id)]);
   const doc = withSignatures(a.body_html || '', a);
   const paperWaiting = a.sign_method === 'paper' && ['sent', 'viewed'].includes(a.status);
   el.innerHTML = `<div class="toolbar no-print"><a class="btn btn-sm" href="#/agreements">← Agreements</a>${agrBadge(a.status)}<div class="grow"></div>
@@ -143,6 +143,7 @@ export async function render(el, [id], { setTitle }) {
       <button class="btn" id="print">${icon('file')} ${paperWaiting ? 'Print for signing' : 'Print / PDF'}</button>
       ${manage && paperWaiting ? `<button class="btn btn-primary" id="upload">${icon('check')} Upload signed copy</button>` : ''}
       ${manage && ['sent', 'viewed'].includes(a.status) && a.signing_token ? `<button class="btn btn-primary" id="share">${icon('mail')} Share signing link</button>` : ''}
+      ${manage ? `<button class="btn" id="reopen" title="Edit this same agreement (same number) and send it again. This version is kept on record.">${icon('edit')} Reopen to edit</button>` : ''}
       ${manage && a.status !== 'void' ? `<button class="btn btn-danger" id="void">Void</button>` : ''}</div>
     ${paperWaiting ? `<div class="alert info no-print"><b>Waiting for paper signatures.</b> This document is locked exactly as it will be printed. 1) Click <b>Print for signing</b>. 2) You and ${(a.agreement_signers || []).length || /JOINT/.test(a.body_html || '') ? 'every client' : 'the client'} sign and date the last page and initial each “Client initials” box. 3) Scan or photograph every page and click <b>Upload signed copy</b>.</div>` : ''}
     ${a.status === 'void' ? `<div class="alert err no-print">Voided ${fmtDateTime(a.voided_at)}: ${esc(a.void_reason || '')}</div>` : ''}
@@ -151,9 +152,10 @@ export async function render(el, [id], { setTitle }) {
       <div class="card" style="padding:34px 30px"><div id="doc">${doc}</div>${a.status === 'signed' ? certificate(a, events || []) : ''}</div>
       <div class="grid no-print" style="align-content:start">
         <div class="card"><div class="card-h"><h3>Progress</h3></div><div class="card-b timeline">
-          ${(events || []).map((v) => `<div class="tl"><div class="tl-dot">${icon(v.event === 'signed' ? 'check' : v.event === 'viewed' ? 'search' : v.event === 'voided' ? 'x' : 'file')}</div>
-            <div class="tl-body"><div class="meta">${fmtDateTime(v.created_at)}${v.ip ? ' · IP ' + esc(v.ip) : ''}</div><b>${esc({ created: 'Draft created', copy_sent: 'Signed copy given to client', sent: 'Signed by RCIC and sent', viewed: 'Opened by client', signed: 'Signed by client', client_signed: 'Signed by one client', paper_prepared: 'Locked and printed for paper signing', paper_signed: 'Signed on paper (scan uploaded)', voided: 'Voided', link_renewed: 'Signing link renewed', review_requested: 'Sent to RCIC for review', review_returned: 'Returned for changes' }[v.event] || v.event)}</b>
+          ${(events || []).map((v) => `<div class="tl"><div class="tl-dot">${icon(v.event === 'signed' ? 'check' : v.event === 'viewed' ? 'search' : v.event === 'voided' ? 'x' : v.event === 'reopened' ? 'edit' : 'file')}</div>
+            <div class="tl-body"><div class="meta">${fmtDateTime(v.created_at)}${v.ip ? ' · IP ' + esc(v.ip) : ''}</div><b>${esc({ created: 'Draft created', copy_sent: 'Signed copy given to client', sent: 'Signed by RCIC and sent', viewed: 'Opened by client', signed: 'Signed by client', client_signed: 'Signed by one client', paper_prepared: 'Locked and printed for paper signing', paper_signed: 'Signed on paper (scan uploaded)', voided: 'Voided', link_renewed: 'Signing link renewed', review_requested: 'Sent to RCIC for review', review_returned: 'Returned for changes', reopened: `Reopened to edit (version ${v.details?.version || ''} kept)` }[v.event] || v.event)}</b>
             ${v.details?.signed_by ? ` · ${esc(v.details.signed_by)}` : ''}${v.details?.name ? ` · ${esc(v.details.name)}` : ''}${v.details?.by ? ` · ${esc(v.details.by)}` : ''}${v.details?.note ? `<div style="font-size:12.5px;color:var(--muted)">“${esc(v.details.note)}”</div>` : ''}</div></div>`).join('')}</div></div>
+        ${versionsCard(versions)}
         ${(a.agreement_signers || []).length ? `<div class="card"><div class="card-h"><h3>Clients signing</h3></div><div class="card-b">
           ${people.map((x, i) =>
             `<div class="row" style="justify-content:space-between;margin-bottom:6px"><span>${esc(x.name || '')}</span><span>${x.signed_at ? `<span class="badge b-GREEN">Signed ${fmtDateTime(x.signed_at)}</span>` : '<span class="badge b-gold">Waiting</span>'}
@@ -222,10 +224,54 @@ export async function render(el, [id], { setTitle }) {
     (await import('../crm.js')).composeEmail({ onSent: () => copied(x.email), contact: { ...a.contacts, full_name: x.name }, to: x.email, subject: `Your signed ${AGR_TYPE[a.type]} (${a.number})`,
       body: `Hello ${String(x.name || '').split(' ')[0]},\n\nThank you for signing. Every client named in the agreement has now signed. As confirmation, your signed copy of ${AGR_TYPE[a.type]} ${a.number} is available at this secure link (valid until ${new Date(a.token_expires_at).toLocaleDateString('en-CA')}):\n\n${signLink(x.token)}\n\nYou can print it or save it as a PDF from that page. Please keep it for your records.` });
   }));
+  wireVersions(el, versions, a);
+  el.querySelector('#reopen')?.addEventListener('click', () => reopenModal(el, a, setTitle));
   el.querySelector('#void')?.addEventListener('click', () => modal({
-    title: `Void ${a.number}`, body: `<p style="margin-bottom:10px">The signing link stops working and the agreement is kept for your records. To change terms, void it and create a new one.</p><div class="field"><label>Reason</label><input class="input" id="r"></div>`,
+    title: `Void ${a.number}`, body: `<p style="margin-bottom:10px">The signing link stops working and the agreement is kept for your records. To change it and send it again, use <b>Reopen to edit</b> instead (same agreement, same number).</p><div class="field"><label>Reason</label><input class="input" id="r"></div>`,
     actions: [{ label: 'Cancel' }, { label: 'Void agreement', cls: 'btn-danger', onClick: async (m) => { await rpc('void_agreement', { p_id: id, p_reason: m.querySelector('#r').value || null }); toast('Agreement voided'); render(el, [id], { setTitle }); } }],
   }));
+}
+
+// ── Reopen: the same agreement goes back to a draft; the version as it stood (text, fingerprint, signatures) is kept ──
+const WAS = { sent: 'sent, not signed', viewed: 'opened, not signed', signed: 'signed', void: 'voided' };
+async function loadVersions(id) {
+  const { data } = await db.from('agreement_versions').select('*').eq('agreement_id', id).order('version_no', { ascending: false });
+  return data || [];
+}
+function versionsCard(vs) {
+  if (!vs.length) return '';
+  return `<div class="card no-print"><div class="card-h"><h3>Earlier versions</h3></div><div class="card-b" style="font-size:13px">
+    ${vs.map((v, i) => `<div style="${i ? 'border-top:1px solid var(--line);padding-top:8px;margin-top:8px' : ''}"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b>Version ${v.version_no}</b>
+      ${v.snapshot?.body_html ? `<button class="btn btn-sm" data-ver="${i}">${icon('eye')} View</button>` : ''}</div>
+      <div class="dk-muted" style="font-size:12px">${esc(WAS[v.status] || v.status)}${v.snapshot?.client_signed_at ? ` by ${esc(v.snapshot.client_name || '')} on ${fmtDateTime(v.snapshot.client_signed_at)}` : ''} · reopened ${fmtDateTime(v.reopened_at)} by ${esc(staffName(v.reopened_by))}</div>
+      <div style="font-size:12.5px">“${esc(v.reason)}”</div></div>`).join('')}
+    <div class="dk-muted" style="font-size:11.5px;margin-top:8px">Kept for your records with their signatures, dates, IP addresses and fingerprints. They can't be signed or changed.</div></div></div>`;
+}
+function wireVersions(el, vs, a) {
+  el.querySelectorAll('[data-ver]').forEach((b) => (b.onclick = () => {
+    const v = vs[+b.dataset.ver], s = v.snapshot || {};
+    printDoc(withSignatures(s.body_html || '', { ...s, signers: v.signers || [] }), `${s.number || a.number} version ${v.version_no}`,
+      `EARLIER VERSION ${v.version_no} (${WAS[v.status] || v.status}). Replaced ${new Date(v.reopened_at).toLocaleDateString('en-CA')}: ${v.reason}. Fingerprint ${s.body_sha256 || '—'}. Not valid for signing.`);
+  }));
+}
+function reopenModal(el, a, setTitle) {
+  const signed = a.status === 'signed', who = a.client_name || a.contacts?.full_name || 'the client';
+  modal({
+    title: `Reopen ${a.number} to edit`,
+    body: `<p style="margin-top:0">${a.number} goes back to a <b>draft</b> with the same number and everything you filled in, so you can change it (for example who it is with) and then <b>Sign &amp; send</b> it again.</p>
+      <ul style="margin:0 0 10px;padding-left:18px;font-size:13px">
+        <li>This version (${esc(WAS[a.status] || a.status)}) is kept under <b>Earlier versions</b>, with ${signed ? `${esc(who)}’s signature, ` : ''}the dates, IP addresses and fingerprint. It can still be viewed and printed.</li>
+        <li>${a.status === 'void' ? 'The old signing link already stopped working.' : 'The current signing link stops working now.'} Everyone gets a new link when you send it again, and you sign again as the RCIC.</li>
+        ${signed ? '<li><b>Only reopen a signed agreement if that signature should not count</b> (for example the wrong person signed). If the client really signed and the terms change, use an Amendment instead.</li>' : ''}</ul>
+      <div class="field"><label>Why is it being reopened?</label><input class="input" id="rr" value="${esc(a.status === 'void' ? a.void_reason || '' : '')}" placeholder="e.g. Signed by the wrong person; sending to the applicant"></div>`,
+    actions: [{ label: 'Cancel' }, { label: 'Reopen to edit', cls: 'btn-primary', onClick: async (m) => {
+      const r = m.querySelector('#rr').value.trim();
+      if (!r) throw new Error('Say why it is being reopened.');
+      const n = await rpc('reopen_agreement', { p_id: a.id, p_reason: r });
+      toast(`Reopened. Version ${n} is kept on record.`);
+      render(el, [a.id], { setTitle });
+    } }],
+  });
 }
 
 async function shareModal(token, a) {
@@ -410,17 +456,20 @@ async function editor(el, a, setTitle) {
       + sec('15–16. Absence & disputes', `${f('successor', 'Arrangement if you become unavailable (e.g. designated successor RCIC)', 'textarea')}${f('dispute_days', 'Respond to written complaints within (business days)', 'number')}`);
 
   const manage = can('agreements.manage');
+  const versions = await loadVersions(a.id), lastV = versions[0];
+  const reopenBanner = lastV ? `<div class="alert info"><b>Reopened ${fmtDateTime(lastV.reopened_at)}</b> (version ${lastV.version_no} was ${esc(WAS[lastV.status] || lastV.status)}): “${esc(lastV.reason)}”.
+      Make the changes, then <b>Sign &amp; send</b> again. Earlier versions are kept: ${versions.map((v, i) => `<a href="javascript:void 0" data-ver="${i}">version ${v.version_no}</a>`).join(', ')}.</div>` : '';
   const reviewBanner = a.review_requested_at
     ? `<div class="alert ${manage ? 'warn' : 'info'}"><b>${manage ? `${esc(staffName(a.review_requested_by))} prepared this draft for your review` : `Sent to ${esc(staffName(a.reviewer_id))} for review`}</b> · ${fmtDateTime(a.review_requested_at)}${a.review_note ? `<br>Note: “${esc(a.review_note)}”` : ''}
         ${manage ? '<br>Check every section in the live preview, make any changes, then <b>Sign &amp; send</b> (or <b>Sign on paper</b>). Use <b>Return for changes</b> to send it back.' : '<br>You can still make changes. The RCIC reviews, signs and sends it to the client.'}</div>`
     : a.review_note ? `<div class="alert warn"><b>Changes requested by the RCIC:</b> “${esc(a.review_note)}”<br>Make the changes, then click <b>Send to RCIC again</b>.</div>`
     : manage ? '' : '<div class="alert info">You are preparing a draft. When it is complete, click <b>Send to RCIC for review</b>. Only the RCIC signs and sends agreements to clients.</div>';
   el.innerHTML = `<div class="toolbar"><a class="btn btn-sm" href="#/agreements">← Agreements</a>${agrBadge('draft')}<span style="color:var(--muted)">${esc(AGR_TYPE[T])} · ${esc(a.contacts?.full_name || '')}</span><span id="pbb">${proBonoBadge(d.fee_basis)}</span>
-      <div class="grow"></div><button class="btn btn-danger" id="del">${icon('trash')}</button><button class="btn" id="save">Save draft</button><button class="btn" id="printDraft" title="Print or save as PDF to review">${icon('file')} Print</button>
+      <div class="grow"></div>${lastV ? '' : `<button class="btn btn-danger" id="del">${icon('trash')}</button>`}<button class="btn" id="save">Save draft</button><button class="btn" id="printDraft" title="Print or save as PDF to review">${icon('file')} Print</button>
       ${manage && a.review_requested_at ? `<button class="btn" id="ret">Return for changes</button>` : ''}
       ${manage ? '' : `<button class="btn btn-gold" id="review">${icon('check')} ${a.review_requested_at ? 'Send to RCIC again' : 'Send to RCIC for review'}</button>`}
       <button class="btn" id="paper" title="Lock it, print it and sign by hand" ${manage ? '' : 'hidden'}>Sign on paper</button><button class="btn btn-gold" id="send" ${manage ? '' : 'hidden'}>${icon('check')} Sign & send</button></div>
-    ${reviewBanner}
+    ${reopenBanner}${reviewBanner}
     <div id="missing"></div>
     <div class="agr-layout"><div class="card agr-form">${body}</div><div class="card agr-preview"><div class="card-h"><h3>Live preview</h3><small style="color:var(--muted)">Exactly what the client will sign</small></div><div class="card-b" id="pv"></div></div></div>`;
 
@@ -553,7 +602,8 @@ async function editor(el, a, setTitle) {
 
   const save = async () => { read(); d.co_clients = d.co_clients.filter((c) => Object.entries(c).some(([k, v]) => k !== 'contact_id' && v)); const { error } = await db.from('agreements').update({ data: d }).eq('id', a.id); if (error) throw error; };
   el.querySelector('#save').onclick = async () => { try { await save(); toast('Draft saved'); } catch (e) { fail(e); } };
-  el.querySelector('#del').onclick = async () => {
+  wireVersions(el, versions, a);
+  if (el.querySelector('#del')) el.querySelector('#del').onclick = async () => {
     if (!(await confirmBox('Delete draft', 'Delete this draft agreement?', 'Delete', true))) return;
     const { error } = await db.from('agreements').delete().eq('id', a.id); if (error) return fail(error);
     toast('Draft deleted'); location.hash = '#/agreements';
