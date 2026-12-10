@@ -302,7 +302,7 @@ async function shareModal(token, a) {
 
 async function editor(el, a, setTitle) {
   const d = { ...a.data };
-  const T = a.type;
+  const T = a.type, byP = d.party === 'payer';
   const EXTRA = ['limited_scope', 'doc_review', 'payer', 'conflict', 'monitoring', 'consent_share'];
   // Where each field shows up in the document: 'lh' letterhead, 'title', 'parties', 'glance' (key terms) or a section number.
   const LH = ['business_name', 'tagline', 'rcic_name', 'rcic_designation', 'rcic_id', 'business_address', 'business_phone', 'business_email', 'website'];
@@ -349,7 +349,7 @@ async function editor(el, a, setTitle) {
     <button class="btn btn-ghost btn-sm" data-delm="${i}" aria-label="Remove">${icon('trash')}</button></div>`).join('');
 
   d.co_clients = d.co_clients || [];
-  const PARTY_TYPES = ['retainer', 'consultation', 'limited_scope', 'doc_review', 'monitoring'], byP = d.party === 'payer';
+  const PARTY_TYPES = ['retainer', 'consultation', 'limited_scope', 'doc_review', 'monitoring'];
   const coRows = () => d.co_clients.map((c, i) => `<div class="co-row" data-i="${i}" style="display:grid;grid-template-columns:1fr 1fr 34px;gap:8px;margin-bottom:8px;padding:10px;border:1px solid var(--line);border-radius:10px">
       <input class="input" data-c="name" placeholder="Full legal name" value="${esc(c.name || '')}"><input class="input" data-c="relationship" placeholder="Relationship (e.g. spouse)" value="${esc(c.relationship || '')}">
       <button class="btn btn-ghost btn-sm" type="button" data-delc="${i}" aria-label="Remove client" title="Remove">${icon('trash')}</button>
