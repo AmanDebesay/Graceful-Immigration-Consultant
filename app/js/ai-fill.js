@@ -46,7 +46,8 @@ function setValue(f, v) {
 }
 
 /** Opens the Fill with AI window for a form (a modal, or any element holding the fields). */
-export function fillWithAi(root, title = '') {
+/** opts.text: text to start with in the paste box (e.g. the client's intake answers). */
+export function fillWithAi(root, title = '', opts = {}) {
   const fields = fieldsOf(root);
   if (!fields.length) return fail(new Error('This form has no fields the AI can fill.'));
   let files = [], result = null;
@@ -59,6 +60,7 @@ export function fillWithAi(root, title = '') {
     actions: [{ label: 'Close' }, { label: 'Read & suggest', cls: 'btn-primary', onClick: () => { run(); return false; } }, { label: 'Apply ticked values', cls: 'btn-gold', onClick: () => apply() }] });
   const m = mm.el, $ = (q) => m.querySelector(q), applyBtn = [...m.querySelectorAll('.modal-f .btn')].pop();
   applyBtn.disabled = true;
+  if (opts.text) $('#afText').value = opts.text;
   const drawFiles = () => { $('#afFiles').innerHTML = files.map((f, i) => `<span style="background:#fff;border:1px solid #E4DAC6;border-radius:99px;padding:3px 10px;font-size:12px">${esc(f.name)} <button type="button" data-x="${i}" style="border:0;background:none;color:#98A2B3;cursor:pointer" aria-label="Remove">×</button></span>`).join(''); };
   const add = (list) => { files.push(...list); files = files.slice(0, 20); drawFiles(); };
   $('#afDrop').onclick = () => $('#afIn').click();

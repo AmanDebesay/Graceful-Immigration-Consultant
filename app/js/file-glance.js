@@ -131,7 +131,7 @@ async function editGlance(c, g, done) {
     title: `File at a glance: ${c.full_name}`, wide: true,
     body: `<div class="field"><label>${icon('note')} What the case is about <small class="dk-muted">(a few lines: the application, the problem, what we are doing)</small></label>
         <textarea class="input" id="fgAbout" rows="4" placeholder="e.g. Reconsideration of a refused sponsorship application (missing document). Principal applicant outside Canada; sponsor in Toronto.">${esc(g.about || '')}</textarea></div>
-      ${state.profile?.role === 'owner' ? `<span data-noai></span><div class="alert info" style="display:flex;align-items:center;gap:10px;margin-bottom:10px">${icon('sparkle')}<span style="flex:1">Have the AI fill this in from documents, pictures or pasted text (refusal letter, forms, passport, an email). You check each value before it is used, and nothing is saved until you press Save.</span><button type="button" class="btn btn-sm btn-gold" id="fgAi">${icon('sparkle')} Fill with AI</button></div>` : ''}
+      ${state.profile?.role === 'owner' ? `<span data-noai></span><div class="alert info" style="display:flex;align-items:center;gap:10px;margin-bottom:10px">${icon('sparkle')}<span style="flex:1">Have the AI fill this in from documents, pictures or pasted text (refusal letter, forms, passport, an email). You check each value before it is used, and nothing is saved until you press Save.</span><button type="button" class="btn btn-sm" id="fgIntake" title="Uses the client\u2019s details and latest assessment">Fill from intake</button><button type="button" class="btn btn-sm btn-gold" id="fgAi">${icon('sparkle')} Fill with AI</button></div>` : ''}
       <div class="fge-h" style="margin-top:6px"><b style="font-size:15px">${icon('user')} Applicants</b><span class="grow"></span>
         <button type="button" class="btn btn-sm" id="fgSelf">${icon('plus')} The client is an applicant</button><button type="button" class="btn btn-sm btn-primary" id="fgAdd">${icon('plus')} Add applicant</button></div>
       <div id="fgApps"></div>
@@ -142,6 +142,26 @@ async function editGlance(c, g, done) {
       drawApps();
       m.querySelector('#fgAdd').onclick = () => { readAll(m); apps.push({}); drawApps(); };
       // Owner only: empty applicant boxes are added first so the AI can add people; empty ones are dropped on Save.
+      // Fill from intake: the client's details and latest pathway assessment, given to Fill with AI as text
+      m.querySelector('#fgIntake')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget; btn.disabled = true;
+        try {
+          readAll(m);
+          const [{ data: ct }, { data: pa }] = await Promise.all([db.from('contacts').select('*').eq('id', c.id).maybeSingle(),
+            db.from('pathway_assessments').select('number, status, answers, result, top_route, updated_at').eq('contact_id', c.id).order('updated_at', { ascending: false }).limit(1)]);
+          const skip = /(^id$|_id$|_at$|_by$|token|avatar|photo|score|priority|stage|source|^tags$)/;
+          const flat = (o, pre = '') => Object.entries(o || {}).flatMap(([k, v]) => v == null || v === '' ? [] : typeof v === 'object' && !Array.isArray(v) ? flat(v, `${pre}${k}.`)
+            : [`${pre}${k.replace(/_/g, ' ')}: ${Array.isArray(v) ? v.join(', ') : v}`]);
+          const lines = [`CLIENT (the person whose file this is)`, ...Object.entries(ct || {}).filter(([k, v]) => !skip.test(k) && v != null && v !== '' && typeof v !== 'object').map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`)];
+          const a = pa?.[0];
+          if (a) lines.push('', `PATHWAY ASSESSMENT ${a.number} (${a.status}${a.top_route ? `, top route: ${a.top_route}` : ''})`, ...flat(a.answers), ...(a.result?.client_summary ? ['', 'Summary: ' + a.result.client_summary] : []));
+          const filled = apps.filter(has).length;
+          apps = apps.filter(has); while (apps.length < Math.min(8, filled + 3)) apps.push({});
+          drawApps();
+          (await import('./ai-fill.js')).fillWithAi(m.querySelector('.modal-b') || m, `File at a glance: ${c.full_name}`, { text: lines.join('\n').slice(0, 15000) });
+        } catch (err) { toast(err.message, true); }
+        btn.disabled = false;
+      });
       m.querySelector('#fgAi')?.addEventListener('click', async () => {
         readAll(m);
         const filled = apps.filter(has).length;
