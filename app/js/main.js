@@ -12,7 +12,8 @@ window.addEventListener('toggle-theme', () => {
 
 const NAV = [
   { group: 'Overview' },
-  { path: '/', label: 'Dashboard', icon: 'home', show: () => isStaff() },
+  { path: '/', label: 'Command centre', icon: 'home', show: () => isStaff() },
+  { path: '/overview', label: 'Practice overview', icon: 'bars', show: () => isStaff() },
   { path: '/today', label: 'Today', icon: 'sun', show: () => isStaff() && !isMarketingOnly() },
   { path: '/board', label: 'Case Board', icon: 'layers', show: () => can('crm.view') },
   { path: '/health', label: 'Practice Health', icon: 'bars', show: () => can('crm.view') || can('finance.view') },
@@ -90,7 +91,8 @@ const marketingAllowed = (p) => MARKETING_PAGES.has(p) || [...MARKETING_PAGES].s
 const isMarketingOnly = () => state.profile?.role === 'marketing';
 
 const ROUTES = [
-  [/^\/$/, 'dashboard', 'Dashboard'],
+  [/^\/$/, 'command', 'Command centre'],
+  [/^\/overview$/, 'dashboard', 'Practice overview'],
   [/^\/resources$/, 'resources', 'Legal & Research Resources'],
   [/^\/assistant$/, 'assistant', 'AI Assistant'],
   [/^\/intake$/, 'intake', 'AI Intake'],
@@ -506,8 +508,8 @@ async function route() {
     const nav = NAV.filter((n) => n.path && n.path !== '/' && (path === n.path || path.startsWith(n.path + '/'))).sort((x, y) => y.path.length - x.path.length)[0];
     document.getElementById('pageTitle').innerHTML = nav ? `<span class="pt-title">${icon(nav.icon)}<span>${esc(title)}</span></span>` : esc(title);
   }
-  document.querySelector('.topbar').classList.toggle('tb-home', path === '/');
-  document.querySelector('.main').classList.toggle('home', path === '/');
+  document.querySelector('.topbar').classList.toggle('tb-home', path === '/overview');
+  document.querySelector('.main').classList.toggle('home', path === '/overview');
   document.title = `${title} · Graceful Practice Hub`;
   renderNav();
   // Each visit renders into its own container, so a slow page that finishes after the user

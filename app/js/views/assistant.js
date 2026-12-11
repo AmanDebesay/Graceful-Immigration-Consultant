@@ -105,6 +105,7 @@ export async function render(el) {
     </aside></div>`;
 
   const log = el.querySelector('#log'), q = el.querySelector('#q'), send = el.querySelector('#send');
+  { const pre = new URLSearchParams(location.hash.split('?')[1] || '').get('q'); if (pre) { q.value = pre; q.focus(); } }   // a question handed over from another page
   const bubble = (m) => `<div class="ai-msg ${m.role}">${m.role === 'assistant' ? `<span class="ai-av">${icon('sparkle')}</span>` : ''}<div class="ai-bub">${m.role === 'assistant' ? md(m.content) : esc(m.content).replace(/\n/g, '<br>')}</div></div>`;
   const draw = () => {
     log.innerHTML = chat.messages.length ? chat.messages.map(bubble).join('')
