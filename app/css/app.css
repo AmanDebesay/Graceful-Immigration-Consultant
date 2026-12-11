@@ -1502,3 +1502,15 @@ html[data-theme="dark"] body{background:#050E1F}
 .viewing{display:inline-flex;gap:6px;align-items:center;margin-left:10px;padding:4px 10px;border-radius:999px;background:rgba(18,183,106,.16);border:1px solid rgba(18,183,106,.45);color:#fff;font-size:12.5px}.viewing svg{width:14px;height:14px;color:#6CE9A6}
 .md-tw{overflow-x:auto;margin:6px 0 10px}.md-t{border-collapse:collapse;width:100%;font-size:13px;background:#fff}.md-t th,.md-t td{border:1px solid #E4DAC6;padding:6px 8px;vertical-align:top;text-align:left}.md-t th{background:#F7F1E3;color:#0B2A5C;font-weight:700}.md-t tr:nth-child(even) td{background:#FDFBF6}
 #pv [data-lh]{cursor:pointer;border-radius:6px;transition:outline-color .15s;outline:2px dashed transparent;outline-offset:6px}#pv [data-lh]:hover{outline-color:#C9A24A}
+
+/* ───────── One look everywhere (matches File at a glance): gold-edged cards with depth, a gold line under every
+   card and window header, colour kept for status. ───────── */
+.main.themed .content .card{border:1px solid rgba(201,162,74,.42);box-shadow:0 1px 0 #fff inset,0 10px 26px -12px rgba(16,42,84,.32),0 2px 6px rgba(16,42,84,.07)}
+.main.themed .content .card>.card-h{box-shadow:inset 0 -2px 0 rgba(201,162,74,.55);border-bottom-color:transparent}
+.main.themed .content .card-h h2,.main.themed .content .card-h h3{font-family:var(--serif);letter-spacing:.1px}
+.modal-h{box-shadow:inset 0 -2px 0 rgba(201,162,74,.55)}
+.modal-h h3{font-family:var(--serif);color:var(--navy)}
+.main.themed .content .t th{text-transform:uppercase;letter-spacing:.06em;font-size:11px;color:#8A6D2F;background:#FBF8F1}
+.main.themed .content .t tbody tr:hover{background:#FFFBF2}
+.input:focus,select.input:focus,textarea.input:focus{border-color:#C9A24A;box-shadow:0 0 0 3px rgba(201,162,74,.22);outline:none}
+@media (prefers-reduced-motion:no-preference){.main.themed .content .card{transition:box-shadow .2s}}
