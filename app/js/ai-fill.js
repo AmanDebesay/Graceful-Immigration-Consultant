@@ -54,7 +54,7 @@ export function fillWithAi(root, title = '') {
     body: `<div data-noai><p class="dk-muted" style="margin:0 0 8px;font-size:12.5px">Add the documents and any text. The AI proposes a value for each of the ${fields.length} fields it can support from them; you choose what to use. Nothing is saved until you press the form's own Save. Documents are sent to the AI (Anthropic) as they are; check every value.</p>
       <div class="ld-drop" id="afDrop" style="border:2px dashed #D9CBA8;border-radius:12px;padding:12px;text-align:center;cursor:pointer;background:#FFFCF4;color:#0B2A5C">${icon('upload')} <b>Drop documents here, or click to choose</b><br><small class="dk-muted">Passport, IRCC letters, forms, receipts, emails, notes: PDF, Word, photos, text. Up to 20.</small><input type="file" id="afIn" multiple hidden></div>
       <div id="afFiles" style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0"></div>
-      <textarea class="input" id="afText" rows="4" placeholder="Or paste text: an email, the client's answers, your notes…"></textarea>
+      <textarea class="input" id="afText" rows="4" placeholder="Or paste text (an email, the client's answers, your notes). Pictures and screenshots can be pasted too (Ctrl+V)."></textarea>
       <div id="afOut" style="margin-top:10px"></div></div>`,
     actions: [{ label: 'Close' }, { label: 'Read & suggest', cls: 'btn-primary', onClick: () => { run(); return false; } }, { label: 'Apply ticked values', cls: 'btn-gold', onClick: () => apply() }] });
   const m = mm.el, $ = (q) => m.querySelector(q), applyBtn = [...m.querySelectorAll('.modal-f .btn')].pop();
@@ -65,6 +65,12 @@ export function fillWithAi(root, title = '') {
   $('#afIn').onchange = (e) => { add([...e.target.files]); e.target.value = ''; };
   $('#afDrop').ondragover = (e) => e.preventDefault();
   $('#afDrop').ondrop = (e) => { e.preventDefault(); add([...e.dataTransfer.files]); };
+  // Ctrl+V: pasted screenshots, pictures and copied files are added as documents (pasted text goes into the box as usual).
+  m.addEventListener('paste', (e) => {
+    const list = [...(e.clipboardData?.items || [])].filter((it) => it.kind === 'file').map((it) => it.getAsFile()).filter(Boolean)
+      .map((f, i) => (f.name && f.name !== 'image.png' ? f : new File([f], `Pasted ${new Date().toLocaleTimeString('en-CA').replace(/[: ]/g, '')}-${i + 1}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type })));
+    if (list.length) { e.preventDefault(); add(list); toast(`${list.length} pasted file${list.length > 1 ? 's' : ''} added`); }
+  });
   $('#afFiles').onclick = (e) => { const b = e.target.closest('[data-x]'); if (b) { files.splice(+b.dataset.x, 1); drawFiles(); } };
 
   async function run() {
