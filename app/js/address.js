@@ -43,7 +43,10 @@ export function addressSearch(input, f = {}) {
     const b = e.target.closest('[data-i]'); if (!b) return;
     e.preventDefault();
     const x = hits[+b.dataset.i], p = x.properties, ca = p.countrycode === 'CA';
-    input.value = [p.housenumber, p.street].filter(Boolean).join(' ') || p.name || input.value;
+    const street = [p.housenumber, p.street].filter(Boolean).join(' ') || p.name || '';
+    // No separate city / province / postal boxes: the whole address goes in this one box
+    input.value = (f.city || f.province || f.postal) ? street || input.value
+      : [street, p.city || p.town || p.village, ca ? PROV[p.state] || p.state : p.state, p.postcode, f.country ? '' : p.country].filter(Boolean).join(', ') || input.value;
     const set = (el, v) => { if (el && v) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); } };
     set(f.city, p.city || p.town || p.village || p.county); set(f.province, ca ? PROV[p.state] || p.state : p.state); set(f.postal, p.postcode); set(f.country, p.country);
     input.dispatchEvent(new Event('change', { bubbles: true }));

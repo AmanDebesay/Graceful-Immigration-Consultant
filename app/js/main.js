@@ -280,6 +280,8 @@ function buildShell() {
   setupSearch();
   import('./cmdk.js').then((m) => m.initCmdk(NAV.filter((n) => n.path && n.show() && !(isMarketingOnly() && !MARKETING_PAGES.has(n.path))))).catch(() => {});
   import('./pwa.js').then((m) => m.initPwa()).catch(() => {});
+  // Every form: country lists, phone country codes and address search (found by the box's label)
+  import('./smart-fields.js').then((m) => m.initSmartFields()).catch(() => {});
   // Owner: a "Fill with AI" button on every form window (documents and text → the form's fields)
   if (state.profile?.role === 'owner' && !window.__giAiFill) {
     window.__giAiFill = true;
