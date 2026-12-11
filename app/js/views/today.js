@@ -95,7 +95,7 @@ export async function render(el) {
 
   el.querySelector('#startToday').onchange = (e) => { if (e.target.checked) localStorage.setItem('gi_start', 'today'); else localStorage.removeItem('gi_start'); toast(e.target.checked ? 'The dashboard will open on Today' : 'The dashboard will open on the main page'); };
   // Later: the task moves to the chosen day
-  const later = (b) => {
+  const snooze = (b) => {
     document.querySelector('.td-later')?.remove();
     const id = b.dataset.later.split(':')[1];
     const menu = document.createElement('div'); menu.className = 'dropdown td-later'; menu.style.cssText = 'position:absolute;right:0;top:100%;z-index:30';
@@ -115,7 +115,7 @@ export async function render(el) {
   if (owner) irccCard(el.querySelector('#irccCard'));
   if (fin) moneyCard(el.querySelector('#moneyCard'));
   el.onclick = async (e) => {
-    const lt = e.target.closest('[data-later]'); if (lt) return later(lt);
+    const lt = e.target.closest('[data-later]'); if (lt) return snooze(lt);
     const t = e.target.closest('[data-called],[data-dl],[data-task],[data-upd],[data-skip]'); if (!t) return;
     try {
       if (t.dataset.called) { const { error } = await db.from('calls').update({ called_back_at: new Date().toISOString(), handled_by: me }).eq('id', t.dataset.called); if (error) throw error; }
