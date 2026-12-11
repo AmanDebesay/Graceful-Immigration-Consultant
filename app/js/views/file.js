@@ -65,6 +65,7 @@ export async function filePanel(body, c) {
           <button class="btn btn-sm" data-portal="${esc(k.ircc_file_number || '')}" style="margin-top:6px">${icon('external')} Open in IRCC portal${k.ircc_file_number ? ' (copies the number)' : ''}</button></div>`).join('') : '<div class="empty" style="padding:14px">No applications (cases) yet. Use New ▾ → Case.</div>'}
       </div></div>
       <div class="card"><div class="card-h"><h3>${icon('lock')} Closing the file</h3>${f.closed_at ? '<span class="badge b-GREEN">Closed</span>' : ''}</div><div class="card-b">
+        ${f.closed_at ? `<div style="margin-bottom:10px;font-size:13.5px">Closed ${fmtDate(f.closed_at)}${f.closed_by ? ` by ${esc(staffName(f.closed_by))}` : ''}${f.close_reason ? `<br><b>Reason:</b> ${esc(f.close_reason)}` : ''}</div>` : ''}
         ${(checks || []).map((x) => `<div class="row" style="gap:8px;margin-bottom:6px;align-items:flex-start"><span style="color:${x.ok ? 'var(--green)' : 'var(--red)'};font-weight:700">${x.ok ? '✓' : '✗'}</span><span>${esc(x.label)}${x.detail ? `<br><small class="dk-muted">${esc(x.detail)}</small>` : ''}</span></div>`).join('')}
         ${!f.closed_at ? `<div class="row-2" style="margin-top:10px"><div class="field"><label>Keep the file until</label><input class="input" type="date" id="fret" value="${f.retention_until || addYears(Number(s.rules?.retention_years || 6))}" ${ed ? '' : 'disabled'}></div><div></div></div>
           <small class="dk-muted">Retention: ${Number(s.rules?.retention_years || 6)} years (Settings → Pricing & rules — confirm the College’s period).</small>
@@ -109,8 +110,21 @@ export async function filePanel(body, c) {
     body.querySelector('#fclose')?.addEventListener('click', async () => {
       const ret = body.querySelector('#fret')?.value;
       if (!ret) return fail(new Error('Set the retention-until date.'));
-      if (!(await confirmBox('Close file', `Close ${c.full_name}'s file and keep it until ${ret}?`, 'Close file'))) return;
-      try { await rpc('close_client_file', { p_contact: c.id, p_retention: ret }); toast('File closed'); rerender(); } catch (e) { fail(e); }
+      const REASONS = ['Service completed (application decided or work delivered)', 'Client withdrew or ended the agreement', 'Client stopped responding (abandoned)', 'We ended the representation', 'Referred to another representative', 'Other'];
+      modal({ title: `Close ${c.full_name}'s file?`, body: `<div class="alert warn" style="margin-top:0">Closing the file marks the work as finished and keeps the record until <b>${esc(ret)}</b>. It does <b>not</b> move or refund any money: money in trust stays until you invoice and transfer it (Trust → Transfers to make) or refund it. Only the RCIC can reopen a closed file.</div>
+          <div class="field"><label>Why is the file being closed?</label><select class="input" id="clR"><option value="">Choose a reason…</option>${REASONS.map((r) => `<option>${esc(r)}</option>`).join('')}</select></div>
+          <div class="field"><label>Details</label><textarea class="input" id="clD" rows="3" placeholder="e.g. PR approved Dec 2026, COPR delivered to the client"></textarea></div>
+          <label style="display:flex;gap:8px;align-items:flex-start;font-size:14px;margin-top:6px"><input type="checkbox" id="clSure" style="margin-top:3px"> <span>Yes, I’m sure I want to close <b>${esc(c.full_name)}</b>’s file.</span></label><span data-noai></span>`,
+        actions: [{ label: 'Cancel' }, { label: 'Close file', cls: 'btn-danger', onClick: async (m) => {
+          const r = m.querySelector('#clR').value, d = m.querySelector('#clD').value.trim();
+          if (!r) throw new Error('Choose why the file is being closed.');
+          if (r === 'Other' && !d) throw new Error('Write the reason in Details.');
+          if (!m.querySelector('#clSure').checked) throw new Error('Tick “Yes, I’m sure” to close the file.');
+          const reason = d ? `${r}: ${d}` : r;
+          await rpc('close_client_file', { p_contact: c.id, p_retention: ret, p_reason: reason });
+          await db.from('notes').insert({ contact_id: c.id, author_id: state.profile.id, pinned: true, body: `File closed. Reason: ${reason}` }).then(() => {}, () => {});
+          toast('File closed'); rerender();
+        } }] });
     });
   }
 }

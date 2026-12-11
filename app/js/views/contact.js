@@ -405,10 +405,14 @@ export async function render(el, [id], { setTitle }) {
         <div class="row-2"><div class="field"><label>Close stage ${n} on</label><input class="input" type="date" id="fsD" value="${new Date().toLocaleDateString('en-CA')}"></div>
           <div class="field"><label>Name of stage ${n} <span class="dk-muted">(optional)</span></label><input class="input" id="fsN1" value="${esc(curSt?.name || '')}" placeholder="e.g. Consultation and refusal review"></div></div>
         <div class="field"><label>Name of stage ${n + 1} <span class="dk-muted">(optional)</span></label><input class="input" id="fsN2" placeholder="e.g. Reconsideration request"></div>
-        <div class="field"><label>Note <span class="dk-muted">(optional)</span></label><textarea class="input" id="fsNote" rows="2" placeholder="What was done in this stage, what was paid, why the next stage starts"></textarea></div>`,
+        <div class="field"><label>Why is stage ${n} closing?</label><textarea class="input" id="fsNote" rows="2" placeholder="What was done in this stage and why the next stage starts, e.g. Refusal review done; client retained us for a new application"></textarea></div>
+        <div class="alert info" style="margin:6px 0 8px;font-size:13px">Closing a stage does <b>not</b> move any money. If money is still in trust you’ll be asked what to do next, and it is listed in Trust → Transfers to make.</div>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" id="fsSure" style="margin-top:3px"> <span>Yes, I’m sure stage ${n} is finished and should be closed.</span></label><span data-noai></span>`,
       actions: [{ label: 'Cancel' }, { label: `Close stage ${n}`, cls: 'btn-primary', onClick: async (m) => {
         const d = m.querySelector('#fsD').value; if (!d) throw new Error('Choose the close date.');
         const n1 = m.querySelector('#fsN1').value.trim() || null, n2 = m.querySelector('#fsN2').value.trim() || null, note = m.querySelector('#fsNote').value.trim() || null;
+        if (!note) throw new Error(`Write why stage ${n} is closing.`);
+        if (!m.querySelector('#fsSure').checked) throw new Error(`Tick “Yes, I’m sure” to close stage ${n}.`);
         if (curSt) {
           if (d < (curSt.started_on || '')) throw new Error(`Stage ${n} started on ${fmtDate(curSt.started_on)}: close it on or after that date.`);
           const { error: er } = await db.from('file_stages').update({ closed_on: curSt.closed_on && curSt.closed_on < d ? curSt.closed_on : d, name: n1 || curSt.name, note: note || curSt.note }).eq('id', curSt.id); if (er) throw er;
