@@ -1514,3 +1514,6 @@ html[data-theme="dark"] body{background:#050E1F}
 .main.themed .content .t tbody tr:hover{background:#FFFBF2}
 .input:focus,select.input:focus,textarea.input:focus{border-color:#C9A24A;box-shadow:0 0 0 3px rgba(201,162,74,.22);outline:none}
 @media (prefers-reduced-motion:no-preference){.main.themed .content .card{transition:box-shadow .2s}}
+.cp-meter{margin-top:14px;max-width:560px}.cp-meter-t{display:flex;justify-content:space-between;font-size:14px;color:var(--navy);margin-bottom:6px}.cp-meter-t span{font-weight:800;color:#067647}
+.cp-meter-b{height:10px;border-radius:99px;background:#EFE6D2;overflow:hidden}.cp-meter-b i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#12B76A,#32D583);transition:width .6s}
+.cp-meter small{display:block;margin-top:6px;color:#667085;font-size:12.5px}

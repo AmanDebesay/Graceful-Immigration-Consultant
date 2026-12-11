@@ -52,7 +52,7 @@ export async function renderPortal(app) {
       ...(need.length ? [`<button class="cp-task" data-go="documents">${icon('folder')}<span><b>Send ${need.length} document${need.length > 1 ? 's' : ''}</b><small>${esc(need.slice(0, 3).map((n) => n.label).join(', '))}${need.length > 3 ? '…' : ''}</small></span><i>Upload →</i></button>`] : []),
       ...owing.map((i) => `<button class="cp-task" data-inv="${i.id}">${icon('dollar')}<span><b>Invoice ${esc(i.number)}: ${money(i.balance)} to pay</b><small>Due ${fmtDate(i.due_date)}</small></span><i>View →</i></button>`),
     ];
-    el.innerHTML = `<section class="cp-hero"><h1>Hello, ${esc(first)}</h1><p>This is your secure space with Graceful Immigration. Here you can sign agreements, send documents, see invoices and message our office.</p></section>
+    el.innerHTML = `<section class="cp-hero"><h1>Hello, ${esc(first)}</h1><p>This is your secure space with Graceful Immigration. Here you can sign agreements, send documents, see invoices and message our office.</p>${meter()}</section>
       <div class="cp-grid">
         <div class="cp-card"><h2>${icon('checksq')} Your to-do list</h2>${tasks.length ? `<div class="cp-tasks">${tasks.join('')}</div>` : `<p class="cp-muted">You're all set. Nothing needs your attention right now.</p>`}</div>
         <div class="cp-card"><h2>${icon('chat')} Messages</h2>${lastStaff ? `<p class="cp-quote">“${esc(lastStaff.body.slice(0, 220))}${lastStaff.body.length > 220 ? '…' : ''}”</p><p class="cp-muted">${esc(lastStaff.who)} · ${fmtDateTime(lastStaff.at)}</p>` : '<p class="cp-muted">No messages yet. Questions about your file? Send us a message.</p>'}
@@ -60,6 +60,15 @@ export async function renderPortal(app) {
       </div>
       <div class="cp-card"><h2>${icon('briefcase')} Your file</h2>${data.cases.length ? data.cases.map(caseHTML).join('') : '<p class="cp-muted">Your application file will appear here once we open it.</p>'}</div>`;
     el.onclick = (e) => { const g = e.target.closest('[data-go]'); if (g) return show(g.dataset.go); const v = e.target.closest('[data-inv]'); if (v) openInvoice(v.dataset.inv).catch(fail); };
+  }
+  // Your part: documents sent, agreements signed and invoices paid, out of everything asked of the client
+  function meter() {
+    const docs = data.needed, agrs = data.agreements.filter((x) => x.sign_url || x.status === 'signed'), invs = data.invoices;
+    const total = docs.length + agrs.length + invs.length; if (!total) return '';
+    const done = docs.filter((n) => n.sent).length + agrs.filter((x) => !x.sign_url).length + invs.filter((i) => !(+i.balance > 0)).length;
+    const pct = Math.round((done / total) * 100);
+    return `<div class="cp-meter"><div class="cp-meter-t"><b>Your part: ${done} of ${total} done</b><span>${pct}%</span></div><div class="cp-meter-b"><i style="width:${pct}%"></i></div>
+      <small>${[docs.length && `Documents ${docs.filter((n) => n.sent).length}/${docs.length}`, agrs.length && `Agreements signed ${agrs.filter((x) => !x.sign_url).length}/${agrs.length}`, invs.length && `Invoices paid ${invs.filter((i) => !(+i.balance > 0)).length}/${invs.length}`].filter(Boolean).join(' · ')}</small></div>`;
   }
   function caseHTML(c) {
     const done = ['approved', 'refused', 'withdrawn', 'closed'].includes(c.status);
