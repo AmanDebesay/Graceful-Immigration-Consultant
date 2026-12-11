@@ -62,6 +62,7 @@ export async function render(el, [id], { setTitle }) {
           </div></div>
         <div class="cx-money">${tile('handshake', 'Open deals', money((openDeals || []).filter((d) => !['won', 'lost'].includes(d.stage)).reduce((s, d) => s + +d.value, 0)))}
           ${fin ? tile('file', 'Total billed', money(billed)) + tile('wallet', 'Balance owing', money(owing), owing > 0) + tile('shield', 'Held in trust', money(trust)) : ''}</div>
+        <div id="caseNotes"></div>
       </div>
       <div class="cx-main">
         ${c.file_of ? `<div class="alert info" id="partOf" style="margin-bottom:10px">${icon('users')} This person is part of another client’s file. <a href="#/contacts/${c.file_of}">Open the main file →</a></div>` : ''}
@@ -228,6 +229,7 @@ export async function render(el, [id], { setTitle }) {
   window.addEventListener('crm-changed', rerender, { once: true });
   window.addEventListener('books-changed', rerender, { once: true });
   import('../link-payment.js').then((x) => x.payerSponsorBox(el.querySelector('#cxPayer'), c, edit)).catch(() => {});
+  import('../case-notes.js').then((x) => x.caseNotes(el.querySelector('#caseNotes'), c)).catch(() => {});
   import('../file-glance.js').then((x) => x.fileGlance(el.querySelector('#glance'), c, { billed, owing, trust })).catch(() => {});
   showTab();
   // The client's journey above the tabs: click a step to open its tab.
