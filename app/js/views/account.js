@@ -29,7 +29,27 @@ export async function render(el) {
         <div class="field"><label>New password</label><input class="input" type="password" id="p1" autocomplete="new-password"></div>
         <div class="field"><label>Confirm new password</label><input class="input" type="password" id="p2" autocomplete="new-password"></div>
         <div class="row" style="justify-content:flex-end"><button class="btn" type="submit">Change password</button></div></form></div>
+      <div class="card"><div class="card-h"><h3>${icon('bell')} Notifications on your phone</h3></div><div class="card-b" id="np">
+        <p class="dk-muted" style="margin:0 0 10px;font-size:13px">Everything always shows in the bell. Choose what also pops up on your phone or computer.</p>
+        <label style="display:flex;gap:8px;margin-bottom:6px"><input type="radio" name="npm" value="all"> <span><b>Everything</b></span></label>
+        <label style="display:flex;gap:8px;margin-bottom:10px"><input type="radio" name="npm" value="important"> <span><b>Only important</b><br><small class="dk-muted">Morning brief, sign-in alerts, calls, signed agreements, client replies, approvals, meetings and money. Comments, goals, scripts and updates wait in the bell.</small></span></label>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="npq"> <span>Quiet hours: nothing from</span>
+          <select class="input" id="npf" style="width:auto;padding:4px 8px">${[...Array(24).keys()].map((h) => `<option value="${h}">${String(h).padStart(2, '0')}:00</option>`).join('')}</select> to
+          <select class="input" id="npt" style="width:auto;padding:4px 8px">${[...Array(24).keys()].map((h) => `<option value="${h}">${String(h).padStart(2, '0')}:00</option>`).join('')}</select></label>
+        <small class="dk-muted" style="display:block;margin-top:4px">Sign-in alerts always come through.</small>
+        <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn btn-primary btn-sm" type="button" id="npSave">Save</button></div></div></div>
     </div></div>`;
+  {
+    const np = p.notify_prefs || {}, $n = (q) => el.querySelector(q);
+    (el.querySelector(`input[name="npm"][value="${np.mode === 'important' ? 'important' : 'all'}"]`) || {}).checked = true;
+    $n('#npq').checked = !!np.quiet; $n('#npf').value = String(np.quiet_from ?? 21); $n('#npt').value = String(np.quiet_to ?? 7);
+    $n('#npSave').onclick = async () => {
+      const v = { mode: el.querySelector('input[name="npm"]:checked')?.value || 'all', quiet: $n('#npq').checked, quiet_from: +$n('#npf').value, quiet_to: +$n('#npt').value };
+      const { error } = await db.from('profiles').update({ notify_prefs: v }).eq('id', p.id);
+      if (error) return fail(error);
+      state.profile.notify_prefs = v; toast('Notification settings saved');
+    };
+  }
 
   signatureCards(el).catch(() => {});
 
