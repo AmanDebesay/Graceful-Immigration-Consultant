@@ -280,6 +280,8 @@ function buildShell() {
   setupSearch();
   import('./cmdk.js').then((m) => m.initCmdk(NAV.filter((n) => n.path && n.show() && !(isMarketingOnly() && !MARKETING_PAGES.has(n.path))))).catch(() => {});
   import('./pwa.js').then((m) => m.initPwa()).catch(() => {});
+  // Load the most-used pages in the background once the dashboard is idle, so opening them is instant
+  (window.requestIdleCallback || ((f) => setTimeout(f, 2500)))(() => ['today', 'contact', 'contacts', 'tasks', 'invoices', 'trust'].forEach((v, i) => setTimeout(() => import(`./views/${v}.js`).catch(() => {}), i * 400)));
   // Every form: country lists, phone country codes and address search (found by the box's label)
   import('./smart-fields.js').then((m) => m.initSmartFields()).catch(() => {});
   // Owner: a "Fill with AI" button on every form window (documents and text → the form's fields)
@@ -512,7 +514,8 @@ async function route() {
   // has moved on writes into a detached element instead of over the current page.
   const seq = ++routeSeq;
   const host = document.createElement('div');
-  host.innerHTML = '<div class="loading"><div class="spin"></div>Loading…</div>';
+  // Placeholder outlines while the page loads (shown only if it takes more than a moment)
+  host.innerHTML = '<div class="sk-page" aria-label="Loading"><div class="sk sk-bar"></div><div class="sk-grid"><div class="sk sk-card"></div><div class="sk sk-card"></div><div class="sk sk-card"></div></div><div class="sk sk-wide"></div></div>';
   view.replaceChildren(host);
   try {
     const page = await import(`./views/${mod}.js`);
