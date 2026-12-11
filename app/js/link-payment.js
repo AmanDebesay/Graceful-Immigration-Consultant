@@ -91,13 +91,13 @@ export async function linkPayment(c) {
 /** The payer and sponsor lines on the client card, with an editor that can fill them from the people who sent money. */
 export async function payerSponsorBox(box, c, edit) {
   if (!box) return;
-  const { data: f } = await db.from('client_files').select('payer_contact_id, sponsor_contact_id').eq('contact_id', c.id).maybeSingle();
+  const { data: f } = await db.from('client_files').select('payer_contact_id, sponsor_contact_id, glance').eq('contact_id', c.id).maybeSingle();
   const ids = [f?.payer_contact_id, f?.sponsor_contact_id].filter(Boolean);
   const { data: ppl } = ids.length ? await db.from('contacts').select('id, full_name').in('id', ids) : { data: [] };
   const nm = (id) => id === c.id ? 'Same as the client' : (ppl || []).find((p) => p.id === id)?.full_name;
   const val = (id) => id ? (id === c.id ? 'Same as the client' : `<a href="#/contacts/${id}">${esc(nm(id) || 'Open')}</a>`) : '<span class="dk-muted">Not recorded</span>';
   box.innerHTML = `<div class="cx-kv">${icon('wallet')}<span>Payer</span><b>${val(f?.payer_contact_id)}</b></div>
-    <div class="cx-kv">${icon('users')}<span>Sponsor</span><b>${val(f?.sponsor_contact_id)}</b></div>
+    <div class="cx-kv">${icon('users')}<span>Sponsor</span><b>${!f?.sponsor_contact_id && String(f?.glance?.sponsor?.name || '').trim() ? esc(f.glance.sponsor.name) : val(f?.sponsor_contact_id)}</b></div>
     ${edit ? `<a href="#" data-eps style="display:block;margin-top:6px;font-size:13px;font-weight:600">${icon('edit')} ${ids.length ? 'Change' : 'Add'} payer or sponsor</a>` : ''}`;
   box.querySelector('[data-eps]')?.addEventListener('click', (e) => { e.preventDefault(); editPayerSponsor(c, f || {}, () => payerSponsorBox(box, c, edit)); });
 }

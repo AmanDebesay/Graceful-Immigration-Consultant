@@ -65,6 +65,7 @@ export async function render(el, [id], { setTitle }) {
       </div>
       <div class="cx-main">
         ${c.file_of ? `<div class="alert info" id="partOf" style="margin-bottom:10px">${icon('users')} This person is part of another client’s file. <a href="#/contacts/${c.file_of}">Open the main file →</a></div>` : ''}
+        <div id="glance"></div>
         <div id="journey"></div>
         <div class="cx-tabs" id="tabs">${TABS.filter(Boolean).map((t) => `<button data-k="${t[0]}" ${CORE.includes(t[0]) ? '' : 'class="opt" hidden'}>${icon(t[2])}<span>${t[1]}</span></button>`).join('')}
           <button data-more class="cx-moreb" title="Show every tab">${icon('down')}<span>More</span></button></div>
@@ -227,6 +228,7 @@ export async function render(el, [id], { setTitle }) {
   window.addEventListener('crm-changed', rerender, { once: true });
   window.addEventListener('books-changed', rerender, { once: true });
   import('../link-payment.js').then((x) => x.payerSponsorBox(el.querySelector('#cxPayer'), c, edit)).catch(() => {});
+  import('../file-glance.js').then((x) => x.fileGlance(el.querySelector('#glance'), c, { billed, owing, trust })).catch(() => {});
   showTab();
   // The client's journey above the tabs: click a step to open its tab.
   import('../journey.js').then(({ journeyBar }) => journeyBar(el.querySelector('#journey'), c, {
