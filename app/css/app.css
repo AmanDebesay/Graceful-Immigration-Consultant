@@ -1517,3 +1517,21 @@ html[data-theme="dark"] body{background:#050E1F}
 .cp-meter{margin-top:14px;max-width:560px}.cp-meter-t{display:flex;justify-content:space-between;font-size:14px;color:var(--navy);margin-bottom:6px}.cp-meter-t span{font-weight:800;color:#067647}
 .cp-meter-b{height:10px;border-radius:99px;background:#EFE6D2;overflow:hidden}.cp-meter-b i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#12B76A,#32D583);transition:width .6s}
 .cp-meter small{display:block;margin-top:6px;color:#667085;font-size:12.5px}
+
+/* ───────── Phones: one column, bigger touch targets, full-width windows, tables that scroll sideways ───────── */
+@media (max-width:640px){
+  .content{padding-left:10px !important;padding-right:10px !important}
+  .grid.g-2,.grid.g-3,.grid.g-4,.row-2{grid-template-columns:minmax(0,1fr) !important}
+  .btn{min-height:40px}.btn-sm{min-height:36px}
+  .input,select.input,textarea.input{font-size:16px}                     /* no zoom-in on iPhone when typing */
+  .overlay{padding:0;align-items:stretch}
+  .modal,.modal.wide{max-width:none;min-height:100%;border-radius:0}
+  .modal-f{position:sticky;bottom:0;background:#fff;z-index:2;flex-wrap:wrap}
+  .table-wrap,.card-b{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .t td,.t th{padding:10px 10px}
+  .toolbar{flex-wrap:wrap;gap:8px}
+  .cx-bar{flex-wrap:wrap}
+  .cx-tabs{flex-wrap:nowrap;overflow-x:auto}.cx-tabs button{flex:0 0 auto;min-width:72px}
+  .td-row{flex-wrap:wrap}.td-row .acts{width:100%;justify-content:flex-end}
+  .fg-g{grid-template-columns:minmax(0,1fr) !important}
+}
