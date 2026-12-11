@@ -8,7 +8,7 @@
 // A form's save button will not go ahead while a country box holds something that is not a country.
 // To leave a box as it is, put data-nosmart on it (or on a parent).
 import { toast } from './core.js';
-import { COUNTRY_LIST, findCountry } from './countries.js';
+import { COUNTRY_LIST, findCountry, PROVINCES } from './countries.js';
 
 const SKIP = '[data-nosmart], .ad-list, .cmdk, #gsearch, .topbar';
 const RX = {
@@ -17,6 +17,7 @@ const RX = {
   country: /\b(country|citizenship|nationality|citizen of)\b/i,
   countryNot: /\b(countries|province|office|code|phone|visited|travel history|in which)\b/i,
   address: /\b(address|street|location)\b/i,
+  placeCountryNot: /\b(countries|province|office|code|phone|visited|travel history|in which|citizen|citizenship|nationality|birth|passport|issued)\b/i,
   addressNot: /\b(e-?mail|ip|web|url|link|website|countries|office location|file location|drive|meeting|appointment|event|zoom|video|online)\b/i,
 };
 
@@ -115,12 +116,42 @@ function phoneBox(el) {
   el.addEventListener('input', () => { const c = codeOf(el.value); if (c && c[2] !== code() && !(c[2] === '1' && code().startsWith('1'))) sel.value = c[0]; });
 }
 
+// ───────── Provinces / states ─────────
+// With Canada or the United States (or no country box) the province box offers the list and keeps the two-letter code.
+function provinceBox(el) {
+  el.dataset.smart = 'province';
+  const form = formOf(el), cEl = findIn(form, /\bcountry\b/i, RX.placeCountryNot);
+  const listFor = () => { const c = cEl ? findCountry(cEl.value) : null; return c ? PROVINCES[c[1]] || null : PROVINCES.Canada; };
+  const msg = document.createElement('small'); msg.className = 'sf-msg'; msg.hidden = true; el.insertAdjacentElement('afterend', msg);
+  const id = 'gi-prov-' + Math.random().toString(36).slice(2, 8);
+  const dl = document.createElement('datalist'); dl.id = id; document.body.appendChild(dl);
+  const setList = () => {
+    const L = listFor();
+    if (L) { dl.innerHTML = L.map(([k, n]) => `<option value="${k}">${n}</option>`).join(''); el.setAttribute('list', id); el.setAttribute('autocomplete', 'off'); }
+    else { el.removeAttribute('list'); el.classList.remove('sf-bad'); delete el.dataset.bad; msg.hidden = true; }
+    return L;
+  };
+  const check = (fix) => {
+    const L = setList(), v = el.value.trim();
+    if (!L || !v) { el.classList.remove('sf-bad'); delete el.dataset.bad; msg.hidden = true; return; }
+    const hit = L.find(([k, n]) => k.toLowerCase() === v.toLowerCase() || n.toLowerCase() === v.toLowerCase() || n.toLowerCase().replace(/\s/g, '') === v.toLowerCase().replace(/[\s.]/g, ''));
+    if (hit) { if (fix && el.value !== hit[0]) { el.value = hit[0]; el.dispatchEvent(new Event('input', { bubbles: true })); } el.classList.remove('sf-bad'); delete el.dataset.bad; msg.hidden = true; }
+    else if (fix && cEl) { el.classList.add('sf-bad'); el.dataset.bad = '1'; msg.hidden = false; msg.textContent = `“${v}” is not a ${cEl && /united states/i.test(cEl.value) ? 'U.S. state' : 'Canadian province or territory'}. Pick one from the list.`; }
+  };
+  el.addEventListener('focus', setList);
+  el.addEventListener('change', () => check(true));
+  el.addEventListener('blur', () => check(true));
+  cEl?.addEventListener('change', () => check(true));
+  cEl?.addEventListener('input', () => setList());
+  if (el.value) check(true); else setList();
+}
+
 // ───────── Addresses ─────────
 function addressBox(el) {
   el.dataset.smart = 'address';
   const form = formOf(el);
   const f = { city: findIn(form, /\b(city|town)\b/i), province: findIn(form, /\b(province|state|territory)\b/i, /\bstatus\b/i),
-    postal: findIn(form, /\b(postal|zip|post code|postcode)\b/i), country: findIn(form, /\bcountry\b/i, RX.countryNot) };
+    postal: findIn(form, /\b(postal|zip|post code|postcode)\b/i), country: findIn(form, /\bcountry\b/i, RX.placeCountryNot) };
   Object.keys(f).forEach((k) => { if (!f[k] || f[k] === el || f[k].tagName === 'SELECT' && k !== 'country') delete f[k]; });
   import('./address.js').then(({ addressSearch }) => addressSearch(el, f)).catch(() => {});
 }
@@ -136,6 +167,7 @@ function enhance(root) {
     const l = labelOf(el); if (!l || /search|filter|find/i.test(l)) return;
     if (el.tagName === 'INPUT' && (t === 'tel' || RX.phone.test(l)) && !RX.phoneNot.test(l)) return phoneBox(el);
     if (el.tagName === 'INPUT' && RX.country.test(l) && !RX.countryNot.test(l)) return countryBox(el);
+    if (el.tagName === 'INPUT' && /\b(province|state|territory)\b/i.test(l) && !/\b(status|statement|estate)\b/i.test(l)) return provinceBox(el);
     if (RX.address.test(l) && !RX.addressNot.test(l) && (el.tagName === 'INPUT' || +el.rows <= 3)) return addressBox(el);
     el.dataset.smart = 'none';
   });
@@ -160,6 +192,6 @@ export function initSmartFields() {
     if (!b) return;
     const scope = b.closest('.modal, form, .card') || document.body;
     const bad = scope.querySelector('input[data-bad]');
-    if (bad) { e.preventDefault(); e.stopImmediatePropagation(); bad.focus(); toast('Pick the country from the list before saving.', true); }
+    if (bad) { e.preventDefault(); e.stopImmediatePropagation(); bad.focus(); toast(bad.dataset.smart === 'province' ? 'Pick the province or state from the list before saving.' : 'Pick the country from the list before saving.', true); }
   }, true);
 }
