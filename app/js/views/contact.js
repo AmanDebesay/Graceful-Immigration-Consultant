@@ -428,14 +428,18 @@ export async function render(el, [id], { setTitle }) {
     const tb = Number(await rpc('trust_balance', { p_contact: id }).catch(() => 0));
     if (!(tb > 0)) return;
     const inThree = addDay(new Date().toLocaleDateString('en-CA'), 3), mg = can('finance.manage');
+    // Always keep a reminder (it closes itself when the trust payment is recorded); "Remind me" only changes its date.
+    const key = `trust:stage:${id}:${n}`;
+    const task = { contact_id: id, title: `Move stage ${n} earned fees from trust to operating (${money(tb)} in trust)`, due_date: inThree, priority: 'high',
+      assigned_to: state.profile.id, created_by: state.profile.id, link: `#/contacts/${id}`, auto_key: key,
+      details: `Stage ${n} of ${c.full_name}'s file closed on ${closedOn}. Invoice the stage ${n} work if not done, then Receive payment → Transfer from client's trust funds, and move the money between the bank accounts. This task closes itself when the trust payment is recorded.` };
+    await db.from('tasks').insert(task).then(() => {}, () => {});   // already there (same auto_key): the unique index refuses it, which is fine
     modal({ title: `Stage ${n} closed: ${money(tb)} is still in trust`, body: `<p style="margin-top:0">Fees earned in stage ${n} should be moved from the trust account to the operating account. Unearned money stays in trust (or is refunded).</p>
         <ol style="margin:0 0 12px;padding-left:20px;font-size:14px"><li>Make sure there is an invoice for the stage ${n} work (Billing → New invoice).</li><li>Receive payment → <b>Transfer from client’s trust funds</b> against that invoice. The books record the move from trust to operating.</li><li>Transfer the money between the bank accounts the same day.</li></ol>
-        <div class="field"><label>Or remind me on</label><input class="input" type="date" id="rmD" value="${inThree}"></div>`,
+        <p class="dk-muted" style="font-size:13px;margin:0 0 8px">A reminder is in your Tasks and in Trust → Transfers to make.</p><div class="field"><label>Remind me on</label><input class="input" type="date" id="rmD" value="${inThree}"></div>`,
       actions: [{ label: 'Not now' }, ...(stages.length > 1 && mg ? [{ label: 'Sort money into stages', onClick: () => { sortMoney(); } }] : []), { label: 'Remind me', onClick: async (m) => {
           const due = m.querySelector('#rmD').value || inThree;
-          const { error: er } = await db.from('tasks').insert({ contact_id: id, title: `Move stage ${n} earned fees from trust to operating (${money(tb)} in trust)`, due_date: due, priority: 'high',
-            assigned_to: state.profile.id, created_by: state.profile.id, link: `#/contacts/${id}`, auto_key: `trust:stage:${id}:${n}`,
-            details: `Stage ${n} of ${c.full_name}'s file closed on ${closedOn}. Invoice the stage ${n} work if not done, then Receive payment → Transfer from client's trust funds, and move the money between the bank accounts. This task closes itself when the trust payment is recorded.` });
+          const { error: er } = await db.from('tasks').update({ due_date: due }).eq('auto_key', key).eq('done', false);
           if (er) throw er;
           toast(`Reminder set for ${fmtDate(due)}`);
         } },

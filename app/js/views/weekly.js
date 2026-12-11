@@ -25,8 +25,8 @@ export async function render(el) {
       ${sec('Out-of-scope IRCC letters awaiting an addendum decision', 'mail', (w.out_of_scope || []).map((r) => tr(link(r.contact_id, r.client), esc(r.subject), r.client_informed ? 'Client informed' : '<b style="color:var(--red)">Client not informed</b>')), 'None.')}
       ${sec('Retained files with no activity for 30 days', 'history', (w.inactive || []).map((r) => tr(link(r.contact_id, r.client), r.last ? fmtDate(r.last) : 'never')), 'Every retained file has recent activity.')}
     </div>
-    ${fin ? '<div class="card no-print" style="margin-top:16px" id="mc"></div>' : ''}`;
-  if (fin) monthClose(el.querySelector('#mc'));
+    ${fin ? '<div class="card" style="margin-top:16px" id="ttr"></div><div class="card no-print" style="margin-top:16px" id="mc"></div>' : ''}`;
+  if (fin) { import('../trust-transfers.js').then((x) => x.transfersCard(el.querySelector('#ttr'))).catch(fail); monthClose(el.querySelector('#mc')); }
 }
 
 export async function monthClose(box) {

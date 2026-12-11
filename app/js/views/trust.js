@@ -33,6 +33,8 @@ export async function render(el) {
   el.querySelector('#use')?.addEventListener('click', () => receivePayment());
   el.querySelector('#csv').onclick = () => downloadCsv('trust-ledger.csv', [['Date', 'Client', 'Description', 'In', 'Out'],
     ...rows.map((r) => [r.journal_entries.entry_date, r.contacts?.full_name, r.description || r.journal_entries.memo, r.credit, r.debit])]);
+  el.insertAdjacentHTML('beforeend', `<div class="card" style="margin-top:16px" id="ttr"></div>`);
+  import('../trust-transfers.js').then((x) => x.transfersCard(el.querySelector('#ttr'))).catch(fail);
   el.insertAdjacentHTML('beforeend', `<div class="grid g-2" style="margin-top:16px"><div class="card" id="rem"></div><div class="card" id="car"></div></div><div class="card" style="margin-top:16px" id="mc"></div>`);
   reminders(el.querySelector('#rem'));
   reportCard(el.querySelector('#car'));
@@ -68,7 +70,7 @@ function ownFunds(h) {
 
 // Open "move earned fees" reminders (made automatically when work is done and the client has money in trust)
 async function reminders(box) {
-  const { data } = await db.from('tasks').select('id, title, details, due_date, contact_id, created_at').like('auto_key', 'trust:%').eq('done', false).order('created_at');
+  const { data } = await db.from('tasks').select('id, title, details, due_date, contact_id, created_at').like('auto_key', 'trust:%').not('auto_key', 'like', 'trust:weekly:%').eq('done', false).order('created_at');
   box.innerHTML = `<div class="card-h"><h3>${icon('clock')} Earned fees to move</h3></div><div class="card-b">${(data || []).length ? data.map((t) => `<div class="check"><div style="flex:1">
       <a href="#/contacts/${t.contact_id}" style="font-weight:700">${esc(t.title.replace(/^Move earned fees from trust: /, ''))}</a>
       <div class="dk-muted" style="font-size:12.5px">${esc((t.details || '').split('\n')[0])}</div></div><small class="dk-muted">${t.due_date ? 'Due ' + fmtDate(t.due_date) : ''}</small></div>`).join('')
