@@ -6,12 +6,12 @@ import { money, contactsList } from './fin.js';
 import { saveFile } from './practice.js';
 
 const CSS = `<style>
-  .fg{position:relative;background:linear-gradient(180deg,#FFFFFF 0%,#FFFCF6 100%);border:1px solid #E9DFCB;border-radius:18px;padding:0;margin-bottom:16px;box-shadow:0 1px 2px rgba(16,24,40,.04),0 8px 24px -12px rgba(11,42,92,.18);overflow:hidden}
-  .fg-h{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid #F0E8D8;background:linear-gradient(90deg,rgba(201,162,74,.10),rgba(201,162,74,0) 60%)}
-  .fg-h .ic{width:32px;height:32px;border-radius:10px;background:#0B2A5C;color:#F2D58A;display:grid;place-items:center;flex:0 0 32px}.fg-h .ic svg{width:17px;height:17px}
-  .fg-h h3{margin:0;font-family:'Playfair Display',Georgia,serif;color:#0B2A5C;font-size:20px;letter-spacing:.2px}.fg-h .sub{font-size:12px;color:#8A93A6;margin-left:2px}.fg-h .grow{flex:1}
-  .fg-g{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,.85fr);gap:0}
-  .fg-c{padding:14px 18px;min-width:0}.fg-c+.fg-c{border-left:1px solid #F0E8D8}
+  .fg{position:relative;perspective:1200px;background:radial-gradient(120% 140% at 0% 0%,#FFFFFF 0%,#FBF6EA 55%,#F3EAD5 100%);border:1px solid rgba(201,162,74,.45);border-radius:22px;padding:0 0 16px;margin-bottom:18px;overflow:hidden;box-shadow:inset 0 1px 0 #fff,0 2px 3px rgba(11,42,92,.08),0 14px 28px -10px rgba(11,42,92,.35),0 34px 60px -28px rgba(11,42,92,.55)}
+  .fg-h{position:relative;display:flex;align-items:center;gap:12px;padding:14px 18px;background:linear-gradient(120deg,#0B2A5C 0%,#163F7A 55%,#1F4F8F 100%);box-shadow:inset 0 -2px 0 #C9A24A,0 6px 14px -6px rgba(11,42,92,.6)}.fg-h::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,0) 55%);pointer-events:none}
+  .fg-h .ic{width:36px;height:36px;border-radius:11px;background:linear-gradient(145deg,#F6DE9C,#C9A24A);color:#0B2A5C;display:grid;place-items:center;flex:0 0 36px;box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 4px 10px -2px rgba(0,0,0,.45)}.fg-h .ic svg{width:18px;height:18px}
+  .fg-h h3{margin:0;font-family:'Playfair Display',Georgia,serif;color:#fff;font-size:21px;letter-spacing:.3px;text-shadow:0 1px 2px rgba(0,0,0,.35)}.fg-h .grow{flex:1}.fg-h .btn{position:relative;z-index:1;background:rgba(255,255,255,.95);border-color:transparent;box-shadow:0 3px 8px -2px rgba(0,0,0,.4)}
+  .fg-g{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,.9fr);gap:16px;padding:18px 18px 0}
+  .fg-c{position:relative;padding:14px 16px 16px;min-width:0;background:linear-gradient(180deg,#FFFFFF,#FFFDF8);border-radius:16px;border:1px solid #EFE4CC;box-shadow:inset 0 1px 0 #fff,0 1px 2px rgba(11,42,92,.06),0 10px 22px -12px rgba(11,42,92,.45);transform:translateZ(0);transition:transform .25s ease,box-shadow .25s ease}.fg-c::before{content:'';position:absolute;left:16px;right:16px;top:0;height:3px;border-radius:0 0 4px 4px;background:linear-gradient(90deg,#0B2A5C,#24508F)}.fg-c.s::before{background:linear-gradient(90deg,#8A6416,#E2BE6A)}.fg-c.m::before{background:linear-gradient(90deg,#067647,#32D583)}.fg-c:hover{transform:translateY(-4px) rotateX(2deg);box-shadow:inset 0 1px 0 #fff,0 2px 4px rgba(11,42,92,.08),0 22px 34px -14px rgba(11,42,92,.5)}
   .fg-c h4{margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#A87B1E;display:flex;gap:6px;align-items:center}.fg-c h4 svg{width:13px;height:13px}
   .fg-c h4 .n{background:#F6EBD2;color:#8A6416;border-radius:99px;padding:1px 7px;font-size:10.5px;letter-spacing:0}
   .fg-p+.fg-p{margin-top:12px;padding-top:12px;border-top:1px solid #F3ECDF}
@@ -34,12 +34,12 @@ const CSS = `<style>
   .fg-pay{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:7px 0;border-top:1px solid #F3ECDF;font-size:12.5px}.fg-pay:first-of-type{border-top:0}
   .fg-pay .d{color:#1C2333;font-weight:600}.fg-pay small{display:block;color:#8A93A6;font-size:11.5px;font-weight:400}.fg-pay b{color:#0B2A5C;white-space:nowrap}
   .fg-sm{font-size:12px;color:#8A93A6}
-  .fg-about{margin:0 18px 16px;display:flex;gap:12px;align-items:flex-start;border-radius:14px;padding:12px 14px;background:linear-gradient(180deg,#FFF9EC,#FFF4DC);border:1px solid #F1E2BF}
+  .fg-about{margin:16px 18px 0;box-shadow:inset 0 1px 0 #fff,0 10px 22px -14px rgba(138,100,22,.55);display:flex;gap:12px;align-items:flex-start;border-radius:14px;padding:12px 14px;background:linear-gradient(180deg,#FFF9EC,#FFF4DC);border:1px solid #F1E2BF}
   .fg-about .q{font-family:Georgia,serif;font-size:34px;line-height:.8;color:#C9A24A;flex:0 0 auto}
   .fg-about small{display:block;font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#A87B1E;margin-bottom:3px}
   .fg-about p{margin:0;font-size:13.5px;line-height:1.6;color:#1C2333;white-space:pre-wrap}.fg-about.empty{background:#FFFDF8;border-style:dashed}.fg-about.empty p{color:#8A93A6}
-  @media (max-width:1150px){.fg-g{grid-template-columns:1fr 1fr}.fg-c:nth-child(3){grid-column:1/-1;border-left:0;border-top:1px solid #F0E8D8}}
-  @media (max-width:760px){.fg-g{grid-template-columns:1fr}.fg-c+.fg-c{border-left:0;border-top:1px solid #F0E8D8}}
+  @media (max-width:1150px){.fg-g{grid-template-columns:1fr 1fr}.fg-c:nth-child(3){grid-column:1/-1}}
+  @media (max-width:760px){.fg-g{grid-template-columns:1fr}}@media (prefers-reduced-motion:reduce){.fg-c,.fg-c:hover{transition:none;transform:none}}
   .fge-p{border:1px solid #E6DCC8;border-radius:12px;padding:10px 12px;margin-bottom:10px;background:#FFFDF8}.fge-p .row{gap:8px}
   .fge-p .field{margin-bottom:6px}.fg-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.fge-h{display:flex;align-items:center;gap:8px;margin-bottom:6px}.fge-h b{color:#0B2A5C}.fge-h .grow{flex:1}
 </style>`;
@@ -94,8 +94,8 @@ export async function fileGlance(box, c, opts = {}) {
     <div class="fg-g">
       <div class="fg-c"><h4>${icon('user')} Applicant${apps.length > 1 ? `s <span class="n">${apps.length}</span>` : ''}</h4>
         ${apps.length ? apps.map((p) => person(p, false)).join('') : `<div class="fg-none">No applicant recorded yet.<br><small>It may be the client or someone else.</small></div>`}</div>
-      <div class="fg-c"><h4>${icon('users')} Sponsor</h4>${has(sponsor) ? person(sponsor, true) : '<div class="fg-none">No sponsor recorded.</div>'}</div>
-      <div class="fg-c"><h4>${icon('wallet')} Money received</h4>
+      <div class="fg-c s"><h4>${icon('users')} Sponsor</h4>${has(sponsor) ? person(sponsor, true) : '<div class="fg-none">No sponsor recorded.</div>'}</div>
+      <div class="fg-c m"><h4>${icon('wallet')} Money received</h4>
         ${!fin ? '<div class="fg-none">Only staff with finance access see the money.</div>' : cash ? `<div class="fg-big">${money(cash.total)}</div><div class="fg-cap">received for this client</div>
           <div class="fg-chips"><div class="fg-chip"><small>Billed</small><b>${money(billed)}</b></div><div class="fg-chip${owing > 0 ? ' red' : ''}"><small>Owing</small><b>${money(owing)}</b></div><div class="fg-chip"><small>In trust</small><b>${money(trust)}</b></div></div>
           ${cash.rows.slice(0, 4).map((r) => `<div class="fg-pay"><span><span class="d">${fmtDate(r.date)}</span> · ${esc(r.how)}${r.from ? `<small>from ${esc(r.from)}</small>` : ''}</span><b>${money(r.amount)}</b></div>`).join('')
