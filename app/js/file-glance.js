@@ -6,18 +6,40 @@ import { money, contactsList } from './fin.js';
 import { saveFile } from './practice.js';
 
 const CSS = `<style>
-  .fg{background:#fff;border:1px solid #E6DCC8;border-radius:16px;padding:14px 16px;margin-bottom:14px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
-  .fg-h{display:flex;align-items:center;gap:8px;margin-bottom:10px}.fg-h h3{margin:0;font-family:'Playfair Display',Georgia,serif;color:#0B2A5C;font-size:19px}
-  .fg-h .grow{flex:1}.fg-g{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(0,.9fr);gap:12px}
-  .fg-c{border:1px solid #EEE6D6;border-radius:12px;padding:10px 12px;background:#FFFDF8}.fg-c h4{margin:0 0 6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#B8861F;display:flex;gap:6px;align-items:center}
-  .fg-c h4 svg{width:14px;height:14px}.fg-p{padding:6px 0;border-top:1px dashed #EEE6D6}.fg-p:first-of-type{border-top:0;padding-top:0}
-  .fg-p b{color:#0B2A5C;font-size:14px}.fg-p .rel{font-size:12px;color:#667085;margin-left:4px}.fg-kv{font-size:12.5px;color:#344054;line-height:1.55}.fg-kv span{color:#667085}
-  .fg-none{font-size:12.5px;color:#93370D;background:#FFFAEB;border:1px solid #FEDF89;border-radius:8px;padding:6px 9px}
-  .fg-big{font-size:24px;font-weight:700;color:#067647;line-height:1.1}.fg-sm{font-size:12px;color:#667085}
-  .fg-pay{font-size:12.5px;display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-top:1px dashed #EEE6D6}.fg-pay:first-of-type{border-top:0}
-  .fg-about{margin-top:12px;border-left:4px solid #C9A24A;background:#FFF8E6;border-radius:8px;padding:9px 12px;font-size:13.5px;white-space:pre-wrap;color:#1C2333}
-  .fg-about b{display:block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#B8861F;margin-bottom:3px;white-space:normal}
-  @media (max-width:1100px){.fg-g{grid-template-columns:1fr}}
+  .fg{position:relative;background:linear-gradient(180deg,#FFFFFF 0%,#FFFCF6 100%);border:1px solid #E9DFCB;border-radius:18px;padding:0;margin-bottom:16px;box-shadow:0 1px 2px rgba(16,24,40,.04),0 8px 24px -12px rgba(11,42,92,.18);overflow:hidden}
+  .fg-h{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid #F0E8D8;background:linear-gradient(90deg,rgba(201,162,74,.10),rgba(201,162,74,0) 60%)}
+  .fg-h .ic{width:32px;height:32px;border-radius:10px;background:#0B2A5C;color:#F2D58A;display:grid;place-items:center;flex:0 0 32px}.fg-h .ic svg{width:17px;height:17px}
+  .fg-h h3{margin:0;font-family:'Playfair Display',Georgia,serif;color:#0B2A5C;font-size:20px;letter-spacing:.2px}.fg-h .sub{font-size:12px;color:#8A93A6;margin-left:2px}.fg-h .grow{flex:1}
+  .fg-g{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,.85fr);gap:0}
+  .fg-c{padding:14px 18px;min-width:0}.fg-c+.fg-c{border-left:1px solid #F0E8D8}
+  .fg-c h4{margin:0 0 10px;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#A87B1E;display:flex;gap:6px;align-items:center}.fg-c h4 svg{width:13px;height:13px}
+  .fg-c h4 .n{background:#F6EBD2;color:#8A6416;border-radius:99px;padding:1px 7px;font-size:10.5px;letter-spacing:0}
+  .fg-p+.fg-p{margin-top:12px;padding-top:12px;border-top:1px solid #F3ECDF}
+  .fg-who{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .fg-av{width:38px;height:38px;border-radius:50%;flex:0 0 38px;display:grid;place-items:center;font-weight:700;font-size:13.5px;color:#fff;background:linear-gradient(135deg,#0B2A5C,#24508F);box-shadow:0 0 0 2px #fff,0 0 0 3.5px #E3C98C}
+  .fg-av.s{background:linear-gradient(135deg,#8A6416,#C9A24A)}
+  .fg-nm{min-width:0}.fg-nm b{display:block;color:#0B2A5C;font-size:15px;line-height:1.25;overflow-wrap:anywhere}
+  .fg-tag{display:inline-block;margin-top:3px;font-size:11px;font-weight:600;color:#475467;background:#F2F4F7;border-radius:99px;padding:1px 8px}
+  .fg-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px}
+  .fg-f small{display:block;font-size:10.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#98A2B3;margin-bottom:1px}
+  .fg-f div{font-size:13px;color:#1C2333;overflow-wrap:anywhere}.fg-f.w{grid-column:1/-1}.fg-f a{color:#24508F}
+  .fg-note{margin-top:10px;font-size:12.5px;line-height:1.55;color:#475467;background:#FAF7F0;border-radius:10px;padding:8px 10px}
+  .fg-note .t{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap}.fg-note.open .t{display:block}
+  .fg-note button{border:0;background:none;padding:0;margin-top:3px;font:inherit;font-size:12px;font-weight:600;color:#24508F;cursor:pointer}
+  .fg-none{font-size:13px;color:#8A93A6;border:1.5px dashed #E4DAC6;border-radius:12px;padding:14px;text-align:center;background:#FFFDF8}
+  .fg-big{font-family:'Playfair Display',Georgia,serif;font-size:30px;font-weight:700;color:#067647;line-height:1.05}.fg-cap{font-size:12px;color:#8A93A6;margin:2px 0 10px}
+  .fg-chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:12px}
+  .fg-chip{background:#F8F5EE;border-radius:10px;padding:6px 8px}.fg-chip small{display:block;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#98A2B3}
+  .fg-chip b{font-size:13px;color:#1C2333}.fg-chip.red{background:#FEF3F2}.fg-chip.red b{color:#B42318}
+  .fg-pay{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:7px 0;border-top:1px solid #F3ECDF;font-size:12.5px}.fg-pay:first-of-type{border-top:0}
+  .fg-pay .d{color:#1C2333;font-weight:600}.fg-pay small{display:block;color:#8A93A6;font-size:11.5px;font-weight:400}.fg-pay b{color:#0B2A5C;white-space:nowrap}
+  .fg-sm{font-size:12px;color:#8A93A6}
+  .fg-about{margin:0 18px 16px;display:flex;gap:12px;align-items:flex-start;border-radius:14px;padding:12px 14px;background:linear-gradient(180deg,#FFF9EC,#FFF4DC);border:1px solid #F1E2BF}
+  .fg-about .q{font-family:Georgia,serif;font-size:34px;line-height:.8;color:#C9A24A;flex:0 0 auto}
+  .fg-about small{display:block;font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#A87B1E;margin-bottom:3px}
+  .fg-about p{margin:0;font-size:13.5px;line-height:1.6;color:#1C2333;white-space:pre-wrap}.fg-about.empty{background:#FFFDF8;border-style:dashed}.fg-about.empty p{color:#8A93A6}
+  @media (max-width:1150px){.fg-g{grid-template-columns:1fr 1fr}.fg-c:nth-child(3){grid-column:1/-1;border-left:0;border-top:1px solid #F0E8D8}}
+  @media (max-width:760px){.fg-g{grid-template-columns:1fr}.fg-c+.fg-c{border-left:0;border-top:1px solid #F0E8D8}}
   .fge-p{border:1px solid #E6DCC8;border-radius:12px;padding:10px 12px;margin-bottom:10px;background:#FFFDF8}.fge-p .row{gap:8px}
   .fge-p .field{margin-bottom:6px}.fg-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.fge-h{display:flex;align-items:center;gap:8px;margin-bottom:6px}.fge-h b{color:#0B2A5C}.fge-h .grow{flex:1}
 </style>`;
@@ -53,25 +75,35 @@ export async function fileGlance(box, c, opts = {}) {
     if (sc) sponsor = { name: sc.full_name, email: sc.email, phone: sc.phone, status: sc.status_in_canada };
   }
   const apps = (g.applicants || []).filter(has);
-  const kv = (p, keys) => keys.map(([k, l, t]) => (k !== 'name' && k !== 'relationship' && String(p[k] || '').trim()
-    ? `<div class="fg-kv"><span>${l}:</span> ${t === 'date' ? fmtDate(p[k]) : esc(p[k])}</div>` : '')).join('');
-  const person = (p, keys) => `<div class="fg-p"><b>${esc(p.name || '(no name)')}</b>${p.relationship ? `<span class="rel">· ${esc(p.relationship)}</span>` : ''}${kv(p, keys)}</div>`;
+  const ini = (n) => String(n || '?').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+  const fact = (l, v, wide) => (String(v || '').trim() ? `<div class="fg-f${wide ? ' w' : ''}"><small>${l}</small><div>${v}</div></div>` : '');
+  const person = (p, sp) => {
+    const facts = sp
+      ? fact('Status in Canada', esc(p.status)) + fact('Phone', esc(p.phone)) + fact('Email', p.email ? `<a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : '', true) + fact('Address', esc(p.address), true)
+      : fact('Date of birth', p.dob ? fmtDate(p.dob) : '') + fact('Country', esc(p.country)) + fact('UCI', esc(p.uci)) + fact('Application no.', esc(p.app_no))
+        + fact('Phone', esc(p.phone)) + fact('Email', p.email ? `<a href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : '');
+    const note = String(p.note || '').trim();
+    return `<div class="fg-p"><div class="fg-who"><div class="fg-av${sp ? ' s' : ''}">${esc(ini(p.name))}</div><div class="fg-nm"><b>${esc(p.name || '(no name)')}</b>${p.relationship ? `<span class="fg-tag">${esc(p.relationship)}</span>` : ''}</div></div>
+      ${facts ? `<div class="fg-facts">${facts}</div>` : ''}
+      ${note ? `<div class="fg-note"><div class="t">${esc(note)}</div>${note.length > 160 ? '<button type="button" data-more>Show more</button>' : ''}</div>` : ''}</div>`;
+  };
+  const about = String(g.about || '').trim();
 
-  box.innerHTML = `${CSS}<div class="fg"><div class="fg-h">${icon('idcard')}<h3>File at a glance</h3><span class="grow"></span>
-      ${edit ? `<button class="btn btn-sm" id="fgEdit">${icon('edit')} Edit applicants, sponsor &amp; case note</button>` : ''}</div>
+  box.innerHTML = `${CSS}<div class="fg"><div class="fg-h"><span class="ic">${icon('idcard')}</span><h3>File at a glance</h3><span class="grow"></span>
+      ${edit ? `<button class="btn btn-sm" id="fgEdit">${icon('edit')} Edit</button>` : ''}</div>
     <div class="fg-g">
-      <div class="fg-c"><h4>${icon('user')} Applicant${apps.length > 1 ? `s (${apps.length})` : ''}</h4>
-        ${apps.length ? apps.map((p) => person(p, A_FIELDS)).join('') : `<div class="fg-none">Not recorded yet: who is the applicant? (It may be the client or someone else.)</div>`}</div>
-      <div class="fg-c"><h4>${icon('users')} Sponsor</h4>${has(sponsor) ? person(sponsor, S_FIELDS) : '<div class="fg-sm">No sponsor recorded.</div>'}</div>
+      <div class="fg-c"><h4>${icon('user')} Applicant${apps.length > 1 ? `s <span class="n">${apps.length}</span>` : ''}</h4>
+        ${apps.length ? apps.map((p) => person(p, false)).join('') : `<div class="fg-none">No applicant recorded yet.<br><small>It may be the client or someone else.</small></div>`}</div>
+      <div class="fg-c"><h4>${icon('users')} Sponsor</h4>${has(sponsor) ? person(sponsor, true) : '<div class="fg-none">No sponsor recorded.</div>'}</div>
       <div class="fg-c"><h4>${icon('wallet')} Money received</h4>
-        ${!fin ? '<div class="fg-sm">Only staff with finance access see the money.</div>' : cash ? `<div class="fg-big">${money(cash.total)}</div>
-          <div class="fg-sm" style="margin-bottom:6px">Billed ${money(billed)} · Owing <b style="color:${owing > 0 ? 'var(--red)' : 'inherit'}">${money(owing)}</b> · In trust ${money(trust)}</div>
-          ${cash.rows.slice(0, 5).map((r) => `<div class="fg-pay"><span>${fmtDate(r.date)} · ${esc(r.how)}${r.from ? ` · <small>${esc(r.from)}</small>` : ''}</span><b>${money(r.amount)}</b></div>`).join('')
-          || '<div class="fg-sm">No payments linked to this client yet. Use <b>Link a payment</b>.</div>'}
-          ${cash.rows.length > 5 ? `<div class="fg-sm">+ ${cash.rows.length - 5} more in Billing</div>` : ''}` : '<div class="fg-sm">Could not load the payments.</div>'}</div>
+        ${!fin ? '<div class="fg-none">Only staff with finance access see the money.</div>' : cash ? `<div class="fg-big">${money(cash.total)}</div><div class="fg-cap">received for this client</div>
+          <div class="fg-chips"><div class="fg-chip"><small>Billed</small><b>${money(billed)}</b></div><div class="fg-chip${owing > 0 ? ' red' : ''}"><small>Owing</small><b>${money(owing)}</b></div><div class="fg-chip"><small>In trust</small><b>${money(trust)}</b></div></div>
+          ${cash.rows.slice(0, 4).map((r) => `<div class="fg-pay"><span><span class="d">${fmtDate(r.date)}</span> · ${esc(r.how)}${r.from ? `<small>from ${esc(r.from)}</small>` : ''}</span><b>${money(r.amount)}</b></div>`).join('')
+          || '<div class="fg-sm">No payments linked yet. Use <b>Link a payment</b>.</div>'}
+          ${cash.rows.length > 4 ? `<div class="fg-sm" style="margin-top:4px">+ ${cash.rows.length - 4} more in Billing</div>` : ''}` : '<div class="fg-sm">Could not load the payments.</div>'}</div>
     </div>
-    ${String(g.about || '').trim() ? `<div class="fg-about"><b>What the case is about</b>${esc(g.about)}</div>`
-      : `<div class="fg-about" style="background:#FFFAEB;border-left-color:#FEDF89;color:#93370D"><b>What the case is about</b>Not written yet.</div>`}</div>`;
+    <div class="fg-about${about ? '' : ' empty'}"><span class="q">“</span><div><small>What the case is about</small><p>${about ? esc(about) : 'Not written yet. Click Edit to add a short summary of the case.'}</p></div></div></div>`;
+  box.querySelectorAll('[data-more]').forEach((b) => (b.onclick = () => { const n = b.closest('.fg-note'); n.classList.toggle('open'); b.textContent = n.classList.contains('open') ? 'Show less' : 'Show more'; }));
   box.querySelector('#fgEdit')?.addEventListener('click', () => editGlance(c, { ...g, sponsor: has(g.sponsor) ? g.sponsor : sponsor }, () => fileGlance(box, c, opts)));
 }
 
