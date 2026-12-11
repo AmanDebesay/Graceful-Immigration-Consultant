@@ -491,6 +491,8 @@ function setupSearch() {
 async function route() {
   if (!shellBuilt) return;
   const path = (location.hash.replace(/^#/, '') || '/').split('?')[0];
+  // "Open the dashboard on Today" (chosen on the Today page): only when the dashboard is first opened
+  if (!route.started) { route.started = true; if (path === '/' && localStorage.getItem('gi_start') === 'today' && isStaff() && !isMarketingOnly()) { location.hash = '#/today'; return; } }
   const view = document.getElementById('view');
   document.getElementById('sidebar').classList.remove('open');
   const match = ROUTES.map(([re, mod, title]) => [path.match(re), mod, title]).find(([m]) => m);
