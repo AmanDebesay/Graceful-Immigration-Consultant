@@ -19,6 +19,7 @@ export async function render(el, [id], { setTitle }) {
   const [invs, trust] = money360 || [];
   const owing = (invs?.data || []).filter((i) => ['open', 'partial'].includes(i.status)).reduce((s, i) => s + +i.balance, 0);
   const billed = (invs?.data || []).filter((i) => i.status !== 'void' && i.status !== 'draft').reduce((s, i) => s + +i.total, 0);
+  const openDealsSum = (openDeals || []).filter((d) => !['won', 'lost'].includes(d.stage)).reduce((s, d) => s + +d.value, 0);
 
   // In the order of the client's journey: overview | before the retainer | the case | keeping in touch (null = a divider)
   const TABS = [['activity', 'Activity', 'pulse'], ['known', 'What we<br>know', 'idcard'], ...(state.profile.role === 'owner' ? [['assess', 'Assess<br>case', 'sparkle']] : []), null,
@@ -47,12 +48,14 @@ export async function render(el, [id], { setTitle }) {
     <div id="fsHome"></div><div id="fsLeft" hidden></div>
     <div id="fstages"></div>
     <div class="detail" id="cxDetail">
+      <section class="cx-hero" aria-label="Client">${clientAvatar(c, 'cx-av')}
+        <div class="cxh-id"><h2>${esc(c.full_name)}</h2>
+          <small>${[(STAGES.find(([k]) => k === c.stage) || [, c.stage])[1], c.citizenship && esc(c.citizenship), c.job_title && esc(c.job_title), c.companies && `<a href="#/companies/${c.companies.id}">${esc(c.companies.name)}</a>`, 'client since ' + fmtDate(c.created_at)].filter(Boolean).join(' · ')}</small>
+          <div class="cx-pills">${c.priority ? triageBadge(c.priority) : ''}${c.last_activity_at ? `<span class="cx-pill">${icon('clock')} Last contact ${timeAgo(c.last_activity_at)}</span>` : ''}</div></div>
+        <div class="cxh-act">${c.email && edit ? `<button class="cxh-b gold" data-hero="email">${icon('mail')} Email</button>` : ''}${c.phone ? `<a class="cxh-b" href="tel:${esc(c.phone)}">${icon('phone')} Call</a>` : ''}${edit ? `<button class="cxh-b" data-hero="note">${icon('note')} Add note</button>` : ''}</div>
+      </section>
       <div class="grid" style="gap:16px">
         <div class="cx-prof">
-          <div class="cx-head">${clientAvatar(c, 'cx-av')}
-            <div><h2>${esc(c.full_name)}</h2>
-              <small>${c.job_title ? esc(c.job_title) + (c.companies ? ' at ' : '') : ''}${c.companies ? `<a href="#/companies/${c.companies.id}">${esc(c.companies.name)}</a>` : ''}${!c.job_title && !c.companies ? 'Added ' + fmtDate(c.created_at) + ' · ' + esc(c.source) : ''}</small>
-              <div class="cx-pills">${c.priority ? triageBadge(c.priority) : ''}${c.last_activity_at ? `<span class="cx-pill">${icon('clock')} Last contact ${timeAgo(c.last_activity_at)}</span>` : ''}</div></div></div>
           <div class="cx-body">
             <div class="cx-field">${icon('idcard')}<div class="field"><label>Lifecycle stage</label><select class="input" id="stage" ${edit ? '' : 'disabled'}>
               ${STAGES.map(([k, l]) => `<option value="${k}" ${k === c.stage ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
@@ -60,8 +63,12 @@ export async function render(el, [id], { setTitle }) {
             ${kv('mail', 'Email', c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '—')}${kv('phone', 'Phone', esc(c.phone || '—'))}<div id="cxPayer"></div>
             <a href="#" id="allDetails" style="display:block;margin-top:10px;font-size:13px;font-weight:600">${icon('idcard')} All details in What we know →</a>
           </div></div>
-        <div class="cx-money">${tile('handshake', 'Open deals', money((openDeals || []).filter((d) => !['won', 'lost'].includes(d.stage)).reduce((s, d) => s + +d.value, 0)))}
-          ${fin ? tile('file', 'Total billed', money(billed)) + tile('wallet', 'Balance owing', money(owing), owing > 0) + tile('shield', 'Held in trust', money(trust)) : ''}</div>
+        ${fin ? `<section class="cxm" aria-label="Money"><div class="cxm-h"><h3>Money</h3><a href="#" data-hero="billing">Billing →</a></div>
+          <div class="cxm-g"><div><small>Billed</small><b>${money(billed)}</b></div><div class="ok"><small>Received</small><b>${money(Math.max(0, billed - owing))}</b></div>
+            <div class="${owing > 0 ? 'bad' : ''}"><small>Owing</small><b>${money(owing)}</b></div><div class="tr"><small>In trust</small><b>${money(trust)}</b></div></div>
+          ${billed > 0 ? `<div class="cxm-bar"><i style="width:${Math.round(Math.max(0, billed - owing) / billed * 100)}%"></i></div><span class="cxm-n">${Math.round(Math.max(0, billed - owing) / billed * 100)}% of what was billed is received</span>` : '<span class="cxm-n">Nothing billed yet</span>'}
+          ${openDealsSum ? `<span class="cxm-n">${icon('handshake')} Open deals ${money(openDealsSum)}</span>` : ''}</section>`
+          : `<div class="cx-money">${tile('handshake', 'Open deals', money(openDealsSum))}</div>`}
         <div id="caseNotes"></div>
       </div>
       <div class="cx-main">
@@ -225,6 +232,13 @@ export async function render(el, [id], { setTitle }) {
     const b = e.target.closest('[data-k]'); if (b) { tab = b.dataset.k; sessionStorage.setItem('gi_contact_tab', tab); showTab(); }
   };
   el.querySelector('#allDetails')?.addEventListener('click', (e) => { e.preventDefault(); tab = 'known'; sessionStorage.setItem('gi_contact_tab', tab); fitTabs(tabs.querySelector('[data-more]').classList.contains('on')); showTab(); });
+  el.querySelector('#cxDetail').addEventListener('click', (e) => {
+    const k = e.target.closest('[data-hero]')?.dataset.hero; if (!k) return;
+    e.preventDefault();
+    if (k === 'email') composeEmail({ contact: c });
+    if (k === 'note') { const t = el.querySelector('#cnText'); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.focus({ preventScroll: true }); } }
+    if (k === 'billing' && tabs.querySelector('[data-k="billing"]')) { tab = 'billing'; sessionStorage.setItem('gi_contact_tab', tab); fitTabs(tabs.querySelector('[data-more]').classList.contains('on')); showTab(); tabs.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+  });
   const rerender = () => render(el, [id], { setTitle });
   window.addEventListener('crm-changed', rerender, { once: true });
   window.addEventListener('books-changed', rerender, { once: true });
