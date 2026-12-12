@@ -103,13 +103,13 @@ export async function render(el, [id], { setTitle }) {
     const old = document.querySelector('.dropdown'); if (old) return old.remove();
     const d = document.createElement('div'); d.className = 'dropdown'; d.style.left = '0'; d.style.right = 'auto';
     const items = [[can('crm.edit'), 'deal', 'trend', 'Deal'], [can('crm.edit'), 'case', 'briefcase', 'Case'], [canDraftAgreements(), 'agr', 'file', 'Agreement'], [can('finance.manage'), 'inv', 'file', 'Invoice'],
-      [can('finance.manage'), 'pay', 'check', 'Payment received'], [can('finance.manage'), 'trust', 'lock', 'Retainer into trust'], [can('finance.manage'), 'quote', 'dollar', 'Quote'], [can('crm.edit'), 'corr', 'mail', 'IRCC letter / correspondence'], [can('crm.edit'), 'dl', 'clock', 'Deadline'], [true, 'task', 'checksq', 'Task']].filter((x) => x[0]);
+      [can('finance.manage'), 'pay', 'check', 'Payment received'], [can('finance.manage'), 'trust', 'lock', 'Retainer into trust'], [can('finance.manage'), 'quote', 'dollar', 'Quote'], [can('crm.edit'), 'corr', 'mail', 'IRCC letter / correspondence'], [can('crm.edit'), 'dl', 'clock', 'Deadline'], [can('esign.send'), 'esign', 'pen', 'Send a PDF for signature'], [true, 'task', 'checksq', 'Task']].filter((x) => x[0]);
     d.innerHTML = items.map(([, k, ic, l]) => `<button data-n="${k}">${icon(ic)} ${l}</button>`).join('');
     e.currentTarget.parentElement.appendChild(d);
     d.onclick = (ev) => {
       const k = ev.target.closest('[data-n]')?.dataset.n; d.remove();
       ({ agr: async () => (await import('./agreements.js')).newAgreement({ contactId: id }), deal: () => editDeal({}, { contactId: id }), case: () => editCase({}, { contactId: id }), inv: () => newInvoice(id), pay: () => receivePayment(id),
-        trust: () => trustTxn('deposit', id), task: () => addTask(),
+        trust: () => trustTxn('deposit', id), task: () => addTask(), esign: async () => (await import('./esign.js')).newEnvelope({ contactId: id }),
         quote: async () => (await import('../practice.js')).quoteEditor({ contactId: id }).then(() => tab === 'billing' && showTab()),
         corr: async () => { const f = await import('./file.js'); const { data: ks } = await db.from('cases').select('id, case_number, title').eq('contact_id', id); f.logCorrespondence({ contact: c, cases: ks || [], done: () => tab === 'deadlines' && showTab() }); },
         dl: async () => { const f = await import('./file.js'); const { data: ks } = await db.from('cases').select('id, case_number, title').eq('contact_id', id); f.deadlineModal({ contactId: id, cases: ks || [], done: () => tab === 'deadlines' && showTab() }); } })[k]?.();

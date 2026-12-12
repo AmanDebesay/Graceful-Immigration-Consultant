@@ -87,7 +87,7 @@ export async function render(el, _p, ctx) {
   el.querySelector('#ccNew').onclick = () => { const b = document.getElementById('plusNew'); if (b) b.click(); else location.hash = '#/contacts'; };
 
   const ms = monthsBack(9), yr = day().slice(0, 4), mStart = day().slice(0, 8) + '01';
-  const [cases, contacts, dls, pays, invs, agrs, appts, calls, tt] = await Promise.all([
+  const [cases, contacts, dls, pays, invs, agrs, appts, calls, tt, sigs] = await Promise.all([
     q(crm, db.from('cases').select('id, contact_id, case_number, title, application_type, status, opened_on, decision_on, created_at, contacts(full_name)').order('created_at', { ascending: false }).limit(3000)),
     q(crm, db.from('contacts').select('id, stage, created_at, source').neq('stage', 'closed_lost').limit(5000)),
     q(crm, db.from('deadlines').select('id, contact_id, title, due_on, contacts(full_name)').eq('done', false).lte('due_on', day(30)).order('due_on').limit(200)),
@@ -97,6 +97,7 @@ export async function render(el, _p, ctx) {
     q(crm, db.from('appointments').select('id, title, kind, starts_at, location, meeting_link, contact_id, contacts(full_name)').gte('starts_at', new Date(day() + 'T00:00:00').toISOString()).lt('starts_at', new Date(day(1) + 'T00:00:00').toISOString()).order('starts_at')),
     q(crm, db.from('calls').select('id, from_number, caller_name, status, direction, called_back_at, category, occurred_at').eq('direction', 'inbound').in('status', ['missed', 'voicemail']).is('called_back_at', null).gte('occurred_at', new Date(Date.now() - 3 * 864e5).toISOString()).limit(20)),
     fin ? db.rpc('trust_transfers_due').then((r) => r.data).catch(() => null) : null,
+    q(can('esign.view') || can('esign.send'), db.from('sign_envelopes').select('id, title, status, sent_at, updated_at, contacts(full_name)').in('status', ['sent', 'declined', 'expired']).gte('updated_at', new Date(Date.now() - 30 * 864e5).toISOString()).order('sent_at').limit(50)),
   ]);
   if (!el.isConnected) return;
   const late = dls.filter((d) => days(d.due_on) < 0), soon = dls.filter((d) => days(d.due_on) >= 0 && days(d.due_on) <= 3);
@@ -117,6 +118,11 @@ export async function render(el, _p, ctx) {
     `<a class="cc-btn" href="#/contacts/${d.contact_id}">Open the file</a>`]));
   if (unsigned.length) F.push([60 + viewed.length * 3, 'b', 'CLIENT WAITING', `${unsigned.length} agreement${unsigned.length > 1 ? 's' : ''} sent, not signed`,
     esc(unsigned.slice(0, 3).map((a) => `${a.contacts?.full_name || a.number} (${Math.max(0, -days(String(a.sent_at || '').slice(0, 10)))} days)`).join(' · ')), '<a class="cc-btn" href="#/agreements">See agreements</a>']);
+  const sigBad = sigs.filter((s) => s.status !== 'sent'), sigWait = sigs.filter((s) => s.status === 'sent');
+  if (sigBad.length) F.push([75, 'r', 'SIGNING STOPPED', `${sigBad.length} document${sigBad.length > 1 ? 's' : ''} declined or expired`, esc(sigBad.slice(0, 3).map((s) => `${s.title}${s.contacts ? ` (${s.contacts.full_name})` : ''}`).join(' · ')),
+    `<a class="cc-btn" href="#/esign/${sigBad[0].id}">Open</a><a class="cc-btn l" href="#/esign?tab=stopped">Graceful Sign</a>`]);
+  if (sigWait.length) F.push([52 + Math.min(10, sigWait.length), 'b', 'WAITING FOR SIGNATURE', `${sigWait.length} document${sigWait.length > 1 ? 's' : ''} out for signature`,
+    esc(sigWait.slice(0, 3).map((s) => `${s.contacts?.full_name || s.title} (${Math.max(0, -days(String(s.sent_at || '').slice(0, 10)))} days)`).join(' · ')), '<a class="cc-btn" href="#/esign?tab=sent">See who hasn\'t signed</a>']);
   if (overdueInv.length) F.push([55, 'g', 'MONEY OWED', `${overdueInv.length} invoice${overdueInv.length > 1 ? 's' : ''} overdue · ${money(overdueInv.reduce((s, i) => s + +i.balance, 0))}`,
     esc(overdueInv.slice(0, 3).map((i) => i.contacts?.full_name || i.number).join(' · ')), '<a class="cc-btn" href="#/invoices">Open invoices</a>']);
   if (earned.length) F.push([50, 'g', 'EARNED FEES', `${earned.length} client${earned.length > 1 ? 's' : ''} with earned fees in trust`, 'Invoice the work, then transfer from trust', '<a class="cc-btn" href="#/trust">Open Trust</a>']);

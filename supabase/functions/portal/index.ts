@@ -52,6 +52,9 @@ Deno.serve(async (req) => {
         const sent = new Set((docs.data ?? []).filter((d) => d.from_client && d.checklist_item_id).map((d) => d.checklist_item_id));
         const needed = (lists ?? []).flatMap((l: any) => (l.case_checklist_items ?? []).filter((i: any) => i.stage === "documents" && i.status === "todo")
           .sort((a: any, b: any) => a.sort - b.sort).map((i: any) => ({ id: i.id, label: i.label, section: i.section, note: i.note, required: i.required, list: l.name, sent: sent.has(i.id) })));
+        // Documents sent to this client's email for e-signature (Graceful Sign)
+        const { data: sg } = c.email ? await admin.from("sign_signers").select("token, status, signed_at, sign_envelopes!inner(title, status, expires_at, completed_at)").ilike("email", c.email.trim())
+          .in("sign_envelopes.status", ["sent", "completed"]).order("created_at", { ascending: false }).limit(50) : { data: [] };
         await admin.from("portal_messages").update({ read_by_client_at: new Date().toISOString() }).eq("contact_id", c.id).eq("from_client", false).is("read_by_client_at", null);
         const now = Date.now();
         return json(req, {
@@ -60,6 +63,8 @@ Deno.serve(async (req) => {
           agreements: (agrs.data ?? []).map((a) => ({ id: a.id, number: a.number, title: a.title, type: a.type, status: a.status, sent_at: a.sent_at, signed_at: a.client_signed_at,
             sign_url: a.status !== "signed" && a.signing_token && (!a.token_expires_at || new Date(a.token_expires_at).getTime() > now) ? `${SITE}/public/sign.html?t=${a.signing_token}` : null,
             has_copy: a.status === "signed" })),
+          signing: (sg ?? []).map((x: any) => ({ title: x.sign_envelopes.title, url: `${SITE}/public/esign.html?t=${x.token}`, signed_at: x.signed_at, completed_at: x.sign_envelopes.completed_at,
+            state: x.sign_envelopes.status === "completed" ? "completed" : x.status === "signed" ? "signed" : x.status === "declined" ? "declined" : x.status === "waiting" ? "later" : "to_sign" })).filter((x: any) => x.state !== "declined"),
           invoices: invs.data ?? [],
           documents: (docs.data ?? []).map(({ checklist_item_id: _, ...d }) => d),
           messages: (msgs.data ?? []).map((m: any) => ({ id: m.id, mine: m.from_client, body: m.body, at: m.created_at, who: m.from_client ? c.full_name : (m.profiles?.full_name || "Graceful Immigration") })),

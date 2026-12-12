@@ -70,6 +70,7 @@ const NAV = [
   { group: 'Business' },
   { path: '/newsletter', label: 'Newsletter', icon: 'mail', show: () => can('newsletter.view') },
   { path: '/agreements', label: 'Agreements', icon: 'file', show: () => canDraftAgreements() || can('crm.view'), count: 'agr_review' },
+  { path: '/esign', label: 'Graceful Sign', icon: 'pen', show: () => can('esign.view') || can('esign.send') },
   { path: '/marketing', label: 'Marketing', icon: 'video', show: () => can('marketing.view') },
   { path: '/marketing-files', label: 'Marketing Files', icon: 'folder', show: () => can('marketing.view') },
   { path: '/scripts', label: 'Video Scripts', icon: 'pen', show: () => can('marketing.view') || can('marketing.approve'), count: 'script_comments', red: true },
@@ -174,6 +175,8 @@ const ROUTES = [
   [/^\/audit$/, 'audit', 'Audit Log'],
   [/^\/account$/, 'account', 'My Account'],
   [/^\/agreements$/, 'agreements', 'Agreements'],
+  [/^\/esign$/, 'esign', 'Graceful Sign'],
+  [/^\/esign\/([\w-]+)$/, 'esign', 'Graceful Sign'],
   [/^\/agreements\/([\w-]+)$/, 'agreement', 'Agreement'],
 ];
 
