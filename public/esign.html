@@ -36,10 +36,14 @@
     .pages{display:flex;flex-direction:column;gap:14px;align-items:center}
     .pg{position:relative;background:#fff;box-shadow:0 6px 20px rgba(16,24,40,.18);width:100%}
     .pg canvas{display:block;width:100%;height:auto}
-    .fl{position:absolute;border:2px dashed #2563EB;background:rgba(37,99,235,.08);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#1D4ED8;cursor:pointer;overflow:hidden}
+    .fl{position:absolute;border:2px dashed #2563EB;background:rgba(37,99,235,.08);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#1D4ED8;cursor:pointer;overflow:visible}
+    .fl img{display:block}
     .fl.req::after{content:"*";position:absolute;top:-2px;right:3px;color:#B42318;font-size:14px}
     .fl.done{border-style:solid;border-color:#12B76A;background:rgba(18,183,106,.06);color:#0B2A5C}
-    .fl.cur{box-shadow:0 0 0 4px rgba(242,196,98,.8)}
+    .fl.cur{box-shadow:0 0 0 4px rgba(242,196,98,.9);animation:pulse 1.4s ease-in-out infinite}
+    @keyframes pulse{50%{box-shadow:0 0 0 8px rgba(242,196,98,.45)}}
+    .fl .tag{position:absolute;left:-2px;bottom:calc(100% + 6px);background:linear-gradient(180deg,#F7D47F,#E2AE45);color:#1B1405;font-weight:800;font-size:13px;padding:5px 11px;border-radius:8px;white-space:nowrap;box-shadow:0 4px 10px rgba(0,0,0,.25);pointer-events:none}
+    @media (prefers-reduced-motion:reduce){.fl.cur{animation:none}}
     .fl img{max-width:100%;max-height:100%}
     .fl input[type=text]{border:0;background:transparent;padding:0 4px;height:100%;font-size:12px;border-radius:0}
     .fl input[type=checkbox]{width:70%;height:70%;accent-color:#0B2A5C}
@@ -137,8 +141,11 @@
       return renderPages(d.url, []);
     }
     const fields = d.fields.sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x);
-    const st = { signature: '', initials: '', values: {} };
-    main.innerHTML = `<div class="card"><h1>${esc(info.title)}</h1><p class="muted">Read the document, then fill in each box marked for you. Boxes with <b style="color:#B42318">*</b> are required. Your date and name are filled in for you.</p></div>
+    const st = { signature: '', initials: '', values: {}, applied: new Set() };
+    const isMark = (f) => f.kind === 'signature' || f.kind === 'initials';
+    // The steps, in page order: every signature and initials box first, then any required text box or tick box.
+    const steps = [...fields.filter(isMark), ...fields.filter((f) => f.required && (f.kind === 'text' || f.kind === 'checkbox'))];
+    main.innerHTML = `<div class="card"><h1>${esc(info.title)}</h1><p class="muted">Press <b>Start</b> and we will take you to each place you need to sign or initial, one at a time. Tap the highlighted box to sign it. Your date and name are filled in for you.</p></div>
       <div class="pages" id="pages"></div>
       <div class="card" id="finish" style="margin-top:16px"><h2>Finish and sign</h2>
         <label for="nm">Your full legal name</label><input type="text" id="nm" value="${esc(info.name)}" autocomplete="name">
@@ -147,41 +154,52 @@
         <div class="banner err" id="err2" hidden style="margin-top:12px"></div>
         <div class="row" style="margin-top:14px"><button class="btn btn-gold" id="doSign" style="flex:1;font-size:16px">Sign the document</button></div>
         <p style="margin-top:10px"><button class="btn-link" id="decline">I don't want to sign (decline)</button></p></div>`;
-    document.body.insertAdjacentHTML('beforeend', `<div class="bar"><div class="in"><b id="prog"></b><span class="grow"></span><button class="btn btn-gold" id="next">Next box</button></div></div>`);
+    document.body.insertAdjacentHTML('beforeend', `<div class="bar"><div class="in"><b id="prog"></b><span class="grow"></span><button class="btn btn-gold" id="next" style="min-width:140px;font-size:16px">Start</button></div></div>`);
     const nmIn = main.querySelector('#nm');
-    const isDone = (f) => f.kind === 'signature' ? !!st.signature : f.kind === 'initials' ? !!st.initials : f.kind === 'checkbox' ? (!f.required || st.values[f.id] === true) : f.kind === 'text' ? (!f.required || !!String(st.values[f.id] || '').trim()) : true;
+    let started = false;
+    const isDone = (f) => isMark(f) ? st.applied.has(f.id) && !!st[f.kind] : f.kind === 'checkbox' ? (!f.required || st.values[f.id] === true) : f.kind === 'text' ? (!f.required || !!String(st.values[f.id] || '').trim()) : true;
     const preview = (v) => v.startsWith('data:image') ? `<img src="${v}" alt="">` : `<span class="typed">${esc(v)}</span>`;
     const paint = () => {
       fields.forEach((f) => { const n = main.querySelector(`[data-f="${f.id}"]`); if (!n) return; n.classList.toggle('done', isDone(f) && (f.kind !== 'checkbox' || st.values[f.id] === true || !f.required));
-        if (f.kind === 'signature') n.innerHTML = st.signature ? preview(st.signature) : 'Sign here';
-        if (f.kind === 'initials') n.innerHTML = st.initials ? preview(st.initials) : 'Initials';
+        if (isMark(f)) { const tag = n.querySelector('.tag'); n.innerHTML = isDone(f) ? preview(st[f.kind]) : (f.kind === 'signature' ? 'Sign here' : 'Initial here'); if (tag) n.appendChild(tag); }
         if (f.kind === 'name') n.textContent = nmIn.value.trim() || 'Your name'; });
-      const req = fields.filter((f) => f.required && ['signature', 'initials', 'text', 'checkbox'].includes(f.kind)), left = req.filter((f) => !isDone(f)).length;
-      document.getElementById('prog').textContent = left ? `${req.length - left} of ${req.length} required boxes done` : 'All boxes done: finish below';
-      document.getElementById('next').textContent = left ? 'Next box' : 'Finish';
+      const marks = fields.filter(isMark), left = steps.filter((f) => !isDone(f)).length, signed = marks.filter(isDone).length;
+      document.getElementById('prog').textContent = left ? `${signed} of ${marks.length} signature${marks.length === 1 ? '' : 's'} and initials done${steps.length > marks.length ? ` · ${steps.length - marks.length} other box${steps.length - marks.length === 1 ? '' : 'es'}` : ''}` : 'All done: review and finish below';
+      document.getElementById('next').textContent = !started ? 'Start' : left ? 'Next' : 'Finish';
     };
+    // Move the gold "Sign"/"Initial" flag to the next step and bring it into view.
+    const goNext = () => {
+      started = true;
+      main.querySelectorAll('.fl.cur').forEach((x) => x.classList.remove('cur')); main.querySelectorAll('.fl .tag').forEach((x) => x.remove());
+      const f = steps.find((x) => !isDone(x));
+      paint();
+      if (!f) return main.querySelector('#finish').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const n = main.querySelector(`[data-f="${f.id}"]`); n.classList.add('cur');
+      const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = f.kind === 'signature' ? 'Sign ▸' : f.kind === 'initials' ? 'Initial ▸' : f.kind === 'checkbox' ? 'Tick ▸' : 'Fill in ▸'; n.appendChild(tag);
+      n.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (!isMark(f)) setTimeout(() => n.querySelector('input')?.focus({ preventScroll: true }), 400);
+    };
+    const stamp = (f) => { st.applied.add(f.id); paint(); setTimeout(goNext, 450); };
     nmIn.oninput = paint;
     await renderPages(d.url, fields, (f, n) => {
       n.dataset.f = f.id; n.classList.toggle('req', !!f.required && ['signature', 'initials', 'text', 'checkbox'].includes(f.kind));
       if (f.kind === 'date') n.textContent = new Date().toLocaleDateString('en-CA');
-      else if (f.kind === 'text') { n.innerHTML = `<input type="text" placeholder="${esc(f.label || 'Type here')}" aria-label="${esc(f.label || 'Text')}">`; n.querySelector('input').oninput = (e) => { st.values[f.id] = e.target.value; paint(); }; }
-      else if (f.kind === 'checkbox') { n.innerHTML = `<input type="checkbox" aria-label="${esc(f.label || 'Tick')}">`; n.querySelector('input').onchange = (e) => { st.values[f.id] = e.target.checked; paint(); }; }
-      else if (f.kind === 'signature' || f.kind === 'initials') n.onclick = () => pad(f.kind, (v) => { st[f.kind] = v; paint(); });
+      else if (f.kind === 'text') { n.innerHTML = `<input type="text" placeholder="${esc(f.label || 'Type here')}" aria-label="${esc(f.label || 'Text')}">`; const i = n.querySelector('input'); i.oninput = (e) => { st.values[f.id] = e.target.value; paint(); }; i.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); goNext(); } }; }
+      else if (f.kind === 'checkbox') { n.innerHTML = `<input type="checkbox" aria-label="${esc(f.label || 'Tick')}">`; n.querySelector('input').onchange = (e) => { st.values[f.id] = e.target.checked; paint(); if (e.target.checked) setTimeout(goNext, 350); }; }
+      else if (isMark(f)) n.onclick = () => {
+        // First time: draw or type it once. After that each tap stamps it. Tapping a signed box lets you change it.
+        if (!st[f.kind] || st.applied.has(f.id)) pad(f.kind, (v) => { st[f.kind] = v; stamp(f); });
+        else stamp(f);
+      };
       if (f.label) n.title = f.label;
     });
     paint();
-    document.getElementById('next').onclick = () => {
-      const f = fields.find((x) => x.required && !isDone(x));
-      main.querySelectorAll('.fl.cur').forEach((x) => x.classList.remove('cur'));
-      if (!f) return main.querySelector('#finish').scrollIntoView({ behavior: 'smooth' });
-      const n = main.querySelector(`[data-f="${f.id}"]`); n.classList.add('cur'); n.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      if (f.kind === 'signature' || f.kind === 'initials') setTimeout(() => n.click(), 350); else n.querySelector('input')?.focus();
-    };
+    document.getElementById('next').onclick = goNext;
     const err = main.querySelector('#err2'), fail = (m) => { err.textContent = m; err.hidden = false; };
     main.querySelector('#doSign').onclick = async (ev) => {
       err.hidden = true;
       const missing = fields.find((f) => f.required && !isDone(f));
-      if (missing) { fail('Please fill in every required box first. Press “Next box” to go to the next one.'); return document.getElementById('next').click(); }
+      if (missing) { fail('Please sign or fill in every box marked for you first. Press “Next” to go to the next one.'); return goNext(); }
       if (nmIn.value.trim().length < 2) return fail('Type your full legal name.');
       if (!main.querySelector('#c1').checked || !main.querySelector('#c2').checked) return fail('Please tick both boxes to confirm.');
       const b = ev.target; b.disabled = true; b.textContent = 'Signing…';

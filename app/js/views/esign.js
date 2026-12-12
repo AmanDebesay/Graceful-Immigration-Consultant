@@ -13,7 +13,7 @@ const IRCC = [['na', 'Not an IRCC form'], ['yes', 'IRCC form: e-signature accept
 const STATUS = { draft: ['Draft', 'n'], sent: ['Waiting', 'y'], completed: ['Completed', 'g'], declined: ['Declined', 'r'], voided: ['Cancelled', 'n'], expired: ['Expired', 'r'] };
 const SSTATUS = { waiting: ['Not yet sent', 'n'], sent: ['Emailed', 'y'], viewed: ['Opened', 'y'], signed: ['Signed', 'g'], declined: ['Declined', 'r'] };
 const EV = { sent: 'Sent for signature', emailed: 'Signing link emailed', reminded: 'Reminder emailed', opened: 'Opened the link', code_sent: 'Email code sent', code_verified: 'Email code confirmed',
-  code_wrong: 'Wrong code entered', signed: 'Signed', declined: 'Declined', voided: 'Cancelled', extended: 'Expiry extended', expired: 'Link expired', completed: 'Completed: signed PDF made' };
+  code_wrong: 'Wrong code entered', signed: 'Signed', declined: 'Declined', voided: 'Cancelled', extended: 'Expiry extended', expired: 'Link expired', completed: 'Completed: signed PDF made', copy_sent: 'Signed copy emailed' };
 
 const CSS = `<style id="esCss">
 .es{display:flex;flex-direction:column;gap:16px}

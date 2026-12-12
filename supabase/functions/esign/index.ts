@@ -11,7 +11,7 @@
 import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
 import { stampPdf } from "./stamp.ts";
 import { adminClient, callerProfile, corsHeaders, escapeHtml, hasPerm, json, rateLimit, sendEmail, sha256 } from "../_shared/common.ts";
-import { HUB, notifyTeams } from "../_shared/m365.ts";
+import { HUB, graphConfigured, graphSendMail, notifyTeams, type Attachment } from "../_shared/m365.ts";
 import { cleanName, clientFolder, putBytes } from "../_shared/drive.ts";
 
 const SITE = "https://gracefulimmigration.ca";
@@ -25,11 +25,24 @@ const pepper = () => Deno.env.get("SUPABASE_URL") ?? "";
 const linkFor = (token: string) => `${SITE}/public/esign.html?t=${token}`;
 
 const shell = (title: string, inner: string) => `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:580px;margin:0 auto;color:#1C2333">
-  <div style="background:#0B2A5C;padding:22px 26px;border-radius:14px 14px 0 0;border-bottom:3px solid #D6A23A"><div style="color:#D6A23A;font-size:12px;font-weight:700;letter-spacing:.08em">GRACEFUL IMMIGRATION CONSULTANT INC.</div>
+  <div style="background:#fff;border:1px solid #ECE6DA;border-bottom:0;border-radius:14px 14px 0 0;padding:18px 26px 14px;text-align:center"><img src="${SITE}/public/img/logo-sig.png" width="104" height="104" alt="Graceful Immigration Consultant Inc." style="display:inline-block;width:104px;height:104px;border:0"></div>
+  <div style="background:#0B2A5C;padding:18px 26px;border-bottom:3px solid #D6A23A"><div style="color:#D6A23A;font-size:12px;font-weight:700;letter-spacing:.08em">GRACEFUL SIGN · SECURE DOCUMENT SIGNING</div>
   <div style="color:#fff;font-size:21px;font-weight:700;margin-top:4px">${title}</div></div>
   <div style="border:1px solid #ECE6DA;border-top:0;border-radius:0 0 14px 14px;padding:24px 26px;line-height:1.55">${inner}
   <p style="font-size:12px;color:#8A93A3;margin-top:22px">Questions? Reply to this email or call (403) 915-4230. Graceful Immigration Consultant Inc., Calgary, Alberta.</p></div></div>`;
 const button = (href: string, label: string) => `<p style="text-align:center;margin:26px 0"><a href="${href}" style="background:linear-gradient(180deg,#F7D47F,#E2AE45);color:#2A1C04;font-weight:700;text-decoration:none;padding:14px 26px;border-radius:10px;display:inline-block">${label}</a></p>`;
+
+// Base64 of the PDF, in pieces (a whole file at once is too big for one call).
+const b64 = (u: Uint8Array) => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+// Sends an email with the signed PDF attached, from the office mailbox (Microsoft 365). Returns false when that isn't possible.
+async function mailWithFile(to: string, subject: string, html: string, attachments: Attachment[]) {
+  if (!graphConfigured()) return false;
+  try {
+    const { data } = await adminClient().from("integration_settings").select("shared_mailbox").eq("id", 1).single();
+    await graphSendMail({ from: data?.shared_mailbox ?? "info@gracefulimmigration.ca", to: [to], subject, html, attachments });
+    return true;
+  } catch (x) { console.error("attach send", x); return false; }
+}
 
 type Env = Record<string, any>;
 type Signer = Record<string, any>;
@@ -323,11 +336,23 @@ Deno.serve(async (req) => {
     await admin.from("sign_secrets").delete().in("signer_id", signers.map((s) => s.id));
     await event(env.id, "completed", null, { sha256: digest }, null, false);
     env.final_path = path; env.status = "completed";
-    for (const s of signers) {
-      await sendEmail(s.email, `Completed: ${env.title}`, shell("Everyone has signed", `
-        <p>Hello ${e(String(s.name).split(" ")[0])},</p><p><b>${e(env.title)}</b> has been signed by everyone: ${signers.map((x) => e(x.name)).join(", ")}.</p>
-        ${button(linkFor(s.token), "Download the signed copy")}
-        <p style="font-size:13px;color:#667085">We will email you a code when you open the link, to keep the document private. Fingerprint of the signed file (SHA-256): <span style="word-break:break-all">${digest}</span></p>`)).catch(() => false);
+    // The signed PDF goes to every signer, and to the client of the file even if they did not sign, attached to the email.
+    const fileName = `${String(env.title).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 100) || "Document"} - signed.pdf`;
+    const attach = out.length < 3_000_000 ? [{ name: fileName, contentType: "application/pdf", contentBytes: b64(out) }] : [];
+    const people: { name: string; email: string; token?: string }[] = signers.map((s) => ({ name: s.name, email: s.email, token: s.token }));
+    if (env.contact_id) {
+      const { data: c } = await admin.from("contacts").select("full_name, email").eq("id", env.contact_id).maybeSingle();
+      if (c?.email && !people.some((p) => p.email.toLowerCase() === c.email.toLowerCase())) people.push({ name: c.full_name, email: c.email });
+    }
+    for (const p of people) {
+      const html = shell("Everyone has signed", `
+        <p>Hello ${e(String(p.name).split(" ")[0])},</p><p><b>${e(env.title)}</b> has been signed by everyone: ${signers.map((x) => e(x.name)).join(", ")}.</p>
+        ${attach.length ? "<p><b>Your signed copy is attached to this email.</b> Please keep it for your records.</p>" : ""}
+        ${p.token ? button(linkFor(p.token), attach.length ? "Open it online" : "Download the signed copy") : ""}
+        <p style="font-size:13px;color:#667085">${p.token ? "We will email you a code when you open the link, to keep the document private. " : ""}Fingerprint of the signed file (SHA-256): <span style="word-break:break-all">${digest}</span></p>`);
+      const sent = attach.length ? await mailWithFile(p.email, `Completed: ${env.title}`, html, attach) : false;
+      if (!sent && (p.token || !attach.length)) await sendEmail(p.email, `Completed: ${env.title}`, html).catch(() => false);
+      await event(env.id, "copy_sent", null, { to: p.email, attached: sent }, null, false);
     }
     await notifyOwner(env, "Document fully signed", `${env.title} is signed by everyone.`);
     if (env.contact_id) await fileToDrive(env, null).catch((x) => console.error("drive", x));
@@ -345,7 +370,7 @@ Deno.serve(async (req) => {
     if (!item?.id) throw new Error("OneDrive did not return the file.");
     await admin.from("sign_envelopes").update({ drive_item_id: item.id }).eq("id", env.id);
     await admin.from("client_documents").insert({ contact_id: fresh.contact_id, case_id: fresh.case_id, category, doc_type: "Signed document", name: item.name,
-      drive_item_id: item.id, web_url: item.webUrl, size: item.size, mime: "application/pdf", uploaded_by: by });
+      drive_item_id: item.id, web_url: item.webUrl, size: item.size, mime: "application/pdf", uploaded_by: by, shared: true });
   }
 });
 
