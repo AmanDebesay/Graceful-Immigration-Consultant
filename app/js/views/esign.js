@@ -10,10 +10,10 @@ const KINDS = [['signature', 'Signature', 'pen', 0.22, 0.045], ['initials', 'Ini
   ['name', 'Full name', 'user', 0.22, 0.028], ['text', 'Text box', 'note', 0.22, 0.028], ['checkbox', 'Checkbox', 'checksq', 0.022, 0]];
 const KIND = Object.fromEntries(KINDS.map((k) => [k[0], k]));
 const IRCC = [['na', 'Not an IRCC form'], ['yes', 'IRCC form: e-signature accepted'], ['check', 'IRCC form: not sure yet'], ['no', 'IRCC form: must be signed by hand']];
-const STATUS = { draft: ['Draft', 'n'], sent: ['Waiting', 'y'], completed: ['Completed', 'g'], declined: ['Declined', 'r'], voided: ['Cancelled', 'n'], expired: ['Expired', 'r'] };
+const STATUS = { draft: ['Draft', 'n'], sent: ['Waiting', 'y'], completed: ['Completed', 'g'], declined: ['Declined', 'r'], voided: ['Void', 'n'], expired: ['Expired', 'r'] };
 const SSTATUS = { waiting: ['Not yet sent', 'n'], sent: ['Emailed', 'y'], viewed: ['Opened', 'y'], signed: ['Signed', 'g'], declined: ['Declined', 'r'] };
 const EV = { sent: 'Sent for signature', emailed: 'Signing link emailed', reminded: 'Reminder emailed', opened: 'Opened the link', code_sent: 'Email code sent', code_verified: 'Email code confirmed',
-  code_wrong: 'Wrong code entered', signed: 'Signed', declined: 'Declined', voided: 'Cancelled', extended: 'Expiry extended', expired: 'Link expired', completed: 'Completed: signed PDF made', copy_sent: 'Signed copy emailed (sent by you)' };
+  code_wrong: 'Wrong code entered', signed: 'Signed', declined: 'Declined', voided: 'Voided or cancelled', extended: 'Expiry extended', expired: 'Link expired', completed: 'Completed: signed PDF made', copy_sent: 'Signed copy emailed (sent by you)' };
 
 const CSS = `<style id="esCss">
 .es{display:flex;flex-direction:column;gap:16px}
@@ -245,9 +245,11 @@ function detail(el, env, signers, fields, events) {
         ${send && env.status === 'sent' && allSigned ? `<button class="btn btn-gold" id="fin">Make the signed PDF</button>` : ''}
         ${send && env.status === 'completed' && env.contact_id && !env.drive_item_id ? `<button class="btn" id="file">${icon('folder')} Save to client documents</button>` : ''}
         ${send ? `<button class="btn" id="again">${icon('plus')} Copy as new</button><button class="btn" id="tpl">${icon('layers')} Save as template</button>` : ''}
+        ${send && env.status === 'completed' ? `<button class="btn" id="voidSigned">${icon('x')} Void</button>` : ''}
+        ${state.profile.role === 'owner' ? `<button class="btn" id="delEnv" title="Delete this document completely">${icon('trash')} Delete</button>` : ''}
       </div></div>
     ${env.status === 'declined' ? `<div class="es-err"><b>Declined.</b> ${esc(signers.filter((s) => s.status === 'declined').map((s) => `${s.name}: ${s.decline_reason || ''}`).join(' · '))}</div>` : ''}
-    ${env.status === 'voided' ? `<div class="es-warn"><b>Cancelled.</b> ${esc(env.voided_reason || '')}</div>` : ''}
+    ${env.status === 'voided' ? `<div class="es-warn"><b>${env.completed_at ? 'Void: this signed document is no longer valid.' : 'Cancelled.'}</b> ${esc(env.voided_reason || '')}</div>` : ''}
     ${env.ircc_esign === 'check' ? '<div class="es-warn">Marked “IRCC form: not sure yet”. Confirm IRCC accepts an electronic signature on this form before you submit it.</div>' : ''}
     <div class="es-b" style="grid-template-columns:1.1fr 1fr">
       <div class="es-card"><h2>Signers</h2>
@@ -303,6 +305,16 @@ function detail(el, env, signers, fields, events) {
     actions: [{ label: 'Cancel' }, { label: 'Extend', cls: 'btn-primary', onClick: async (m) => { const { error } = await db.rpc('esign_extend', { p_id: env.id, p_days: +m.querySelector('#xd').value }); if (error) throw error; toast('Expiry extended'); reload(); } }] }));
   el.querySelector('#void')?.addEventListener('click', () => modal({ title: 'Cancel this document', body: '<p class="es-help" style="margin-top:0">The signing links stop working. Signatures already given are kept in the audit trail. This can’t be undone (you can copy it as new).</p><div class="field"><label>Reason</label><input class="input" id="vr" placeholder="e.g. Sent the wrong version"></div>',
     actions: [{ label: 'Go back' }, { label: 'Cancel the document', cls: 'btn-danger', onClick: async (m) => { const { error } = await db.rpc('esign_void', { p_id: env.id, p_reason: m.querySelector('#vr').value }); if (error) throw error; toast('Document cancelled'); reload(); } }] }));
+  el.querySelector('#voidSigned')?.addEventListener('click', () => modal({ title: 'Void this signed document', body: '<p class="es-help" style="margin-top:0">The document stays on record with its audit trail and certificate, marked <b>Void</b> (no longer valid). Use this when it was replaced or should not be used. To remove a test completely, use Delete.</p><div class="field"><label>Reason</label><input class="input" id="vr2" placeholder="e.g. Replaced by a corrected version"></div>',
+    actions: [{ label: 'Go back' }, { label: 'Void the document', cls: 'btn-danger', onClick: async (m) => { const { error } = await db.rpc('esign_void', { p_id: env.id, p_reason: m.querySelector('#vr2').value }); if (error) throw error; toast('Document voided'); reload(); } }] }));
+  el.querySelector('#delEnv')?.addEventListener('click', () => modal({ title: 'Delete this document completely', body: `<p class="es-help" style="margin-top:0">This removes <b>${esc(env.title)}</b>, its signatures, audit trail, certificate and files from Graceful Sign. It can’t be undone. A note of the deletion (who, when, why, who had signed) is kept in the Audit Log.${env.drive_item_id ? ' The copy already filed in the client’s documents (OneDrive) is not touched: delete it there if needed.' : ''}</p>
+      <div class="field"><label>Reason</label><input class="input" id="dr" placeholder="e.g. Test document"></div><label class="check" style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="dsure"> I understand this can’t be undone</label>`,
+    actions: [{ label: 'Go back' }, { label: 'Delete', cls: 'btn-danger', onClick: async (m) => {
+      if (!m.querySelector('#dsure').checked) throw new Error('Tick the box to confirm.');
+      const { data: paths, error } = await db.rpc('esign_delete', { p_id: env.id, p_reason: m.querySelector('#dr').value }); if (error) throw error;
+      if (paths?.length) await db.storage.from('esign').remove(paths).catch(() => {});
+      toast('Document deleted'); location.hash = '#/esign';
+    } }] }));
   el.querySelector('#fin')?.addEventListener('click', async (e) => { e.target.disabled = true; try { await callFn('esign', { action: 'finalize', id: env.id }); toast('Signed PDF made'); reload(); } catch (x) { fail(x); e.target.disabled = false; } });
   el.querySelector('#file')?.addEventListener('click', async (e) => { e.target.disabled = true; try { await callFn('esign', { action: 'file', id: env.id }); toast('Saved to the client’s documents'); reload(); } catch (x) { fail(x); e.target.disabled = false; } });
   el.querySelector('#again')?.addEventListener('click', () => copyAsNew(env, signers, fields).catch(fail));
