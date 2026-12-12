@@ -132,12 +132,11 @@
   async function showDoc() {
     const d = await call('doc');
     if (d.completed) {
-      main.innerHTML = `<div class="card"><h1>${esc(info.title)}</h1><div class="banner ok">Everyone has signed. Download your copy and keep it for your records.</div>
-        <a class="btn btn-gold" href="${esc(d.url)}" target="_blank" rel="noopener">Download the signed PDF</a>${help}</div><div class="pages" id="pages"></div>`;
-      return renderPages(d.url, []);
+      main.innerHTML = `<div class="card"><h1>${esc(info.title)}</h1><div class="banner ok">This document has been signed by everyone. Graceful Immigration Consultant Inc. keeps the signed copy on file. If you need a copy, please ask your consultant.</div>${help}</div>`;
+      document.querySelector('.bar')?.remove(); return;
     }
     if (d.signed || !d.can_sign) {
-      main.innerHTML = `<div class="card"><h1>${esc(info.title)}</h1><div class="banner ${d.signed ? 'ok' : 'warn'}">${d.signed ? 'Thank you, you have signed. We will email you the completed copy once everyone has signed.' : 'It is not your turn to sign yet. We will email you when it is.'}</div>${help}</div><div class="pages" id="pages"></div>`;
+      main.innerHTML = `<div class="card"><h1>${esc(info.title)}</h1><div class="banner ${d.signed ? 'ok' : 'warn'}">${d.signed ? 'Thank you, you have signed. Graceful Immigration Consultant Inc. will keep the signed document on file.' : 'It is not your turn to sign yet. We will email you when it is.'}</div>${help}</div><div class="pages" id="pages"></div>`;
       return renderPages(d.url, []);
     }
     const fields = d.fields.sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x);
@@ -206,7 +205,7 @@
       try {
         const r = await call('sign', { name: nmIn.value.trim(), signature: st.signature, initials: st.initials, values: st.values, consent: true });
         sessionStorage.removeItem(SK); document.querySelector('.bar')?.remove(); window.scrollTo(0, 0);
-        main.innerHTML = `<div class="card"><h1>Thank you</h1><div class="banner ok">${r.completed ? 'You signed, and the document is now signed by everyone. We have emailed you a link to download the completed copy.' : 'You signed. We will email you the completed copy once everyone has signed.'}</div>${help}</div>`;
+        main.innerHTML = `<div class="card"><h1>Thank you</h1><div class="banner ok">${r.completed ? 'You signed, and the document is now signed by everyone. Graceful Immigration Consultant Inc. keeps the signed copy on file.' : 'You signed. Thank you. Graceful Immigration Consultant Inc. will be told when everyone has signed.'}</div>${help}</div>`;
       } catch (e) { fail(e.message); b.disabled = false; b.textContent = 'Sign the document'; }
     };
     main.querySelector('#decline').onclick = () => {

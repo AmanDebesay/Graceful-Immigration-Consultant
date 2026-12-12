@@ -9,7 +9,7 @@
 // Staff (signed in, esign.send):  send | remind | finalize | file
 // Daily job (x-alert-secret):     cron  -> reminders and expiry
 import { PDFDocument, StandardFonts, rgb } from "npm:pdf-lib@1.17.1";
-import { stampPdf } from "./stamp.ts";
+import { certificatePdf, stampPdf } from "./stamp.ts";
 import { adminClient, callerProfile, corsHeaders, escapeHtml, hasPerm, json, rateLimit, sendEmail, sha256 } from "../_shared/common.ts";
 import { HUB, graphConfigured, graphSendMail, notifyTeams, type Attachment } from "../_shared/m365.ts";
 import { cleanName, clientFolder, putBytes } from "../_shared/drive.ts";
@@ -127,7 +127,7 @@ Deno.serve(async (req) => {
   }
 
   // ── Staff actions ──
-  if (["send", "remind", "finalize", "file"].includes(action)) {
+  if (["send", "remind", "finalize", "file", "send_copy", "certificate"].includes(action)) {
     const caller = await callerProfile(req, admin);
     if (!caller || caller.role === "client" || !(await hasPerm(admin, caller.role, "esign.send"))) return json(req, { error: "Not allowed" }, 403);
     const { env, signers, fields } = await load(String(body.id ?? ""));
@@ -163,6 +163,35 @@ Deno.serve(async (req) => {
         if (env.status !== "sent" || signers.some((s) => s.status !== "signed")) throw new Error("Not everyone has signed yet.");
         await finalize(env, signers, fields);
         return json(req, { ok: true });
+      }
+      if (action === "certificate") {
+        if (env.status !== "completed" || !env.final_sha256) throw new Error("The document is not complete yet.");
+        await makeCertificate(env, signers, env.final_sha256);
+        return json(req, { ok: true });
+      }
+      if (action === "send_copy") {
+        // The owner chooses who gets the signed PDF; it is attached to an email from the office mailbox.
+        if (env.status !== "completed" || !env.final_path) throw new Error("The document is not complete yet.");
+        const to = [...new Set(((body.to ?? []) as unknown[]).map((x) => String(x).trim().toLowerCase()).filter(Boolean))].slice(0, 10);
+        if (!to.length) throw new Error("Choose who gets the copy.");
+        for (const t of to) if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(t)) throw new Error(`${t} is not a valid email address.`);
+        const { data: file } = await admin.storage.from("esign").download(env.final_path);
+        if (!file) throw new Error("The signed PDF could not be read.");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (bytes.length > 3_000_000) throw new Error("The signed PDF is larger than 3 MB, so it can't be attached. Download it and send it from Outlook or the client's portal.");
+        const files: Attachment[] = [{ name: `${String(env.title).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 100) || "Document"} - signed.pdf`, contentType: "application/pdf", contentBytes: b64(bytes) }];
+        if (body.certificate === true) {
+          const { data: c } = await admin.storage.from("esign").download(`${env.id}/certificate.pdf`);
+          if (c) files.push({ name: `${String(env.title).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 90) || "Document"} - certificate.pdf`, contentType: "application/pdf", contentBytes: b64(new Uint8Array(await c.arrayBuffer())) });
+        }
+        const note = String(body.message ?? "").trim().slice(0, 1500);
+        const html = shell("Your signed document", `<p>Hello,</p><p>Please find attached the signed copy of <b>${e(env.title)}</b>. Please keep it for your records.</p>
+          ${note ? `<p style="background:#FBF6EC;border-left:3px solid #D6A23A;padding:10px 14px;white-space:pre-wrap">${e(note)}</p>` : ""}`);
+        for (const t of to) {
+          if (!(await mailWithFile(t, `Signed copy: ${env.title}`, html, files))) throw new Error("The email could not be sent with the file. Check Microsoft 365 email in Business Settings → Integrations.");
+          await event(env.id, "copy_sent", null, { to: t, certificate: body.certificate === true }, caller.id, false);
+        }
+        return json(req, { ok: true, count: to.length });
       }
       if (action === "file") {
         if (env.status !== "completed" || !env.final_path) throw new Error("The document is not complete yet.");
@@ -247,10 +276,11 @@ Deno.serve(async (req) => {
     if (action === "doc") {
       if (closed[env.status]) throw new Error(closed[env.status]);
       await session();
-      const done = env.status === "completed" && env.final_path;
-      const { data: url } = await admin.storage.from("esign").createSignedUrl(done ? env.final_path : env.original_path, 15 * 60);
+      const done = env.status === "completed";
+      if (done) return json(req, { completed: true, signed: true, can_sign: false, fields: [] });
+      const { data: url } = await admin.storage.from("esign").createSignedUrl(env.original_path, 15 * 60);
       const turn = env.status === "sent" && me.status !== "signed" && current(env, signers).some((s) => s.id === me.id);
-      return json(req, { url: url?.signedUrl, completed: !!done, can_sign: turn, signed: me.status === "signed",
+      return json(req, { url: url?.signedUrl, completed: false, can_sign: turn, signed: me.status === "signed",
         fields: turn ? fields.filter((f) => f.signer_id === me.id).map((f) => ({ id: f.id, page: f.page, x: +f.x, y: +f.y, w: +f.w, h: +f.h, kind: f.kind, label: f.label, required: f.required })) : [] });
     }
 
@@ -336,26 +366,17 @@ Deno.serve(async (req) => {
     await admin.from("sign_secrets").delete().in("signer_id", signers.map((s) => s.id));
     await event(env.id, "completed", null, { sha256: digest }, null, false);
     env.final_path = path; env.status = "completed";
-    // The signed PDF goes to every signer, and to the client of the file even if they did not sign, attached to the email.
-    const fileName = `${String(env.title).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 100) || "Document"} - signed.pdf`;
-    const attach = out.length < 3_000_000 ? [{ name: fileName, contentType: "application/pdf", contentBytes: b64(out) }] : [];
-    const people: { name: string; email: string; token?: string }[] = signers.map((s) => ({ name: s.name, email: s.email, token: s.token }));
-    if (env.contact_id) {
-      const { data: c } = await admin.from("contacts").select("full_name, email").eq("id", env.contact_id).maybeSingle();
-      if (c?.email && !people.some((p) => p.email.toLowerCase() === c.email.toLowerCase())) people.push({ name: c.full_name, email: c.email });
-    }
-    for (const p of people) {
-      const html = shell("Everyone has signed", `
-        <p>Hello ${e(String(p.name).split(" ")[0])},</p><p><b>${e(env.title)}</b> has been signed by everyone: ${signers.map((x) => e(x.name)).join(", ")}.</p>
-        ${attach.length ? "<p><b>Your signed copy is attached to this email.</b> Please keep it for your records.</p>" : ""}
-        ${p.token ? button(linkFor(p.token), attach.length ? "Open it online" : "Download the signed copy") : ""}
-        <p style="font-size:13px;color:#667085">${p.token ? "We will email you a code when you open the link, to keep the document private. " : ""}Fingerprint of the signed file (SHA-256): <span style="word-break:break-all">${digest}</span></p>`);
-      const sent = attach.length ? await mailWithFile(p.email, `Completed: ${env.title}`, html, attach) : false;
-      if (!sent && (p.token || !attach.length)) await sendEmail(p.email, `Completed: ${env.title}`, html).catch(() => false);
-      await event(env.id, "copy_sent", null, { to: p.email, attached: sent }, null, false);
-    }
-    await notifyOwner(env, "Document fully signed", `${env.title} is signed by everyone.`);
+    // The certificate of completion is a separate file kept in the dashboard. Nothing is emailed: the owner sends copies when they choose.
+    await makeCertificate(env, signers, digest).catch((x) => console.error("certificate", x));
+    await notifyOwner(env, "Document fully signed", `${env.title} is signed by everyone. Open it to download it or send a copy.`);
     if (env.contact_id) await fileToDrive(env, null).catch((x) => console.error("drive", x));
+  }
+
+  async function makeCertificate(env: Env, signers: Signer[], digest: string) {
+    const { data: events } = await admin.from("sign_events").select("kind, signer_id, created_at, ip, detail").eq("envelope_id", env.id).order("created_at");
+    const cert = await certificatePdf({ PDFDocument, StandardFonts, rgb }, { env, signers, fields: [], events: events ?? [], from: await senderName(env), when, pages: env.page_count || 0, finalSha: digest });
+    const { error } = await admin.storage.from("esign").upload(`${env.id}/certificate.pdf`, cert, { contentType: "application/pdf", upsert: true });
+    if (error) throw error;
   }
 
   async function fileToDrive(env: Env, by: string | null) {
@@ -370,7 +391,7 @@ Deno.serve(async (req) => {
     if (!item?.id) throw new Error("OneDrive did not return the file.");
     await admin.from("sign_envelopes").update({ drive_item_id: item.id }).eq("id", env.id);
     await admin.from("client_documents").insert({ contact_id: fresh.contact_id, case_id: fresh.case_id, category, doc_type: "Signed document", name: item.name,
-      drive_item_id: item.id, web_url: item.webUrl, size: item.size, mime: "application/pdf", uploaded_by: by, shared: true });
+      drive_item_id: item.id, web_url: item.webUrl, size: item.size, mime: "application/pdf", uploaded_by: by });
   }
 });
 

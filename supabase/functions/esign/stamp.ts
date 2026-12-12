@@ -1,4 +1,5 @@
-// Writes the signatures and boxes onto the PDF pages, a footer on every page, and a certificate of completion at the end.
+// Writes the signatures and boxes onto the PDF pages (nothing else is added: these are often IRCC forms), and makes the
+// certificate of completion as a separate PDF that stays in the dashboard as the record.
 // Kept apart from the server code (the pdf-lib library is passed in) so it can be tested in a browser.
 type Lib = { PDFDocument: any; StandardFonts: any; rgb: any };
 type PDFFont = any; type PDFPage = any;
@@ -37,10 +38,18 @@ export async function stampPdf(lib: Lib, bytes: Uint8Array, d: Data): Promise<Ui
       page.drawText(t, { x: x + 1, y: y + (h - size) / 2 + size * 0.2, size, font: helv, color: ink });
     }
   }
-  const short = env.id.slice(0, 8).toUpperCase();
-  pages.forEach((p: PDFPage, i: number) => { const b = p.getCropBox(); p.drawText(safe(`Signed electronically with Graceful Sign · Document ${short} · Page ${i + 1} of ${pages.length}`), { x: b.x + 18, y: b.y + 8, size: 6.5, font: helv, color: grey }); });
+  return await pdf.save();
+}
 
-  // Certificate of completion
+export async function certificatePdf(lib: Lib, d: Data & { pages: number; finalSha?: string }): Promise<Uint8Array> {
+  const { PDFDocument, StandardFonts, rgb } = lib;
+  const { env, signers, events, from, when } = d;
+  const pdf = await PDFDocument.create();
+  pdf.setTitle(`Certificate of completion - ${env.title}`);
+  const helv = await pdf.embedFont(StandardFonts.Helvetica), bold = await pdf.embedFont(StandardFonts.HelveticaBold), ital = await pdf.embedFont(StandardFonts.TimesRomanItalic);
+  const navy = rgb(0.04, 0.16, 0.36), ink = rgb(0.1, 0.12, 0.17), grey = rgb(0.4, 0.44, 0.5);
+  const pngs = new Map<string, any>();
+  const png = async (data: string) => { if (!pngs.has(data)) pngs.set(data, await pdf.embedPng(data)); return pngs.get(data); };
   let page: PDFPage = pdf.addPage([612, 792]); let yy = 740;
   const need = (hh: number) => { if (yy - hh < 50) { page = pdf.addPage([612, 792]); yy = 740; } };
   const line = (text: string, o: { size?: number; font?: PDFFont; color?: any; x?: number } = {}) => {
@@ -51,11 +60,11 @@ export async function stampPdf(lib: Lib, bytes: Uint8Array, d: Data): Promise<Ui
   page.drawRectangle({ x: 0, y: 762, width: 612, height: 30, color: navy });
   page.drawText("GRACEFUL IMMIGRATION CONSULTANT INC.", { x: 50, y: 773, size: 9, font: bold, color: rgb(0.84, 0.64, 0.23) });
   line("Certificate of completion", { size: 20, font: bold, color: navy }); yy -= 6;
-  line("This certificate is part of the signed document. It records who signed, when, and how each person's identity was checked.", { color: grey }); yy -= 8;
+  line("This record is kept by Graceful Immigration Consultant Inc. It is not part of the signed document. It shows who signed, when, and how each person's identity was checked.", { color: grey }); yy -= 8;
   kv("Document", env.title); kv("Document ID", env.id); kv("Original file", env.original_name || "document.pdf");
-  kv("Pages", `${pages.length} (plus this certificate)`); kv("Sent by", `${from}, Graceful Immigration Consultant Inc.`);
+  kv("Pages", String(d.pages)); kv("Sent by", `${from}, Graceful Immigration Consultant Inc.`);
   kv("Sent", when(env.sent_at)); kv("Completed", when(new Date().toISOString()));
-  kv("Original fingerprint", `SHA-256 ${env.original_sha256 || "not recorded"}`);
+  kv("Original fingerprint", `SHA-256 ${env.original_sha256 || "not recorded"}`); if (d.finalSha) kv("Signed fingerprint", `SHA-256 ${d.finalSha}`);
   kv("Signing order", env.in_order ? "In order, one step after another" : "Any order");
   yy -= 10; line("Signers", { size: 13, font: bold, color: navy }); yy -= 2;
   for (const s of signers) {
@@ -77,7 +86,7 @@ export async function stampPdf(lib: Lib, bytes: Uint8Array, d: Data): Promise<Ui
     const who = signers.find((s) => s.id === v.signer_id)?.name ?? "";
     line(`${when(v.created_at)}   ${LABEL[v.kind] ?? v.kind}${who ? ` · ${who}` : ""}${v.ip ? ` · IP ${v.ip}` : ""}`, { size: 8.5 });
   }
-  yy -= 8; line("The fingerprint of the final signed file is kept in the dashboard and sent with the completion email, so any later change to the file can be detected.", { size: 8.5, color: grey });
+  yy -= 8; line("The signed fingerprint above identifies the exact signed file: if the file is changed in any way, its fingerprint no longer matches.", { size: 8.5, color: grey });
 
   return await pdf.save();
 }

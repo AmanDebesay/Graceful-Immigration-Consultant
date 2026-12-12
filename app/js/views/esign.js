@@ -13,7 +13,7 @@ const IRCC = [['na', 'Not an IRCC form'], ['yes', 'IRCC form: e-signature accept
 const STATUS = { draft: ['Draft', 'n'], sent: ['Waiting', 'y'], completed: ['Completed', 'g'], declined: ['Declined', 'r'], voided: ['Cancelled', 'n'], expired: ['Expired', 'r'] };
 const SSTATUS = { waiting: ['Not yet sent', 'n'], sent: ['Emailed', 'y'], viewed: ['Opened', 'y'], signed: ['Signed', 'g'], declined: ['Declined', 'r'] };
 const EV = { sent: 'Sent for signature', emailed: 'Signing link emailed', reminded: 'Reminder emailed', opened: 'Opened the link', code_sent: 'Email code sent', code_verified: 'Email code confirmed',
-  code_wrong: 'Wrong code entered', signed: 'Signed', declined: 'Declined', voided: 'Cancelled', extended: 'Expiry extended', expired: 'Link expired', completed: 'Completed: signed PDF made', copy_sent: 'Signed copy emailed' };
+  code_wrong: 'Wrong code entered', signed: 'Signed', declined: 'Declined', voided: 'Cancelled', extended: 'Expiry extended', expired: 'Link expired', completed: 'Completed: signed PDF made', copy_sent: 'Signed copy emailed (sent by you)' };
 
 const CSS = `<style id="esCss">
 .es{display:flex;flex-direction:column;gap:16px}
@@ -238,7 +238,7 @@ function detail(el, env, signers, fields, events) {
     <div class="es-top"><div><a href="#/esign" style="color:#F2C462;font-size:13px;font-weight:600">${icon('arrowL')} Graceful Sign</a><h1>${esc(env.title)}</h1>
       <p>${chip(STATUS[env.status])} ${env.contacts ? `· <a href="#/contacts/${env.contacts.id}" style="color:#F2C462">${esc(env.contacts.full_name)}</a>` : ''} ${env.sent_at ? `· sent ${fmtDateTime(env.sent_at)}` : ''}${exp !== null ? ` · ${exp <= 0 ? 'expires today' : `expires in ${exp} day${exp > 1 ? 's' : ''}`}` : ''}</p></div><div class="grow"></div>
       <div class="es-row">
-        ${env.status === 'completed' ? `<button class="btn btn-gold" id="dlSigned">${icon('file')} Download signed PDF</button>` : ''}
+        ${env.status === 'completed' ? `<button class="btn btn-gold" id="dlSigned">${icon('file')} Download signed PDF</button><button class="btn" id="dlCert">${icon('shield')} Certificate</button>${send ? `<button class="btn" id="sendCopy">${icon('send')} Send signed copy</button>` : ''}` : ''}
         <button class="btn" id="dlOrig">${icon('eye')} Original</button>
         ${send && env.status === 'sent' ? `<button class="btn" id="remind">${icon('bell')} Remind now</button><button class="btn" id="extend">${icon('clock')} Extend</button><button class="btn" id="void">${icon('x')} Cancel</button>` : ''}
         ${send && env.status === 'expired' ? `<button class="btn" id="extend">${icon('clock')} Extend and continue</button>` : ''}
@@ -266,12 +266,36 @@ function detail(el, env, signers, fields, events) {
         ${env.drive_item_id ? `<span>Filed</span><b>In the client’s documents (OneDrive)</b>` : ''}
         ${env.message ? `<span>Message</span><b style="white-space:pre-wrap">${esc(env.message)}</b>` : ''}</div></div>
     </div>
-    <div class="es-card"><h2>Audit trail</h2>${events.map((v) => `<div class="es-ev"><time>${fmtDateTime(v.created_at)}</time><span>${esc(EV[v.kind] || v.kind)}${v.signer_id ? ` · ${esc(signers.find((s) => s.id === v.signer_id)?.name || '')}` : ''}${v.detail?.reason ? ` · ${esc(v.detail.reason)}` : ''}${v.ip ? ` <small class="es-help">IP ${esc(v.ip)}</small>` : ''}</span></div>`).join('') || '<div class="es-empty">No events yet.</div>'}</div>
-    <div class="es-card"><h2>Preview</h2><p class="es-help" style="margin:-4px 0 10px">${env.status === 'completed' ? 'The signed PDF, with the certificate of completion on the last page.' : 'The original with each signer’s boxes. Green boxes are done.'}</p><div class="es-pages" id="pv"><button class="btn" id="pvBtn">Show the pages</button></div></div>
+    <div class="es-card"><h2>Audit trail</h2>${events.map((v) => `<div class="es-ev"><time>${fmtDateTime(v.created_at)}</time><span>${esc(EV[v.kind] || v.kind)}${v.signer_id ? ` · ${esc(signers.find((s) => s.id === v.signer_id)?.name || '')}` : ''}${v.detail?.reason ? ` · ${esc(v.detail.reason)}` : ''}${v.detail?.to ? ` · ${esc(v.detail.to)}` : ''}${v.ip ? ` <small class="es-help">IP ${esc(v.ip)}</small>` : ''}</span></div>`).join('') || '<div class="es-empty">No events yet.</div>'}</div>
+    <div class="es-card"><h2>Preview</h2><p class="es-help" style="margin:-4px 0 10px">${env.status === 'completed' ? 'The signed PDF. The certificate of completion is kept separately (Certificate button above) and is not part of the document.' : 'The original with each signer’s boxes. Green boxes are done.'}</p><div class="es-pages" id="pv"><button class="btn" id="pvBtn">Show the pages</button></div></div>
   </div>`;
   const open = async (path) => { const { data, error } = await db.storage.from('esign').createSignedUrl(path, 600); if (error) return fail(error); window.open(data.signedUrl, '_blank', 'noopener'); };
   const reload = () => envelope(el, env.id);
   el.querySelector('#dlSigned')?.addEventListener('click', () => open(env.final_path));
+  // The certificate of completion is the record kept in the dashboard; made again if it is missing (documents signed before it existed).
+  el.querySelector('#dlCert')?.addEventListener('click', async (e) => {
+    const path = `${env.id}/certificate.pdf`;
+    let { data, error } = await db.storage.from('esign').createSignedUrl(path, 600);
+    if (error && can('esign.send')) { e.target.disabled = true; try { await callFn('esign', { action: 'certificate', id: env.id }); ({ data, error } = await db.storage.from('esign').createSignedUrl(path, 600)); } catch (x) { error = x; } e.target.disabled = false; }
+    if (error) return fail(error.message ? error : new Error('The certificate is not available.'));
+    window.open(data.signedUrl, '_blank', 'noopener');
+  });
+  // Nothing is sent automatically: the owner chooses who gets the signed copy.
+  el.querySelector('#sendCopy')?.addEventListener('click', () => {
+    const opts = [...signers.map((s) => [s.email, `${s.name}${s.role_label ? ` (${s.role_label})` : ''}`]), ...(env.contacts?.email && !signers.some((s) => s.email.toLowerCase() === env.contacts.email.toLowerCase()) ? [[env.contacts.email, `${env.contacts.full_name} (client)`]] : [])];
+    modal({ title: 'Send the signed copy', body: `<p class="es-help" style="margin-top:0">The signed PDF is attached to an email from the office mailbox. Only the people you tick get it.</p>
+      <div class="field"><label>Send to</label>${opts.map(([m, l], i) => `<label class="check" style="display:flex;gap:8px;align-items:center;margin:6px 0;font-weight:400"><input type="checkbox" data-to="${esc(m)}"> ${esc(l)} <span class="es-help">${esc(m)}</span></label>`).join('')}
+        <input class="input" id="scX" placeholder="Another email address (optional)" style="margin-top:6px"></div>
+      <label class="check" style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="scC"> Also attach the certificate of completion</label>
+      <div class="field" style="margin-top:10px"><label>Message <span class="es-help">(optional)</span></label><textarea class="input" id="scM" rows="3"></textarea></div>`,
+      actions: [{ label: 'Cancel' }, { label: 'Send', cls: 'btn-primary', onClick: async (m) => {
+        const to = [...m.querySelectorAll('[data-to]:checked')].map((x) => x.dataset.to), extra = m.querySelector('#scX').value.trim();
+        if (extra) { if (!isEmail(extra)) throw new Error('The extra email address is not valid.'); to.push(extra); }
+        if (!to.length) throw new Error('Tick at least one person.');
+        const r = await callFn('esign', { action: 'send_copy', id: env.id, to, certificate: m.querySelector('#scC').checked, message: m.querySelector('#scM').value });
+        toast(`Signed copy sent to ${r.count} ${r.count > 1 ? 'people' : 'person'}`); reload();
+      } }] });
+  });
   el.querySelector('#dlOrig').onclick = () => open(env.original_path);
   el.querySelector('#remind')?.addEventListener('click', async (e) => { e.target.disabled = true; try { const r = await callFn('esign', { action: 'remind', id: env.id }); toast(`Reminder emailed to ${r.count} ${r.count > 1 ? 'people' : 'person'}`); reload(); } catch (x) { fail(x); e.target.disabled = false; } });
   el.querySelectorAll('[data-rem]').forEach((b) => (b.onclick = async () => { b.disabled = true; try { await callFn('esign', { action: 'remind', id: env.id, signer_id: b.dataset.rem }); toast('Reminder emailed'); reload(); } catch (x) { fail(x); b.disabled = false; } }));

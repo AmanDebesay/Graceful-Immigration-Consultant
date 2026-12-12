@@ -63,7 +63,7 @@ Deno.serve(async (req) => {
           agreements: (agrs.data ?? []).map((a) => ({ id: a.id, number: a.number, title: a.title, type: a.type, status: a.status, sent_at: a.sent_at, signed_at: a.client_signed_at,
             sign_url: a.status !== "signed" && a.signing_token && (!a.token_expires_at || new Date(a.token_expires_at).getTime() > now) ? `${SITE}/public/sign.html?t=${a.signing_token}` : null,
             has_copy: a.status === "signed" })),
-          signing: (sg ?? []).map((x: any) => ({ title: x.sign_envelopes.title, url: `${SITE}/public/esign.html?t=${x.token}`, signed_at: x.signed_at, completed_at: x.sign_envelopes.completed_at,
+          signing: (sg ?? []).map((x: any) => ({ title: x.sign_envelopes.title, url: x.sign_envelopes.status === "completed" ? null : `${SITE}/public/esign.html?t=${x.token}`, signed_at: x.signed_at, completed_at: x.sign_envelopes.completed_at,
             state: x.sign_envelopes.status === "completed" ? "completed" : x.status === "signed" ? "signed" : x.status === "declined" ? "declined" : x.status === "waiting" ? "later" : "to_sign" })).filter((x: any) => x.state !== "declined"),
           invoices: invs.data ?? [],
           documents: (docs.data ?? []).map(({ checklist_item_id: _, ...d }) => d),
