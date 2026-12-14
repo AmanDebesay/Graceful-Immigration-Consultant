@@ -7,7 +7,8 @@
 // Approving posts the invoice, takes the fee from the client's trust funds when there is money there, and opens the
 // invoice email for the owner to send.
 import { db, state, can, esc, icon, fmtDate, rpc, toast, fail, modal, staffOptions, staffName } from '../core.js';
-import { money, num, outsideCanada, orgSettings, itemsList, clearFinCache } from '../fin.js';
+import { money, num, orgSettings, itemsList, clearFinCache } from '../fin.js';
+import { placeFromContact } from '../tax.js';
 
 const isOwner = () => state.profile?.role === 'owner';
 const canPrep = () => can('billing.prepare') || can('finance.manage');
@@ -21,24 +22,20 @@ async function places() {
   if (!placesCache) { const { data, error } = await db.from('tax_places').select('*').order('sort'); if (error) throw error; placesCache = data || []; }
   return placesCache;
 }
-const NAMES = { AB: 'alberta', BC: 'british columbia', MB: 'manitoba', NB: 'new brunswick', NL: 'newfoundland', NS: 'nova scotia', NT: 'northwest territories', NU: 'nunavut', ON: 'ontario', PE: 'prince edward', QC: 'quebec', SK: 'saskatchewan', YT: 'yukon' };
 /** Where the client's address says they are: a province code, OUT (outside Canada), or null when we can't tell. */
-export function guessPlace(c) {
-  if (!c) return null;
-  if (outsideCanada(c)) return 'OUT';
-  const p = String(c.province || '').trim().toLowerCase().replace(/[^a-z ]/g, '');
-  if (!p) return null;
-  for (const [k, n] of Object.entries(NAMES)) if (p === k.toLowerCase() || p.startsWith(n) || (k === 'QC' && p.startsWith('québec')) || (k === 'PE' && p === 'pei')) return k;
-  return null;
-}
+export const guessPlace = (c) => placeFromContact(c);
 
 const milestones = (a) => (Array.isArray(a?.data?.milestones) ? a.data.milestones : []);
 const fee = (m) => num(m?.fee);
 
 // ── Prepare: where the client pays from, notes, assignee → waiting for approval ──
 export async function prepareCharge(ch, contact, onDone) {
-  const [pl, s] = await Promise.all([places(), orgSettings()]);
+  const [pl, s, ag] = await Promise.all([places(), orgSettings(),
+    ch.agreement_id ? db.from('agreements').select('number, data').eq('id', ch.agreement_id).maybeSingle().then((r) => r.data) : null]);
   const guess = guessPlace(contact);
+  // The agreement already says where the fees are paid from (payer's or client's address, or set by hand)
+  const agrPlace = ag?.data?.tax_place && pl.some((p) => p.code === ag.data.tax_place) ? ag.data.tax_place : null;
+  if (!ch.place && agrPlace) ch = { ...ch, place: agrPlace };
   const extra = !ch.agreement_id;
   const reg = !!s.gst_number;
   modal({
@@ -49,7 +46,7 @@ export async function prepareCharge(ch, contact, onDone) {
         : `<div class="alert info" style="margin-bottom:10px">The fee comes from the signed agreement: <b>${money(ch.amount)}</b>. To bill a different amount, the agreement must be changed first.</div>`}
       <div class="field"><label>Where is the client paying from? <span style="color:var(--red)">*</span></label>
         <select class="input" id="pp"><option value="">— Choose the province, or outside Canada —</option>${pl.map((p) => `<option value="${p.code}" ${p.code === ch.place ? 'selected' : ''}>${esc(p.name)} · ${p.code === 'OUT' ? 'no GST/HST (zero-rated)' : `${p.label} ${num(p.rate)}%`}</option>`).join('')}</select>
-        <small style="color:var(--muted)">${guess ? `The client's address says <b>${esc(pl.find((p) => p.code === guess)?.name || guess)}</b>. <a href="#" id="useG">Use this</a>` : 'The client\'s address does not show the province: ask the client.'} Tax follows where the client lives (place of supply).</small></div>
+        <small style="color:var(--muted)">${agrPlace ? `Agreement ${esc(ag.number)} charges tax for <b>${esc(pl.find((p) => p.code === agrPlace)?.name)}</b>${ag.data.tax_mode === 'auto' || !ag.data.tax_mode ? ' (from the address of whoever pays)' : ' (set by hand)'}: keep this so the invoice matches the agreement. ` : ''}${guess ? `The client's address says <b>${esc(pl.find((p) => p.code === guess)?.name || guess)}</b>. <a href="#" id="useG">Use this</a>` : 'The client\'s address does not show the province: ask the client.'} Tax follows where the client lives (place of supply).</small></div>
       <div class="field"><label>Notes for the owner (what was done, anything to check)</label><textarea class="input" id="pn" rows="3">${esc(ch.notes || '')}</textarea></div>
       <div class="field"><label>Person responsible</label><select class="input" id="pw">${staffOptions(ch.assigned_to)}</select></div>
       <div class="cr-calc" id="pc"></div>

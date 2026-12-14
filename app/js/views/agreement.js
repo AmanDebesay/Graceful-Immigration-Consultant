@@ -1,7 +1,8 @@
 import { db, state, can, esc, icon, fmtDateTime, timeAgo, rpc, callFn, toast, fail, modal, confirmBox, staffName } from '../core.js';
 import { render as renderDoc, requiredMissing, withSignatures, certificate, defaultTitles, LH_DEFAULTS } from '../agreement-templates.js';
 import { agrBadge, AGR_TYPE, PRO_BONO_REASON, proBonoBadge, isLetter } from './agreements.js';
-import { NE_REASON, CLOSE_KIND } from '../agreement-templates.js';
+import { NE_REASON, CLOSE_KIND, hasPayer } from '../agreement-templates.js';
+import { TAX_PLACES, taxPlaces, placeFromText } from '../tax.js';
 
 // With { reuse: true } the signer's saved signature is offered first, and a new one can be saved for next time.
 export async function signaturePad(container, { reuse = false } = {}) {
@@ -377,7 +378,13 @@ async function editor(el, a, setTitle) {
     ${byP ? `<div style="padding:12px;border:1px dashed var(--line);border-radius:10px;margin:6px 0 10px"><b style="font-size:13px;color:var(--navy)">Applicant: the person the services are for</b>
       <div class="row-2">${f('applicant_name', 'Applicant full legal name')}${f('applicant_dob', 'Applicant date of birth', 'date')}</div>
       ${f('applicant_address', 'Applicant address')}<div class="row-2">${f('applicant_phone', 'Applicant phone')}${f('applicant_email', 'Applicant email')}</div></div>` : ''}
-    <div class="row-2">${f('gst_rate', 'GST rate % (0 = not applicable)', 'number', 'step="0.01"')}${f('province', 'Governing law (province)')}</div>
+    <div class="row-2"><div class="field"><label>GST / HST: where the fees are paid from ${tag('gst_rate')}</label>
+        <select class="input" data-k="tax_mode" id="taxMode"><option value="auto" ${(d.tax_mode || 'auto') === 'auto' ? 'selected' : ''}>Automatic: from the payer's address (or the client's)</option>
+          ${TAX_PLACES.map((p) => `<option value="${p.code}" ${d.tax_mode === p.code ? 'selected' : ''}>Set to: ${esc(p.name)}</option>`).join('')}
+          <option value="custom" ${d.tax_mode === 'custom' ? 'selected' : ''}>Custom rate (type it)</option></select>
+        <small id="taxHint" style="color:var(--muted)"></small></div>${f('province', 'Governing law (province)')}</div>
+    <div class="row-2"><div class="field"><label>Tax rate % (0 = not applicable)</label><input class="input" type="number" step="0.01" min="0" max="30" data-k="gst_rate" id="taxRate" value="${esc(d.gst_rate ?? '')}"></div>
+      <div class="field" id="taxLblF"><label>Shown on the agreement as</label><select class="input" data-k="tax_label" id="taxLbl"><option value="GST" ${d.tax_label !== 'HST' ? 'selected' : ''}>GST</option><option value="HST" ${d.tax_label === 'HST' ? 'selected' : ''}>HST</option></select></div></div>
     <div class="co-wrap"><label style="font-size:12.5px;font-weight:600;display:block;margin:14px 0 6px">${{ payer: 'The payer — signs this agreement with their own link (set “Relationship” to e.g. “Fee payer — father”)', conflict: 'Other people who consent (e.g. the sponsor) — each signs with their own link', consent_share: 'Other clients giving this consent (optional)' }[T] || `Additional clients — joint ${T === 'consultation' ? 'consultation' : 'retainer'} (e.g. spouse, dependent adult child)`} ${tag('co')}</label>
       <div id="co">${coRows()}</div>
       <div class="row" style="gap:8px;margin-bottom:12px"><select class="input" id="coPick" style="max-width:320px"><option value="">Add a client from Contacts…</option></select>
@@ -496,8 +503,32 @@ async function editor(el, a, setTitle) {
     }
   };
   el.querySelector('.agr-form').addEventListener('focusin', (e) => { const k = keyOf(e.target); if (k && k !== active) { active = k; highlight(true); } });
+  // GST/HST: automatic from the payer's address (or the client's), a province chosen by hand, or a custom rate
+  let TP = TAX_PLACES;
+  taxPlaces().then((x) => { TP = x; preview(); });
+  const applyTax = () => {
+    const mode = d.tax_mode || 'auto', reg = !!String(d.gst_number || '').trim();
+    let code = null, src = '';
+    if (mode === 'auto') {
+      if (hasPayer(d) && String(d.payer_address || '').trim()) { src = "the payer's address"; code = placeFromText(d.payer_address); }
+      else { src = byP ? "the payer's address" : "the client's address"; code = placeFromText(d.client_address); }
+    } else if (mode !== 'custom') code = mode;
+    const p = TP.find((x) => x.code === code);
+    let hint = '';
+    if (mode === 'custom') { d.tax_place = ''; d.tax_place_name = ''; hint = 'Type the rate and choose GST or HST.'; }
+    else if (p) {
+      d.tax_place = p.code; d.tax_place_name = p.name; d.gst_rate = reg ? Number(p.rate) : 0; d.tax_label = p.label;
+      hint = `${mode === 'auto' ? `From ${src}: ` : 'Set by hand: '}<b>${esc(p.name)}</b> → ${p.code === 'OUT' ? 'zero-rated, no GST/HST' : `${esc(p.label)} ${p.rate}%`}`
+        + (reg ? '' : '. No GST/HST number is set in Business details, so no tax is charged.');
+    } else hint = `<span style="color:var(--red)">Could not tell the province from ${src}. Add the province to the address, or choose it here.</span>`;
+    const r = el.querySelector('#taxRate'), lf = el.querySelector('#taxLblF');
+    if (r) { r.disabled = mode !== 'custom' && !!p; if (r.disabled) r.value = d.gst_rate; }
+    if (lf) lf.hidden = mode !== 'custom';
+    const h = el.querySelector('#taxHint'); if (h) h.innerHTML = hint;
+  };
   const preview = () => {
     read();
+    applyTax();
     el.querySelector('#pv').innerHTML = renderDoc(T, { ...d, number: number() });
     if (active) highlight(false);
     const [dt, ds] = defaultTitles(T, d), ti = el.querySelector('[data-k="doc_title"]'), si = el.querySelector('[data-k="doc_subtitle"]');

@@ -4,6 +4,9 @@
 
 const e = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n) => Number(n || 0).toLocaleString('en-CA', { style: 'currency', currency: 'CAD' });
+// GST or HST, from where the fees are paid from (set in the agreement editor)
+const TX = (d) => (Number(d.gst_rate) > 0 ? (['GST', 'HST'].includes(d.tax_label) ? d.tax_label : Number(d.gst_rate) > 5 ? 'HST' : 'GST') : 'GST/HST');
+const NOTAX = (d) => (d.tax_place === 'OUT' ? 'GST/HST not applicable (zero-rated)' : 'GST/HST not applicable');
 const lines = (t) => String(t || '').split(/\n+/).map((s) => s.trim()).filter(Boolean);
 const bullets = (t, fallback = '') => { const l = lines(t); return l.length ? `<ul>${l.map((x) => `<li>${e(x)}</li>`).join('')}</ul>` : fallback; };
 const para = (t) => lines(t).map((x) => `<p>${e(x)}</p>`).join('');
@@ -28,7 +31,7 @@ export function defaults(type, { contact = {}, settings = {}, caseRow = null, pk
     rcic_name: settings.rcic_name || '', rcic_id: settings.licence_number || '', business_name: settings.business_name || '',
     business_address: settings.address || '', business_phone: settings.phone || '', business_email: settings.email || '',
     pay_email: settings.pay_email || 'payments@gracefulimmigration.ca', trust_email: settings.trust_email || 'clientfunds@gracefulimmigration.ca',
-    gst_rate: settings.gst_number ? Number(settings.gst_rate || 5) : 0, gst_number: settings.gst_number || '', province: 'Alberta',
+    gst_rate: settings.gst_number ? Number(settings.gst_rate || 5) : 0, gst_number: settings.gst_number || '', province: 'Alberta', tax_mode: 'auto',
     fee_basis: proBono ? 'pro_bono' : 'paid', pro_bono_reason: proBono || '', relationship: '', pro_bono_note: '',
     payer_other: false, payer_name: '', payer_relationship: '', payer_email: '', payer_phone: '', payer_address: '', payer_contact_id: '', payer_refund_to: 'payer',
     co_clients: [], joint_instructions: 'Any of the Clients may give routine instructions; decisions that affect the application need the agreement of all the Clients.',
@@ -238,7 +241,7 @@ function consultation(d) {
   const T = isJoint(d) ? 'Joint Initial Consultation Agreement' : 'Initial Consultation Agreement';
   return `${STYLE}<div class="gi-agr">${letterhead(d, T.toUpperCase(), 'Retainer Agreement Regulation, section 4.1')}
   <div class="glance" data-sec="glance"><h3>Key terms at a glance</h3><dl>${glanceRow('Consultation', `${longDate(d.consult_date)} · ${e(d.consult_length)} · ${e(d.consult_method)}`)}${glanceRow('Purpose', e(d.purpose))}
-    ${glanceRow('Fee', free ? '<b>No fee — pro bono</b>' : `${money(total)} CAD${d.gst_rate ? ` (incl. GST ${money(tax)})` : ' (GST not applicable)'}`)}${!free && hasPayer(d) ? glanceRow('Fee paid by', payerWho(d)) : ''}${glanceRow('Language of service', e(d.language))}</dl></div>
+    ${glanceRow('Fee', free ? '<b>No fee — pro bono</b>' : `${money(total)} CAD${d.gst_rate ? ` (incl. ${TX(d)} ${money(tax)})` : ` (${NOTAX(d)})`}`)}${!free && hasPayer(d) ? glanceRow('Fee paid by', payerWho(d)) : ''}${glanceRow('Language of service', e(d.language))}</dl></div>
   <p class="intro">This Initial Consultation Agreement (the “Agreement”) is made between the Regulated Canadian Immigration Consultant named above (the “RCIC”) and the Client, as required by section 4.1 of the Retainer Agreement Regulation of the College of Immigration and Citizenship Consultants${free ? '. Although no fee is charged, it records' : ' before advice is given for a fee. It records'} the purpose, the fee and the date of the consultation.</p>
   ${H(1, 'Purpose and scope of the consultation')}
   <p>This Agreement is for a one-time initial consultation only, specifically for: <b>${e(d.purpose)}</b></p>
@@ -253,7 +256,7 @@ function consultation(d) {
   <p>Any opinion given is based solely on the information the Client provides at the time of the consultation. The RCIC does not guarantee eligibility, approval, processing times or any particular outcome; all decisions are made by government authorities.</p>
   ${H(4, 'Consultation fee')}
   ${free ? `<p>This consultation is provided <b>pro bono, free of charge</b>${pbWhy(d) ? ', ' + pbWhy(d) : ''}. No fee, tax or deposit is payable. Providing the consultation without charge does not lower the standard of professional care, confidentiality or any other duty the RCIC owes the Client.</p>` : `<table><thead><tr><th>Description</th><th class="r">Amount (CAD)</th></tr></thead><tbody><tr><td>Consultation fee</td><td class="r">${money(d.fee)}</td></tr>
-    <tr><td>GST ${d.gst_rate ? `(${e(d.gst_rate)}%)` : ''}</td><td class="r">${d.gst_rate ? money(tax) : 'Not applicable'}</td></tr></tbody>
+    <tr><td>${TX(d)} ${d.gst_rate ? `(${e(d.gst_rate)}%)` : ''}</td><td class="r">${d.gst_rate ? money(tax) : 'Not applicable'}</td></tr></tbody>
     <tfoot><tr><th>Total payable in advance</th><th class="r">${money(total)}</th></tr></tfoot></table>
   <p>Payment method: ${e(d.payment_method)}. The fee is earned once the consultation has taken place. <b>Cancellation and refunds:</b> if the Client cancels at least three (3) hours before the scheduled start, the fee is refunded in full; if the Client cancels less than three hours before the start, or does not attend, the fee is non-refundable, unless otherwise required by law. If the RCIC cancels and the consultation is not rescheduled, the fee will be refunded in full.</p>${payerClause(d)}`}
   ${H(5, 'Confidentiality and privacy')}
@@ -283,19 +286,19 @@ function retainer(d) {
        <p>Professional fees may be charged only under a new written agreement, or an amendment signed by both parties, before any paid work begins.</p>`
     : billing === 'hourly' || billing === 'daily'
     ? `<p>Professional fees are determined by <b>${BILLING[billing].toLowerCase()}</b>. This method will not change for the services in this Agreement.</p>
-       <table><thead><tr><th>Rate</th><th>Anticipated ${per[0]}s</th><th class="r">Estimated professional fees</th><th class="r">GST</th><th class="r">Estimated total</th></tr></thead>
+       <table><thead><tr><th>Rate</th><th>Anticipated ${per[0]}s</th><th class="r">Estimated professional fees</th><th class="r">${TX(d)}</th><th class="r">Estimated total</th></tr></thead>
        <tbody><tr><td>${money(per[1])} per ${per[0]}</td><td>${e(per[2])}</td><td class="r">${money(est)}</td><td class="r">${rate ? money(tax(est)) : 'Not applicable'}</td><td class="r">${money(est + tax(est))}</td></tr></tbody></table>
        <p>Schedule of payments: ${e(d.hourly_schedule)}. Invoices will be provided ${e(d.invoice_frequency || 'monthly')} and will list the services rendered, the dates and the time spent.</p>`
     : `<p>Professional fees are determined by <b>${BILLING[billing].toLowerCase()}</b>. This method will not change for the services in this Agreement; if the Agreement ends early, earned fees are those of the milestones completed. The milestones below are listed in chronological order.</p>
-       <table><thead><tr><th>#</th><th>Milestone${billing === 'flat_dates' ? ' and due date' : ' (fee earned when completed)'}</th><th>What is included</th><th class="r">Professional fee</th><th class="r">GST</th><th class="r">Est. disbursements</th></tr></thead>
+       <table><thead><tr><th>#</th><th>Milestone${billing === 'flat_dates' ? ' and due date' : ' (fee earned when completed)'}</th><th>What is included</th><th class="r">Professional fee</th><th class="r">${TX(d)}</th><th class="r">Est. disbursements</th></tr></thead>
        <tbody>${ms.map((m, i) => `<tr><td>${i + 1}</td><td>${e(m.name)}${billing === 'flat_dates' && m.due ? `<br><small>Due ${longDate(m.due)}</small>` : ''}</td><td>${e(m.included)}</td><td class="r">${money(m.fee)}</td><td class="r">${rate ? money(tax(m.fee)) : 'N/A'}</td><td class="r">${Number(m.disb) ? money(m.disb) : '—'}</td></tr>`).join('')}</tbody>
        <tfoot><tr><th colspan="3">Totals</th><th class="r">${money(msTotal)}</th><th class="r">${rate ? money(tax(msTotal)) : 'N/A'}</th><th class="r">${disbTotal ? money(disbTotal) : '—'}</th></tr>
-       <tr><th colspan="5">Total professional fees including GST</th><th class="r">${money(msTotal + tax(msTotal))}</th></tr></tfoot></table>
+       <tr><th colspan="5">Total professional fees including ${TX(d)}</th><th class="r">${money(msTotal + tax(msTotal))}</th></tr></tfoot></table>
        <p>${billing === 'flat_dates' ? 'Each payment is due on the date shown.' : 'An invoice is issued when each milestone is completed.'} Invoices are payable within ${e(d.payment_days)} days.</p>`;
   const T = isJoint(d) ? 'Joint Retainer Agreement' : 'Retainer Agreement';
   return `${STYLE}<div class="gi-agr">${letterhead(d, T.toUpperCase(), 'Service Agreement for Immigration and Citizenship Services', d.file_number ? `<span>File no. <b>${e(d.file_number)}</b></span>` : '')}
   <div class="glance" data-sec="glance"><h3>Key terms at a glance</h3><dl>${isJoint(d) ? glanceRow('Clients (joint)', clientNames(d)) : ''}${glanceRow('Category and program', d.program ? e(d.program) : todo('category and program'))}${free ? glanceRow('Fee arrangement', '<b>Pro bono — no professional fees</b>') : glanceRow('Billing method', BILLING[billing])
-    + glanceRow(billing === 'hourly' || billing === 'daily' ? 'Estimated professional fees' : 'Total professional fees', `${money(totalFees)} + ${rate ? `GST ${money(tax(totalFees))}` : 'GST not applicable'} = <b>${money(totalFees + tax(totalFees))}</b> CAD`)
+    + glanceRow(billing === 'hourly' || billing === 'daily' ? 'Estimated professional fees' : 'Total professional fees', `${money(totalFees)} + ${rate ? `${TX(d)} ${money(tax(totalFees))}` : NOTAX(d)} = <b>${money(totalFees + tax(totalFees))}</b> CAD`)
     + glanceRow('Retainer held in trust', Number(d.retainer) > 0 ? money(d.retainer) : 'None') + (hasPayer(d) ? glanceRow('Fees paid by', payerWho(d)) : '')}${glanceRow('Language of service', e(d.language))}
     ${glanceRow('Preferred correspondence', e(d.comm_methods))}</dl></div>
   <p class="intro">This Retainer Agreement (the “Agreement”) sets out the exact duties of the Regulated Canadian Immigration Consultant named above (the “RCIC”) and of the Client, so that both parties have clear expectations about what will be provided, how it will be provided and at what cost. It is made in accordance with the College of Immigration and Citizenship Consultants Act, the Code of Professional Conduct and the Retainer Agreement Regulation. The RCIC is a Licensee of the College of Immigration and Citizenship Consultants (the “College”).</p>
@@ -330,7 +333,7 @@ function retainer(d) {
   <p>This Agreement applies only to immigration and citizenship services. If the Client requests additional services, a separate Retainer Agreement or a signed addendum to this Agreement will be required before that work begins.</p>
 
   ${H(7, free ? 'Professional fees (pro bono)' : 'Professional fees and billing method')}${fees}
-  ${free ? '' : `<p>All amounts are in <b>Canadian dollars (CAD)</b>. Applicable taxes: ${rate ? `GST at ${e(rate)}% (${e(d.province)})${d.gst_number ? `, registration no. ${e(d.gst_number)}` : ''}` : '<b>Not applicable</b>'}. Contingency billing (payment only on a successful decision) is not used. All fees are fair and reasonable.</p>
+  ${free ? '' : `<p>All amounts are in <b>Canadian dollars (CAD)</b>. Applicable taxes: ${rate ? `${TX(d)} at ${e(rate)}% (${e(d.tax_place_name || d.province)})${d.gst_number ? `, GST/HST registration no. ${e(d.gst_number)}` : ''}` : `<b>Not applicable</b>${d.tax_place === 'OUT' ? ' (services to a client outside Canada are zero-rated)' : ''}`}. Contingency billing (payment only on a successful decision) is not used. All fees are fair and reasonable.</p>
   <p><b>Retainer held in trust:</b> ${Number(d.retainer) > 0 ? `The Client will deposit ${money(d.retainer)} in advance. These funds will be held in the RCIC's client (trust) account until earned, withdrawn only after an invoice is issued, and maintained in accordance with the College's Client Account Regulation. The Client sends this deposit by Interac e-Transfer to <b>${e(d.trust_email || 'clientfunds@gracefulimmigration.ca')}</b>, which deposits directly into the client (trust) account. ${e(d.retainer_replenish)}` : 'No funds will be held in trust; no advance payment is required.'}</p>
   <p><b>Invoices:</b> each invoice will state the Client's name, the services rendered, the dates they were rendered and the total professional fees payable for them.</p>`}
 
@@ -486,9 +489,9 @@ function taskFees(d, what = 'Task') {
   if (isProBono(d)) return `<p>These services are provided <b>pro bono</b>${pbWhy(d) ? ', ' + pbWhy(d) : ''}. <b>No professional fees</b> are charged, and this does not lower the standard of care, confidentiality or any other duty the RCIC owes the Client.</p>`;
   const rate = Number(d.gst_rate || 0), tax = (v) => Math.round(Number(v || 0) * rate) / 100;
   const ms = (d.milestones || []).filter((m) => m.name), tot = ms.reduce((s, m) => s + Number(m.fee || 0), 0);
-  return `<table><thead><tr><th>#</th><th>${e(what)}</th><th>What is included</th><th class="r">Professional fee</th><th class="r">GST</th></tr></thead>
+  return `<table><thead><tr><th>#</th><th>${e(what)}</th><th>What is included</th><th class="r">Professional fee</th><th class="r">${TX(d)}</th></tr></thead>
     <tbody>${ms.map((m, i) => `<tr><td>${i + 1}</td><td>${e(m.name)}</td><td>${e(m.included)}</td><td class="r">${money(m.fee)}</td><td class="r">${rate ? money(tax(m.fee)) : 'N/A'}</td></tr>`).join('') || `<tr><td colspan="5">${todo('each task and its fee')}</td></tr>`}</tbody>
-    <tfoot><tr><th colspan="3">Total</th><th class="r">${money(tot)}</th><th class="r">${rate ? money(tax(tot)) : 'N/A'}</th></tr><tr><th colspan="4">Total including GST</th><th class="r">${money(tot + tax(tot))}</th></tr></tfoot></table>
+    <tfoot><tr><th colspan="3">Total</th><th class="r">${money(tot)}</th><th class="r">${rate ? money(tax(tot)) : 'N/A'}</th></tr><tr><th colspan="4">Total including ${TX(d)}</th><th class="r">${money(tot + tax(tot))}</th></tr></tfoot></table>
     <p>The fee for each task is earned when that task is completed and invoiced then. Invoices are payable within ${e(d.payment_days || 14)} days by: ${e(d.payment_methods || 'Interac e-Transfer')}. All amounts are in Canadian dollars. Fees are not contingent on the outcome of any application. Disbursements (for example courier or translation) are charged at cost with receipts, only with the Client's approval. Government fees are paid by the Client directly to the government.</p>${payerClause(d)}`;
 }
 const commonTail = (d, n) => `${H(n, 'Confidentiality')}<p>The RCIC keeps confidential all information about the Client, as required by the Code of Professional Conduct, PIPEDA and Alberta's Personal Information Protection Act, unless the Client authorizes disclosure in writing or the law requires it. Files are stored in an encrypted, access-controlled system hosted in Canada.</p>
@@ -558,7 +561,7 @@ function monitoring(d) {
   const T = 'Ongoing Monitoring Plan';
   const rate = Number(d.gst_rate || 0), fee = Number(d.monthly_fee || 0), tax = Math.round(fee * rate) / 100;
   return `${STYLE}<div class="gi-agr">${letterhead(solo(d), T.toUpperCase(), 'Monthly monitoring of an application or file')}
-  <div class="glance" data-sec="glance"><h3>Key terms at a glance</h3><dl>${glanceRow('Starts', longDate(d.start_date))}${glanceRow('Monthly fee', isProBono(d) ? 'No fee — pro bono' : `${money(fee)} + ${rate ? `GST ${money(tax)}` : 'no GST'} = <b>${money(fee + tax)}</b>`)}${glanceRow('Cancellation', `${e(d.cancel_days || 30)} days' written notice`)}${hasPayer(d) ? glanceRow('Fees paid by', payerWho(d)) : ''}</dl></div>
+  <div class="glance" data-sec="glance"><h3>Key terms at a glance</h3><dl>${glanceRow('Starts', longDate(d.start_date))}${glanceRow('Monthly fee', isProBono(d) ? 'No fee — pro bono' : `${money(fee)} + ${rate ? `${TX(d)} ${money(tax)}` : 'no GST/HST'} = <b>${money(fee + tax)}</b>`)}${glanceRow('Cancellation', `${e(d.cancel_days || 30)} days' written notice`)}${hasPayer(d) ? glanceRow('Fees paid by', payerWho(d)) : ''}</dl></div>
   ${H(1, 'What is monitored')}${bullets(d.monitored, `<p>${todo('each application or file monitored, with its number')}</p>`)}
   ${H(2, 'What the RCIC does each month')}${bullets(d.monitor_tasks || 'Check the application status in the IRCC account or with IRCC\nReport the status to the Client in writing\nTell the Client about any request or deadline found, within 2 business days')}
   ${H(3, 'Response times')}<p>The RCIC reports at least ${e(d.report_frequency || 'once a month')} and responds to the Client's questions within ${e(d.response_time || '2 business days')}.</p>
