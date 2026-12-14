@@ -14,7 +14,10 @@ export async function render(el, [id], { setTitle }) {
   const editable = draft && manage;
   const incomeAccts = accs.filter((a) => a.type === 'income' && a.active);
   const defaultIncome = accs.find((a) => a.system_key === 'service_income')?.id;
-  const rate = s.gst_number ? Number(s.gst_rate || 5) : 0;
+  // GST, or HST at the rate of the client's province (set when the charge was approved in Credit)
+  const lineRate = Math.max(0, ...(lines || []).filter((l) => l.taxable).map((l) => Number(l.tax_rate) || 0));
+  const rate = draft ? (s.gst_number ? Number(s.gst_rate || 5) : 0) : lineRate || (s.gst_number ? Number(s.gst_rate || 5) : 0);
+  const taxLabel = rate > 5 ? 'HST' : 'GST';
   const c = inv.contacts || {};
   const payer = inv.bill_to?.name ? inv.bill_to : null;   // someone else pays for the client's services
   const mailTo = payer ? payer.email || '' : c.email;
@@ -61,7 +64,7 @@ export async function render(el, [id], { setTitle }) {
         <tbody id="lines">${(lines.length ? lines : [{}]).map(lineRow).join('')}</tbody></table></div>
         <button class="btn btn-sm" id="addLine" style="margin:10px 0">${icon('plus')} Add line</button>`
       : `<table class="t inv-lines"><thead><tr><th>Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Rate</th><th style="text-align:right">Amount</th></tr></thead><tbody>
-        ${lines.map((l) => `<tr><td>${esc(l.description)}${l.taxable && Number(l.tax_rate) ? ' <small class="inv-muted">· GST</small>' : ''}</td><td style="text-align:right">${num(l.quantity)}</td>
+        ${lines.map((l) => `<tr><td>${esc(l.description)}${l.taxable && Number(l.tax_rate) ? ` <small class="inv-muted">· ${Number(l.tax_rate) > 5 ? 'HST' : 'GST'}</small>` : ''}</td><td style="text-align:right">${num(l.quantity)}</td>
           <td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.amount)}</td></tr>`).join('')}</tbody></table>`}
       <div class="inv-foot">
         <div style="flex:1">${editable ? `<div class="field"><label>Message on invoice</label><textarea class="input" id="notes">${esc(inv.notes || '')}</textarea></div>
@@ -71,7 +74,7 @@ export async function render(el, [id], { setTitle }) {
              <p class="inv-muted" style="margin-top:8px">Pay by Interac e-Transfer to <b>${esc(s.pay_email || s.email)}</b> with the invoice number in the message, or call ${esc(s.phone)}.${payLink ? ` <b>Pay online by card:</b> ${esc(payLink)}` : ''}</p>`}</div>
         <div class="inv-totals">
           <div><span>Subtotal</span><b id="tSub">${money(inv.subtotal)}</b></div>
-          <div><span>GST ${rate || ''}${rate ? '%' : ''}</span><b id="tTax">${money(inv.tax_total)}</b></div>
+          <div><span>${taxLabel} ${rate || ''}${rate ? '%' : ''}</span><b id="tTax">${money(inv.tax_total)}</b></div>
           <div class="grand"><span>Total</span><b id="tTot">${money(inv.total)}</b></div>
           ${!draft ? `<div><span>Amount paid</span><b>${money(inv.amount_paid)}</b></div><div class="grand"><span>Balance due</span><b>${money(inv.status === 'void' ? 0 : inv.balance)}</b></div>` : ''}
         </div>
@@ -87,13 +90,7 @@ export async function render(el, [id], { setTitle }) {
     try { await navigator.clipboard.writeText(payLink); toast('Pay link copied. Paste it into an email or text to the client.'); }
     catch { modal({ title: 'Pay link', body: `<input class="input" value="${esc(payLink)}" readonly onclick="this.select()">`, actions: [{ label: 'Close' }] }); }
   });
-  el.querySelector('#mail')?.addEventListener('click', async (e) => {
-    e.preventDefault();
-    const first = String((payer ? payer.name : c.full_name) || '').split(' ')[0] || 'there';
-    const body = `Hello ${first},\n\nPlease find invoice ${inv.number} for ${money(inv.total)}${payer ? `, for immigration services provided to ${c.full_name}` : ''}, due ${fmtDate(inv.due_date)}. The balance due is ${money(inv.balance)}.\n\n${payLink ? `Pay online by card (secure, through Stripe):\n${payLink}\n\nOr pay` : 'You can pay'} by Interac e-Transfer to ${s.pay_email || s.email} (please put ${inv.number} in the message), or call ${s.phone}.\n\nThank you,\n${s.rcic_name}\n${s.business_name}`;
-    (await import('../crm.js')).composeEmail({ contact: { ...c, email: mailTo }, to: mailTo, subject: `Invoice ${inv.number} from ${s.business_name}`, body });
-    toast('Tip: print the invoice to PDF (Print / PDF) and attach it to the email.');
-  });
+  el.querySelector('#mail')?.addEventListener('click', async (e) => { e.preventDefault(); emailInvoice(id).catch(fail); });
   el.querySelector('#payer')?.addEventListener('click', async () => {
     const v = await payerModal({ current: payer, contactId: inv.contact_id, clientName: c.full_name });
     if (v === undefined) return;
@@ -169,4 +166,26 @@ export async function render(el, [id], { setTitle }) {
     const { error: e } = await db.from('invoices').delete().eq('id', id); if (e) return fail(e);
     toast('Draft deleted'); location.hash = '#/invoices';
   };
+}
+
+/** Opens the email for an invoice (to the client, or to whoever pays for them), ready for the owner to check and send. */
+export async function emailInvoice(id) {
+  const [{ data: inv, error }, s] = await Promise.all([
+    db.from('invoices').select('*, contacts(id, full_name, email, phone, address, city, province, postal_code, location, country)').eq('id', id).single(), orgSettings()]);
+  if (error) throw error;
+  const c = inv.contacts || {}, payer = inv.bill_to?.name ? inv.bill_to : null;
+  const mailTo = payer ? payer.email || '' : c.email;
+  const payLink = inv.pay_token && ['open', 'partial'].includes(inv.status) ? `https://gracefulimmigration.ca/public/pay.html?i=${inv.id}&k=${inv.pay_token}` : '';
+  const first = String((payer ? payer.name : c.full_name) || '').split(' ')[0] || 'there';
+  const { data: lines } = await db.from('invoice_lines').select('description').eq('invoice_id', id).order('position');
+  const what = (lines || []).map((l) => `- ${l.description}`).join('\n');
+  const { data: pays } = await db.from('payment_applications').select('amount, payments(method, voided)').eq('invoice_id', id);
+  const fromTrust = (pays || []).filter((p) => p.payments?.method === 'trust' && !p.payments.voided).reduce((t, p) => t + Number(p.amount), 0);
+  const paid = Number(inv.balance) <= 0;
+  const body = `Hello ${first},\n\nPlease find invoice ${inv.number} for ${money(inv.total)}${payer ? `, for immigration services provided to ${c.full_name}` : ''}${what ? `, for:\n${what}\n` : '.'}\n`
+    + (fromTrust > 0 ? `${money(fromTrust)} has been paid from the funds you deposited in our client (trust) account. ` : '')
+    + (paid ? `Nothing more is due on this invoice.\n\n` : `The balance due is ${money(inv.balance)}, due ${fmtDate(inv.due_date)}.\n\n${payLink ? `Pay online by card (secure, through Stripe):\n${payLink}\n\nOr pay` : 'You can pay'} by Interac e-Transfer to ${s.pay_email || s.email} (please put ${inv.number} in the message), or call ${s.phone}.\n\n`)
+    + `Thank you,\n${s.rcic_name}\n${s.business_name}`;
+  (await import('../crm.js')).composeEmail({ contact: { ...c, email: mailTo }, to: mailTo, subject: `Invoice ${inv.number} from ${s.business_name}`, body });
+  toast('Tip: print the invoice to PDF (Print / PDF) and attach it to the email.');
 }

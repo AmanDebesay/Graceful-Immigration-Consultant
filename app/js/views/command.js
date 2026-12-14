@@ -87,7 +87,7 @@ export async function render(el, _p, ctx) {
   el.querySelector('#ccNew').onclick = () => { const b = document.getElementById('plusNew'); if (b) b.click(); else location.hash = '#/contacts'; };
 
   const ms = monthsBack(9), yr = day().slice(0, 4), mStart = day().slice(0, 8) + '01';
-  const [cases, contacts, dls, pays, invs, agrs, appts, calls, tt, sigs] = await Promise.all([
+  const [cases, contacts, dls, pays, invs, agrs, appts, calls, tt, sigs, bills] = await Promise.all([
     q(crm, db.from('cases').select('id, contact_id, case_number, title, application_type, status, opened_on, decision_on, created_at, contacts(full_name)').order('created_at', { ascending: false }).limit(3000)),
     q(crm, db.from('contacts').select('id, stage, created_at, source').neq('stage', 'closed_lost').limit(5000)),
     q(crm, db.from('deadlines').select('id, contact_id, title, due_on, contacts(full_name)').eq('done', false).lte('due_on', day(30)).order('due_on').limit(200)),
@@ -98,6 +98,7 @@ export async function render(el, _p, ctx) {
     q(crm, db.from('calls').select('id, from_number, caller_name, status, direction, called_back_at, category, occurred_at').eq('direction', 'inbound').in('status', ['missed', 'voicemail']).is('called_back_at', null).gte('occurred_at', new Date(Date.now() - 3 * 864e5).toISOString()).limit(20)),
     fin ? db.rpc('trust_transfers_due').then((r) => r.data).catch(() => null) : null,
     q(can('esign.view') || can('esign.send'), db.from('sign_envelopes').select('id, title, status, sent_at, updated_at, contacts(full_name)').in('status', ['sent', 'declined', 'expired']).gte('updated_at', new Date(Date.now() - 30 * 864e5).toISOString()).order('sent_at').limit(50)),
+    q(can('billing.prepare') || can('finance.manage'), db.from('billing_charges').select('id, status, amount, assigned_to, contacts(full_name)').in('status', ['todo', 'ready']).limit(300)),
   ]);
   if (!el.isConnected) return;
   const late = dls.filter((d) => days(d.due_on) < 0), soon = dls.filter((d) => days(d.due_on) >= 0 && days(d.due_on) <= 3);
@@ -126,6 +127,12 @@ export async function render(el, _p, ctx) {
   if (overdueInv.length) F.push([55, 'g', 'MONEY OWED', `${overdueInv.length} invoice${overdueInv.length > 1 ? 's' : ''} overdue · ${money(overdueInv.reduce((s, i) => s + +i.balance, 0))}`,
     esc(overdueInv.slice(0, 3).map((i) => i.contacts?.full_name || i.number).join(' · ')), '<a class="cc-btn" href="#/invoices">Open invoices</a>']);
   if (earned.length) F.push([50, 'g', 'EARNED FEES', `${earned.length} client${earned.length > 1 ? 's' : ''} with earned fees in trust`, 'Invoice the work, then transfer from trust', '<a class="cc-btn" href="#/trust">Open Trust</a>']);
+  // Work to bill: charges waiting for the owner's approval; work assigned to me to prepare
+  const billReady = bills.filter((b) => b.status === 'ready'), billMine = bills.filter((b) => b.status === 'todo' && b.assigned_to === state.profile.id);
+  if (state.profile.role === 'owner' && billReady.length) F.push([80, 'g', 'BILLING · APPROVE', `${billReady.length} charge${billReady.length > 1 ? 's' : ''} waiting for your approval · ${money(billReady.reduce((s, b) => s + +b.amount, 0))}`,
+    esc(billReady.slice(0, 3).map((b) => b.contacts?.full_name || '').join(' · ')), '<a class="cc-btn" href="#/billing?tab=ready">Review and approve</a>']);
+  if (billMine.length) F.push([58, 'b', 'WORK TO BILL', `${billMine.length} charge${billMine.length > 1 ? 's' : ''} for you to prepare`,
+    esc(billMine.slice(0, 3).map((b) => b.contacts?.full_name || '').join(' · ')), '<a class="cc-btn" href="#/billing?tab=todo">Prepare</a>']);
   const top = F.sort((a, b) => b[0] - a[0]).slice(0, 3);
   el.querySelector('#ccFocus').innerHTML = top.length ? top.map(([, k, tag, t, sub, act], i) => `<div class="cc-f ${k}" style="animation-delay:${i * 70}ms"><span class="cc-tag">${tag}</span><b>${t}</b><p>${sub}</p><div class="a">${act}</div></div>`).join('')
     : `<div class="cc-f ok"><span class="cc-tag">ALL CLEAR</span><b>Nothing urgent today</b><p>No overdue deadlines, money to move or clients waiting. A good day to move files forward.</p><div class="a"><a class="cc-btn l" href="#/today">See today</a></div></div>`;

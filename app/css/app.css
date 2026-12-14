@@ -1564,3 +1564,15 @@ html[data-theme="dark"] body{background:#050E1F}
 .cxm-bar{height:10px;border-radius:99px;background:#F2E9D6;overflow:hidden}.cxm-bar i{display:block;height:100%;background:#12B76A;border-radius:99px}
 .cxm-n{font-size:12.5px;color:#667085;display:flex;align-items:center;gap:6px}.cxm-n svg{width:14px;height:14px}
 @media (max-width:640px){.cx-hero{padding:18px}.cxh-id h2{font-size:24px}.cxh-act{width:100%}.cxh-b{flex:1;justify-content:center}}
+/* Credit (billing the work done, matched to the agreement) */
+.cr-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;background:#FFFEFB;border:1px solid rgba(226,174,69,.55);border-radius:18px;padding:14px}
+.cr-sum>div{background:#F8F4EA;border-radius:14px;padding:11px 12px;display:flex;flex-direction:column;gap:3px;min-width:0}
+.cr-sum span{font-size:12px;color:#667085;font-weight:600}.cr-sum b{font-size:19px;color:#0B2A5C}.cr-sum small{font-size:12px;color:#667085}
+.cr-sum .cr-credit{background:#0B2A5C}.cr-sum .cr-credit span{color:#E2C27A}.cr-sum .cr-credit b{color:#fff}
+.cr-agr{margin-top:12px;padding:14px 16px}
+.cr-h{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;color:#0B2A5C}
+.cr-sub{font-size:12px;color:#667085;margin-top:2px;white-space:normal}
+.cr-act{text-align:right;white-space:nowrap}.cr-act .btn{margin-left:4px}
+.cr-calc{background:#F8F4EA;border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:4px;color:#1C2333}
+.cr-calc>div{display:flex;justify-content:space-between;gap:12px}.cr-calc .grand{border-top:1px solid #E3DCCD;padding-top:6px;font-size:15px;color:#0B2A5C}
+.badge.cr-ok{background:#ECFDF3;color:#067647}.badge.cr-bad{background:#FEF3F2;color:#B42318}
