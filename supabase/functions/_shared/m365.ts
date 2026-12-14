@@ -43,17 +43,55 @@ const addr = (list: string[]) => list.map((a) => ({ emailAddress: { address: a }
 export type Attachment = { name: string; contentType: string; contentBytes: string };
 const fileAtt = (a: Attachment) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.name, contentType: a.contentType, contentBytes: a.contentBytes });
 
+// Our own logo images (gracefulimmigration.ca/public/img/…) are put inside the email as inline pictures, so Outlook and
+// other mail apps show them straight away instead of blocking them behind "Download pictures".
+const IMG_RE = /(<img\b[^>]*?\bsrc=")(https:\/\/(?:www\.)?gracefulimmigration\.ca\/public\/img\/([A-Za-z0-9_-]+\.(png|jpg|jpeg|gif)))(")/gi;
+const imgCache = new Map<string, string>();
+function toB64(bytes: Uint8Array) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+async function inlineImages(html: string, budget: number) {
+  const found = new Map<string, { name: string; ext: string }>();
+  for (const m of html.matchAll(IMG_RE)) found.set(m[2], { name: m[3], ext: m[4].toLowerCase() });
+  const inline: any[] = [];
+  const cids = new Map<string, string>();
+  for (const [url, f] of found) {
+    try {
+      let b64 = imgCache.get(url);
+      if (!b64) {
+        const r = await fetch(url);
+        if (!r.ok) continue;
+        b64 = toB64(new Uint8Array(await r.arrayBuffer()));
+        imgCache.set(url, b64);
+      }
+      if (b64.length > budget) continue;
+      budget -= b64.length;
+      const cid = `gic-${f.name.replace(/\W/g, "-")}`;
+      cids.set(url, cid);
+      inline.push({ "@odata.type": "#microsoft.graph.fileAttachment", name: f.name, contentType: f.ext === "jpg" ? "image/jpeg" : `image/${f.ext}`,
+        contentBytes: b64, contentId: cid, isInline: true });
+    } catch { /* keep the web link for this picture */ }
+  }
+  return { html: html.replace(IMG_RE, (all, a, url, _n, _e, z) => (cids.has(url) ? `${a}cid:${cids.get(url)}${z}` : all)), inline };
+}
+
 export async function graphSendMail(opts: { from: string; to: string[]; cc?: string[]; bcc?: string[]; subject: string; html: string; replyTo?: string; attachments?: Attachment[]; importance?: string }) {
   if (!isCompanyEmail(opts.from)) throw new Error("Email can only be sent from a company mailbox.");
+  // Graph's sendMail takes at most ~4 MB in one request: only inline the logos if there is room.
+  const used = (opts.attachments ?? []).reduce((n, a) => n + (a.contentBytes?.length ?? 0), 0) + opts.html.length;
+  const { html, inline } = await inlineImages(opts.html, Math.max(0, 3_400_000 - used));
+  const atts = [...(opts.attachments ?? []).map(fileAtt), ...inline];
   await graph(`/users/${encodeURIComponent(opts.from)}/sendMail`, {
     method: "POST",
     body: JSON.stringify({
       message: {
-        subject: opts.subject, body: { contentType: "HTML", content: opts.html },
+        subject: opts.subject, body: { contentType: "HTML", content: html },
         toRecipients: addr(opts.to), ccRecipients: addr(opts.cc ?? []), bccRecipients: addr(opts.bcc ?? []),
         ...(opts.replyTo ? { replyTo: addr([opts.replyTo]) } : {}),
         ...(opts.importance === "high" ? { importance: "high" } : {}),
-        ...(opts.attachments?.length ? { attachments: opts.attachments.map(fileAtt) } : {}),
+        ...(atts.length ? { attachments: atts } : {}),
       },
       saveToSentItems: true,
     }),
