@@ -670,7 +670,7 @@ function tile(m, k, chip = false) {
       <details class="vs-more"><summary title="More">${SVG.more}</summary><div>
         <button data-od="${m.id}">${icon('external')} Open in OneDrive</button>
         ${moves.map((x) => `<button data-to="${x}" data-mvid="${m.id}">${icon(SEC[x].ic)} Move to ${SEC[x].t}</button>`).join('')}
-        ${writer() ? `<button class="danger" data-rm="${m.id}">${icon('trash')} Delete</button>` : ''}</div></details></div></div>`;
+        ${writer() || (mine && APPR[m.id]?.st !== 'approved') ? `<button class="danger" data-rm="${m.id}">${icon('trash')} Delete</button>` : ''}</div></details></div></div>`;
 }
 
 const CSS = `<style>

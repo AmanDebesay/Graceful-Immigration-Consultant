@@ -133,6 +133,64 @@ function spark(ups) {
   const pts = v.map((x, i) => `${((i / (v.length - 1)) * 100).toFixed(1)},${(34 - ((x - lo) / span) * 30).toFixed(1)}`).join(' ');
   return `<svg class="pf-spark" viewBox="0 0 100 38" preserveAspectRatio="none" aria-label="Progress over time"><polyline points="0,38 ${pts} 100,38" fill="rgba(226,174,69,.18)" stroke="none"/><polyline points="${pts}" fill="none" stroke="#B8861F" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
 }
+// ── Line chart of the numbers recorded over time (followers, views …): one series, the target as a dashed line,
+// the latest value labelled, and a tooltip on each record. Redrawn whenever a new number is recorded (live).
+const short = (n) => { const a = Math.abs(n); return a >= 1e6 ? `${+(n / 1e6).toFixed(a >= 1e7 ? 0 : 1)}M` : a >= 1e4 ? `${Math.round(n / 1e3)}k` : a >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : `${Math.round(n)}`; };
+const dShort = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
+function lineChart(pts, { target = null, unit = '', h = 150 } = {}) {
+  pts = pts.filter((p) => p.d && Number.isFinite(+p.v)).sort((a, b) => a.d.localeCompare(b.d));
+  if (!pts.length) return '';
+  const W = 340, L = 40, R = 46, T = 14, B = 22, iw = W - L - R, ih = h - T - B;
+  const t = (d) => new Date(d + 'T12:00:00').getTime();
+  const x0 = t(pts[0].d), x1 = t(pts[pts.length - 1].d), xs = (d) => (x1 === x0 ? L + iw / 2 : L + ((t(d) - x0) / (x1 - x0)) * iw);
+  const vals = pts.map((p) => +p.v), vmax = Math.max(...vals), vmin = Math.min(...vals);
+  const showT = target != null && target > 0 && target <= Math.max(vmax, 1) * 1.6;
+  let lo = Math.min(vmin, showT ? target : vmin), hi = Math.max(vmax, showT ? target : vmax);
+  const pad = (hi - lo) * 0.08 || Math.max(1, hi * 0.1); lo = Math.max(0, lo - pad); hi += pad;
+  // round axis numbers (e.g. 0, 2k, 4k)
+  const raw = (hi - lo) / 3, mag = 10 ** Math.floor(Math.log10(raw || 1)), step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => x >= raw) || raw;
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const ticks = []; for (let v = lo; v <= hi + step / 2; v += step) ticks.push(v);
+  const ys = (v) => T + ih - ((v - lo) / (hi - lo)) * ih;
+  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${xs(p.d).toFixed(1)},${ys(+p.v).toFixed(1)}`).join('');
+  const area = pts.length > 1 ? `${path}L${xs(pts[pts.length - 1].d).toFixed(1)},${T + ih}L${xs(pts[0].d).toFixed(1)},${T + ih}Z` : '';
+  const last = pts[pts.length - 1], u = unit ? ' ' + unit : '';
+  const tip = (p, i) => { const prev = i ? +pts[i - 1].v : null, ch = prev == null ? '' : ` (${+p.v - prev >= 0 ? '+' : ''}${num(+p.v - prev)} since ${dShort(pts[i - 1].d)})`;
+    return esc(`${dShort(p.d)} · ${num(+p.v)}${u}${ch}${p.note ? ` — ${p.note}` : ''}`); };
+  return `<div class="pf-chart"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${esc(`${pts.length} record${pts.length > 1 ? 's' : ''}, latest ${num(+last.v)}${u} on ${dShort(last.d)}`)}">
+    ${ticks.map((v) => `<line x1="${L}" x2="${L + iw}" y1="${ys(v).toFixed(1)}" y2="${ys(v).toFixed(1)}" stroke="#EAECF0" stroke-width="1"/><text x="${L - 6}" y="${(ys(v) + 3.5).toFixed(1)}" text-anchor="end" class="pf-ax">${short(v)}</text>`).join('')}
+    ${showT ? `<line x1="${L}" x2="${L + iw}" y1="${ys(target).toFixed(1)}" y2="${ys(target).toFixed(1)}" stroke="#98A2B3" stroke-width="1.2" stroke-dasharray="4 4"/><text x="${L + iw + 4}" y="${(ys(target) + 3.5).toFixed(1)}" class="pf-ax">Target</text>` : ''}
+    ${area ? `<path d="${area}" fill="rgba(184,134,31,.10)"/>` : ''}<path d="${path}" fill="none" stroke="#0B2A5C" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    ${pts.map((p, i) => `<circle cx="${xs(p.d).toFixed(1)}" cy="${ys(+p.v).toFixed(1)}" r="4" fill="#0B2A5C" stroke="#fff" stroke-width="2"/>`).join('')}
+    <text x="${Math.min(xs(last.d) + 7, W - 2).toFixed(1)}" y="${(ys(+last.v) + 4).toFixed(1)}" class="pf-lv" ${xs(last.d) + 7 > L + iw + 4 ? '' : ''}>${short(+last.v)}</text>
+    <text x="${L}" y="${h - 6}" class="pf-ax">${dShort(pts[0].d)}</text>${pts.length > 1 ? `<text x="${L + iw}" y="${h - 6}" text-anchor="end" class="pf-ax">${dShort(last.d)}</text>` : ''}
+    ${pts.map((p, i) => `<circle class="pf-hit" cx="${xs(p.d).toFixed(1)}" cy="${ys(+p.v).toFixed(1)}" r="12" fill="transparent" data-tip="${tip(p, i)}"><title>${tip(p, i)}</title></circle>`).join('')}
+  </svg>${!showT && target ? `<small class="pf-tnote">Target ${num(target)}${u} is above this range</small>` : ''}</div>`;
+}
+const goalChart = (g, ups) => {
+  if (!ups?.length) return '';
+  const pts = ups.map((x) => ({ d: x.recorded_on, v: +x.value, note: x.note }));
+  if (g.baseline != null && g.baseline !== '' && g.period_start && !pts.some((p) => p.d <= g.period_start)) pts.unshift({ d: g.period_start, v: +g.baseline, note: 'Starting number' });
+  return lineChart(pts, { target: g.measure === 'max' ? null : +g.target || null, unit: g.unit || '' });
+};
+// Followers and views across every period, one chart per platform (the numbers recorded are totals, so they join up)
+async function growthSection(box, userId) {
+  const { data: gs } = await db.from('staff_goals').select('id, title, unit, channel, target, status, period_start, period_end').eq('user_id', userId).in('unit', ['followers', 'views']).limit(500);
+  if (!gs?.length) { box.innerHTML = ''; return; }
+  const { data: us } = await db.from('goal_updates').select('goal_id, value, recorded_on, note').in('goal_id', gs.map((g) => g.id)).order('recorded_on').order('created_at');
+  const byG = Object.fromEntries(gs.map((g) => [g.id, g])), grp = {};
+  for (const x of us || []) { const g = byG[x.goal_id]; const k = `${g.channel || ''}|${g.unit}`; (grp[k] ||= { ch: g.channel || '', unit: g.unit, pts: [], target: null }).pts.push({ d: x.recorded_on, v: +x.value, note: x.note }); }
+  for (const g of gs) { const k = `${g.channel || ''}|${g.unit}`; if (grp[k] && g.status !== 'cancelled' && (!grp[k].end || g.period_end > grp[k].end)) { grp[k].end = g.period_end; grp[k].target = +g.target || null; } }
+  // one point per day (the last number recorded that day)
+  for (const k in grp) grp[k].pts = Object.values(Object.fromEntries(grp[k].pts.map((p) => [p.d, p])));
+  const list = Object.values(grp).sort((a, b) => (a.unit === b.unit ? a.ch.localeCompare(b.ch) : a.unit === 'followers' ? -1 : 1));
+  if (!list.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="pf-sec">${icon('trend')}<h3>Followers &amp; views over time</h3><small>every number recorded, all periods · updates by itself when a new number is added</small></div>
+    <div class="pf-growth">${list.map((r) => { const p = r.pts, last = p[p.length - 1], prev = p[p.length - 2], dv = prev ? last.v - prev.v : null;
+      return `<div class="card"><div class="card-b"><div class="pf-gh2"><span class="pf-ch" style="--cc:${CH[r.ch] || '#0B2A5C'}">${esc(r.ch || 'All platforms')}</span><b>${r.unit === 'followers' ? 'Followers' : 'Views'}</b></div>
+        <div class="pf-gnum"><b>${num(last.v)}</b>${dv != null ? `<span class="${dv >= 0 ? 'up' : 'down'}">${dv >= 0 ? '▲ +' : '▼ '}${num(dv)}</span><small>since ${dShort(prev.d)}</small>` : '<small>first record</small>'}</div>
+        ${lineChart(p, { target: r.target, unit: r.unit })}</div></div>`; }).join('')}</div>`;
+}
 const std = (list) => list.filter(([g]) => g.kind !== 'personal');
 const own = (list) => list.filter(([g]) => g.kind === 'personal');
 const staffList = () => state.staff.filter((s) => s.active && /@gracefulimmigration\.ca$/i.test(s.email || ''));
@@ -212,7 +270,7 @@ export async function render(el) {
       <div class="pf-num"><b>${num(c.val)}</b><span>/ ${g.measure === 'max' ? 'at most ' : ''}${num(c.goalTotal)}${u}</span><span style="margin-left:auto;font-weight:700;color:#0B2A5C;font-size:15px">${Math.round(c.pct * 100)}%</span></div>
       ${bar(g, c, true)}
       <div class="pf-facts">${facts}</div>
-      ${spark(ups)}
+      ${goalChart(g, ups)}
       ${g.description ? `<div style="font-size:12.5px;color:#475467;white-space:pre-wrap">${esc(g.description)}</div>` : ''}
       <div class="pf-gf"><button class="btn btn-sm dc-btn" data-dc title="Comments & questions">${icon('chat')}</button>${manual ? '' : `<span class="pf-auto">${icon('sparkle')} Counts itself · ${esc(SRC_SHORT[g.source])}</span>`}<div class="grow" style="flex:1"></div>
         ${manual && (mine || boss) && g.status !== 'cancelled' ? `<button class="btn btn-sm btn-gold" data-up>${icon('trend')} Update progress</button>` : ''}
@@ -245,12 +303,14 @@ export async function render(el) {
         <p>${esc(p.job_title || ROLE_LABEL[p.role] || '')} · ${esc(P[per][0])}${per !== 'all' ? ` (${range(P[per][1], P[per][2])})` : ''}</p></div>
         ${boss && rows.length ? `<button class="btn btn-sm" id="copy">${icon('history')} Copy to next period</button>` : ''}${ring(sc, 78)}</div></div>
       ${tiles(S, self ? 'My score' : 'Score')}
+      <div id="growth"></div>
       <div class="pf-sec">${icon('award')}<h3>Standard goals</h3><small>what ${self ? 'is expected of you' : 'you expect'}, set by the owner · this is the score</small></div>
       ${S.length ? `<div class="pf-goals">${S.map(goalCard).join('')}</div>`
         : `<div class="card"><div class="empty">${icon('award')}<div>${boss ? 'No standard goals for this period yet. Set the first one: for example “TikTok: 10,000 followers this month”.' : 'No standard goals have been set for you in this period yet.'}</div>${boss ? `<button class="btn btn-gold" id="first">${icon('plus')} New goal</button>` : ''}</div></div>`}
       <div class="pf-sec">${icon('sparkle')}<h3>Personal goals</h3><small>set by ${self ? 'you' : esc((p.full_name || '').split(' ')[0] || 'them')}${O.length ? ` · ${score(O) ?? 0}% overall` : ''}</small>${self ? `<div class="grow" style="flex:1"></div><button class="btn btn-sm btn-gold" id="addOwn">${icon('plus')} Add my own goal</button>` : ''}</div>
       ${O.length ? `<div class="pf-goals">${O.map(goalCard).join('')}</div>`
         : `<div class="card"><div class="empty">${icon('sparkle')}<div>${self ? 'Set your own goals too: for example “Learn CapCut transitions” or “Post 2 extra shorts a week”. You update them yourself, and the owner can see them.' : 'No personal goals yet.'}</div></div></div>`}`;
+    growthSection(body.querySelector('#growth'), p.id).catch((e) => console.warn('growth', e));
     body.querySelector('#first')?.addEventListener('click', () => editGoal({ user_id: who, kind: 'standard' }, load));
     body.querySelector('#addOwn')?.addEventListener('click', () => editGoal({ user_id: me.id, kind: 'personal' }, load));
     body.querySelector('#copy')?.addEventListener('click', () => copyNext(rows.filter(([g]) => g.status !== 'cancelled').map(([g, c]) => [g, c]), load));
@@ -334,6 +394,12 @@ export async function render(el) {
   const onHash = () => setTimeout(() => { if (!el.isConnected) stop(); }, 0);
   window.addEventListener('hashchange', onHash);
 
+  // Chart tooltips: hover (or tap) a point
+  const tipEl = document.createElement('div'); tipEl.className = 'pf-tip'; tipEl.hidden = true; el.appendChild(tipEl);
+  const showTip = (e) => { const c = e.target.closest?.('.pf-hit'); if (!c) { tipEl.hidden = true; return; }
+    tipEl.textContent = c.dataset.tip; tipEl.hidden = false; const r = c.getBoundingClientRect();
+    tipEl.style.left = `${Math.min(innerWidth - tipEl.offsetWidth - 8, Math.max(8, r.left + r.width / 2 - tipEl.offsetWidth / 2))}px`; tipEl.style.top = `${r.top - tipEl.offsetHeight - 6}px`; };
+  el.addEventListener('mouseover', showTip); el.addEventListener('click', showTip); el.addEventListener('mouseleave', () => (tipEl.hidden = true));
   sync(); load();
 }
 

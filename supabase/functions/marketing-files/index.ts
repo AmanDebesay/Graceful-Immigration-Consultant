@@ -6,7 +6,8 @@
 //   move            → move a file to another section (and its OneDrive sub-folder)
 //   thumbs          → preview pictures (and video length) for the script's files
 //   open            → short-lived download link + OneDrive link
-//   delete          → move to the OneDrive recycle bin and remove from the script (writers only)
+//   delete          → move to the OneDrive recycle bin and remove from the script (writers; or the person who uploaded it,
+//                     unless it is in a version the owner approved)
 //   save_pdf        → save the script PDF (made in the browser) into the folder, replacing the previous copy
 // Writers (marketing.approve: owner, RCIC) can do everything; the marketing role can upload and open files of published scripts.
 import { adminClient, callerProfile, corsHeaders, hasPerm, json } from "../_shared/common.ts";
@@ -177,9 +178,13 @@ Deno.serve(async (req) => {
         return json(req, out);
       }
       case "delete": {
-        if (!writer) return json(req, { error: "Only the owner can delete files." }, 403);
-        const { data: m } = await admin.from("video_script_media").select("id, drive_item_id").eq("id", String(body.id ?? "")).maybeSingle();
+        const { data: m } = await admin.from("video_script_media").select("id, drive_item_id, uploaded_by, script_id").eq("id", String(body.id ?? "")).maybeSingle();
         if (!m) return json(req, { error: "File not found." }, 404);
+        if (!writer) {
+          if (m.uploaded_by !== caller.id) return json(req, { error: "You can delete only the files you uploaded." }, 403);
+          const { data: ok } = await admin.from("video_script_versions").select("id").eq("script_id", m.script_id).eq("decision", "approved").contains("media_ids", [m.id]).limit(1);
+          if (ok?.length) return json(req, { error: "This file is in a version the owner approved. Ask the owner to delete it." }, 403);
+        }
         const { user } = await driveConfig(admin);
         await deleteItem(user, m.drive_item_id);
         await admin.from("video_script_media").delete().eq("id", m.id);
