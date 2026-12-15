@@ -1,7 +1,7 @@
 // Command centre (the home page): the three things that matter most today ("Focus now"), the practice's headline numbers
 // with their trend, where every client is (lead → decision), today's schedule, the files most at risk, and shortcuts.
 // Everything is read live from the same tables as the rest of the dashboard; what a person may not see is left out.
-import { db, state, can, esc, icon, fmtDate } from '../core.js';
+import { db, state, can, esc, icon, fmtDate, toast, fail } from '../core.js';
 
 const CSS = `<style id="ccCss">
 .cc{display:flex;flex-direction:column;gap:20px;color:#1C2333}
@@ -11,6 +11,7 @@ const CSS = `<style id="ccCss">
 .cc-top .hi h1{margin:0;font-family:var(--serif);font-size:32px;color:#fff}
 .cc-search{flex:1 1 320px;max-width:460px;display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #E4D7BC;border-radius:14px;padding:0 14px;min-height:48px;cursor:text;color:#667085;font-size:14px;box-shadow:0 6px 18px -10px rgba(10,31,68,.35)}
 .cc-search svg{width:18px;height:18px;color:#8A6D2F}.cc-search kbd{margin-left:auto;font:11px var(--sans);border:1px solid #E4D7BC;border-radius:6px;padding:2px 6px}
+.cc-new.xl{background:#fff;border:1px solid #E4D7BC}.cc-new:disabled{opacity:.7;cursor:wait}
 .cc-new{min-height:48px;padding:0 20px;border-radius:14px;border:0;background:#D6A23A;color:#0A1F44;font-weight:700;font-size:14px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}.cc-new svg{width:16px;height:16px}
 .cc-focus{background:linear-gradient(135deg,#0A1F44 0%,#16336B 100%);border:1px solid rgba(242,196,98,.45);border-radius:24px;padding:22px;display:flex;flex-direction:column;gap:16px;box-shadow:0 20px 40px -22px rgba(10,31,68,.7)}
 .cc-focus .h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}.cc-focus h2{margin:0;color:#fff;font-family:var(--serif);font-size:22px}.cc-focus .h span{color:#C9D3E6;font-size:13.5px}
@@ -71,6 +72,7 @@ export async function render(el, _p, ctx) {
     <div class="cc-top"><div class="hi"><span>${new Date().toLocaleDateString('en-CA', { timeZone: TZ, weekday: 'long', month: 'long', day: 'numeric' })}</span>
       <h1>Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, ${esc((p.full_name || '').split(' ')[0] || 'there')}</h1></div>
       <button type="button" class="cc-search" id="ccFind">${icon('search')} Search a client, file or UCI…<kbd>Ctrl K</kbd></button>
+      ${owner ? `<button type="button" class="cc-new xl" id="ccXl" title="Download every client, file, billing line, trust line, key date, document and activity as the Client Tracker workbook">${icon('file')} Export to Excel</button>` : ''}
       <button type="button" class="cc-new" id="ccNew">${icon('plus')} New</button></div>
     <section class="cc-focus" aria-label="Focus now"><div class="h"><h2>Focus now</h2><span>The things that matter most today. Everything else can wait.</span></div>
       <div class="cc-fg" id="ccFocus"><div class="cc-f"><p>Looking at your day…</p></div></div></section>
@@ -84,6 +86,14 @@ export async function render(el, _p, ctx) {
       <a class="cc-chip" href="#/overview">${icon('bars')} Practice overview and charts</a></section>
   </div>`;
   el.querySelector('#ccFind').onclick = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+  const xl = el.querySelector('#ccXl');
+  if (xl) xl.onclick = async () => {
+    const label = xl.innerHTML; xl.disabled = true;
+    try {
+      const r = await (await import('../tracker-export.js')).exportTracker((t) => { xl.innerHTML = `${icon('clock')} ${esc(t)}`; });
+      toast(`Downloaded ${r.name}: ${r.counts.clients} clients, ${r.counts.files} files, ${r.counts.billing} billing lines.${r.warn.length ? ' ' + r.warn.join(' ') : ''}`);
+    } catch (e) { fail(e); } finally { xl.disabled = false; xl.innerHTML = label; }
+  };
   el.querySelector('#ccNew').onclick = () => { const b = document.getElementById('plusNew'); if (b) b.click(); else location.hash = '#/contacts'; };
 
   const ms = monthsBack(9), yr = day().slice(0, 4), mStart = day().slice(0, 8) + '01';
