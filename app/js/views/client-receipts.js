@@ -72,6 +72,12 @@ async function list(el) {
         toast(r.added ? `${r.added} new e-Transfer${r.added > 1 ? 's' : ''} found` : 'No new e-Transfers');
         etransfers(bad.length ? `Couldn't read ${bad.map(([k, v]) => `${k} (${v})`).join(', ')}` : '');
         if (r.added) window.dispatchEvent(new Event('refresh-counts'));
+        // Every Interac email that was read but not listed, with the reason, so you can see nothing was missed
+        if (r.skipped?.length) modal({ title: `${r.skipped.length} Interac email${r.skipped.length > 1 ? 's' : ''} not listed`, wide: true,
+          body: `<p style="margin-bottom:10px;font-size:13.5px">These came from Interac in the last 60 days but are not money received, so they are not on the list. If one of them <b>is</b> a payment, record it with <b>Issue a receipt</b> and tell us, so the check can learn that email.</p>
+            <div class="table-wrap"><table class="t"><thead><tr><th>Received</th><th>Subject</th><th>Why not listed</th><th>Mailbox</th></tr></thead><tbody>
+            ${r.skipped.map((s) => `<tr><td style="white-space:nowrap">${fmtDate(s.received)}</td><td>${esc(s.subject)}</td><td>${esc(s.reason)}</td><td><small>${esc(s.mailbox)}</small></td></tr>`).join('')}</tbody></table></div>`,
+          actions: [{ label: 'Close', cls: 'btn-primary' }] });
       } catch (err) { fail(err); b.disabled = false; b.innerHTML = `${icon('history')} Check email now`; }
     };
     box.querySelectorAll('[data-et]').forEach((b) => (b.onclick = () => issueReceipt(rows.find((r) => r.id === b.dataset.et)).catch(fail)));

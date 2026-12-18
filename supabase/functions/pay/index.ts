@@ -2,7 +2,7 @@
 // card numbers never reach this site. Payments are confirmed by asking Stripe directly (no webhook secret needed).
 // Public (pay link):  info {i,k} · checkout {i,k} · confirm {i,k,session} · find {number,email} -> {i,k} ("Pay an invoice" page)
 // Staff (signed in):  sync — records any paid Stripe sessions from the last 7 days that were not recorded yet.
-import { adminClient, callerProfile, corsHeaders, hasPerm, json, rateLimit } from "../_shared/common.ts";
+import { adminClient, callerProfile, corsHeaders, hasPerm, json, notifyStaff, rateLimit } from "../_shared/common.ts";
 
 const SITE = "https://gracefulimmigration.ca";
 const KEY = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
@@ -34,12 +34,19 @@ Deno.serve(async (req) => {
       const pi = await stripe(`payment_intents/${session.payment_intent}?expand[]=latest_charge.balance_transaction`);
       fee = (pi.latest_charge?.balance_transaction?.fee ?? 0) / 100;
     } catch { /* fee unknown: record the payment anyway */ }
+    const { data: before } = await admin.from("stripe_payments").select("session_id").eq("session_id", session.id).maybeSingle();
     const { error } = await admin.rpc("stripe_record_payment", {
       p_session: session.id, p_invoice: session.metadata.invoice_id, p_amount: session.amount_total / 100, p_fee: fee,
       p_date: new Date(session.created * 1000).toLocaleDateString("en-CA", { timeZone: "America/Edmonton" }),
       p_reference: `Stripe ${String(session.payment_intent || session.id)}`,
     });
     if (error) throw new Error(error.message);
+    if (!before) {   // first time this payment is recorded: tell the office right away (bell + phone)
+      const { data: inv } = await admin.from("invoices").select("number, contacts(full_name)").eq("id", session.metadata.invoice_id).maybeSingle();
+      const who = (inv as any)?.contacts?.full_name ?? "A client";
+      await notifyStaff(admin, "finance.view", "invoice", `Card payment: ${who}`,
+        `$${(session.amount_total / 100).toFixed(2)} paid online${inv?.number ? ` for ${inv.number}` : ""}`, "#/client-receipts");
+    }
     return true;
   }
 

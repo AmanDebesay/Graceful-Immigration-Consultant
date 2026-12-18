@@ -1,5 +1,5 @@
 import { db, state, can, canDraftAgreements, esc, icon, fmtDate, fmtDateTime, staffName, priorityBadge, today, callFn, modal, fail } from '../core.js';
-import { money, invoiceBadge, newInvoice } from '../fin.js';
+import { money, invoiceBadge, markHeld, newInvoice } from '../fin.js';
 import { caseBadge, editCase, CASE_STATUS } from '../crm.js';
 
 export async function render(el, [id], { setTitle }) {
@@ -13,6 +13,7 @@ export async function render(el, [id], { setTitle }) {
     can('audit.view') ? db.from('audit_log').select('*').eq('entity', 'case').eq('entity_id', id).order('created_at', { ascending: false }) : { data: [] },
     db.from('case_checklists').select('id, name, stage, assigned_to, case_checklist_items(stage, status, required)').eq('case_id', id).order('created_at'),
   ]);
+  await markHeld(invs || []);
   const flow = ['open', 'in_progress', 'submitted', 'decision_pending'];
   const end = ['approved', 'refused', 'withdrawn', 'closed'].includes(c.status) ? c.status : 'approved';
   const steps = [...flow, end];

@@ -1,5 +1,5 @@
 import { db, esc, icon, fmtDate, can, rpc, confirmBox, toast, fail, today } from '../core.js';
-import { money, invoiceBadge, METHOD_LABEL, newInvoice, receivePayment, downloadCsv } from '../fin.js';
+import { money, invoiceBadge, markHeld, METHOD_LABEL, newInvoice, receivePayment, downloadCsv } from '../fin.js';
 
 // Card payments made online: record any that came back while nobody had the pay page open (quietly, at most every 2 minutes).
 let lastSync = 0;
@@ -46,9 +46,9 @@ export async function render(el) {
       return;
     }
     const { data } = await db.from('invoices').select('*, contacts(full_name, email)').order('issue_date', { ascending: false }).order('number', { ascending: false }).limit(1000);
-    const all = data || [];
+    const all = await markHeld(data || []);
     const td = today();
-    const isOver = (i) => ['open', 'partial'].includes(i.status) && i.due_date < td;
+    const isOver = (i) => ['open', 'partial'].includes(i.status) && i.due_date < td && !i._held;   // paid by card, waiting in trust: not overdue
     const sum = (arr, k) => arr.reduce((s, i) => s + Number(i[k] || 0), 0);
     const open = all.filter((i) => ['open', 'partial'].includes(i.status)), over = open.filter(isOver);
     const paid30 = all.filter((i) => i.status === 'paid' && i.updated_at && Date.now() - new Date(i.updated_at) < 30 * 86400000);

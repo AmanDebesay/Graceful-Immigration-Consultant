@@ -7,7 +7,7 @@
 //            cancels an unpaid booking from the private link in their email (the payment deadline does not move)
 //          | confirm { session } - after payment: records the paid invoice (only once)
 //          | expire - run every 5 minutes: reminders, and releases unpaid holds past their deadline.
-import { adminClient, callerProfile, corsHeaders, escapeHtml, hasPerm, json, rateLimit, sendEmail, sha256 } from "../_shared/common.ts";
+import { adminClient, callerProfile, corsHeaders, escapeHtml, hasPerm, json, notifyStaff, rateLimit, sendEmail, sha256 } from "../_shared/common.ts";
 import { bookings, graph, graphDeleteEvent, HUB, notifyTeams } from "../_shared/m365.ts";
 
 const TZ = "America/Edmonton";
@@ -330,6 +330,8 @@ Deno.serve(async (req) => {
         location: "Microsoft Teams", meeting_link: joinUrl,
         notes: `Booked on the website.${payBy ? " Payment: awaiting card payment (due " + fmtAB(payBy, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ")." : ""}\nEmail: ${email}${phone ? `\nPhone: ${phone}` : ""}${notes ? `\n\n${notes}` : ""}`, created_by: null,
       }).select("id").single();
+      // Bell + phone first (arrives in seconds); the Teams post can lag behind.
+      await notifyStaff(admin, "crm.view", "meeting", `New booking: ${name}`, `${service.name} · ${label} (Alberta time)${payBy ? " · waiting for card payment (2 hours)" : ""}`, "#/web-bookings");
       await notifyTeams(admin, `📅 New website booking: ${service.name}${payBy ? " (awaiting payment)" : ""}`, `${name} · ${email}${phone ? " · " + phone : ""}\n\n${label} (Alberta time)${payBy ? "\nTo be paid within 2 hours, or it is cancelled automatically." : ""}`, HUB, false, "client");
       return { start: new Date(start).toISOString(), end: new Date(end).toISOString(), service: service.name, joinUrl, eventId: (appt?.id ?? null) as string | null, appointmentId: (row?.id ?? null) as string | null };
     };
@@ -400,6 +402,8 @@ Deno.serve(async (req) => {
           `<p>Hello ${escapeHtml(d.name)},</p><p>Thank you, we received your payment of <b>${paidAmt}</b>. Your earlier time had already been released because the payment came after the deadline.</p>
           <p>Our office will contact you shortly to book a new time or refund you in full. Questions? Reply to this email or call (403) 915-4230.</p>`,
           { title: "Payment received", sub: "We will contact you to confirm a time", pre: "We received your payment and will contact you shortly." }));
+        await notifyStaff(admin, "finance.view", "invoice", late ? `Paid after the time was released: ${d.name}` : `Booking paid: ${d.name}`,
+          `${paidAmt} by card · ${service.name}, ${fmtAB(d.start, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}${late ? " · rebook or refund in Stripe" : " · held in trust until the consultation"}`, "#/client-receipts");
         await notifyTeams(admin, late ? "⚠️ Paid after the booking was released" : `💳 Booking paid: ${service.name}`,
           `${d.name} · ${d.email}\n${fmtAB(d.start)} (Alberta time)\n${cad((Number(d.net ?? 0) + Number(d.gst ?? 0)))} paid by card${late ? "\nThe time was already released. Please rebook the client or refund them in Stripe." : ""}\nThe receipt is ready and waiting for your OK in Client Receipts.`, `${HUB}#/client-receipts`, late, "client");
       }

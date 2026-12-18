@@ -12,9 +12,20 @@ export const monthLabel = (m) => new Date(m + '-01T00:00:00').toLocaleDateString
 
 const INV_STATUS = { draft: ['Draft', ''], open: ['Open', 'b-blue'], partial: ['Partially paid', 'b-gold'], paid: ['Paid', 'b-GREEN'], void: ['Void', ''] };
 export function invoiceBadge(inv) {
+  if ((inv.status === 'open' || inv.status === 'partial') && inv._held) return `<span class="badge b-gold" title="Paid by card when booking. The money is held in the client's trust account until the consultation is held, then moved to pay this invoice.">Paid by card · in trust</span>`;
   if ((inv.status === 'open' || inv.status === 'partial') && inv.due_date < today()) return '<span class="badge b-RED">Overdue</span>';
   const [l, c] = INV_STATUS[inv.status] || [inv.status, ''];
   return `<span class="badge ${c}">${l}</span>`;
+}
+/** Marks open invoices that were paid by card at booking but whose money still waits in trust (inv._held = amount).
+ *  Those are not unpaid: the fee moves from trust to the invoice after the consultation. Returns the same list. */
+export async function markHeld(list) {
+  const open = (list || []).filter((i) => i && i.id && (i.status === 'open' || i.status === 'partial'));
+  if (!open.length) return list;
+  const { data } = await db.from('stripe_payments').select('invoice_id, amount').in('invoice_id', open.map((i) => i.id)).not('trust_id', 'is', null).is('payment_id', null);
+  const held = new Map((data || []).map((s) => [s.invoice_id, Number(s.amount)]));
+  for (const i of open) if (held.has(i.id)) i._held = held.get(i.id);
+  return list;
 }
 export const METHODS = [['etransfer', 'Interac e-Transfer'], ['cash', 'Cash'], ['cheque', 'Cheque'], ['card', 'Credit / debit card'], ['bank', 'Bank deposit'], ['other', 'Other']];
 export const METHOD_LABEL = Object.fromEntries([...METHODS, ['trust', 'Transfer from trust']]);

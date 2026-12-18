@@ -1,6 +1,6 @@
 import { db, state, can, canDraftAgreements, esc, icon, STAGES, triageBadge, priorityBadge, staffName, staffOptions, fmtDate, fmtDateTime, timeAgo,
   modal, confirmBox, toast, fail, today, SERVICE_LABEL, initials, rpc, callFn, clientAvatar } from '../core.js';
-import { money, invoiceBadge, newInvoice, receivePayment, trustTxn } from '../fin.js';
+import { money, invoiceBadge, markHeld, newInvoice, receivePayment, trustTxn } from '../fin.js';
 import { logActivity, editDeal, editCase, dealBadge, caseBadge, ACT_LABEL, ACT_ICON, composeEmail } from '../crm.js';
 
 // The client page opens on the file's stage cards; clicking a card opens the full page for that stage (kept while you
@@ -621,6 +621,7 @@ export async function render(el, [id], { setTitle }) {
     const [{ data: iv0 }, { data: tr0 }] = await Promise.all([
       db.from('invoices').select('*').eq('contact_id', id).order('issue_date', { ascending: false }),
       db.from('trust_transactions').select('*').eq('contact_id', id).order('txn_date', { ascending: false })]);
+    await markHeld(iv0 || []);
     const iv = (iv0 || []).filter((i) => inStageM('invoice', i, i.issue_date)), tr = (tr0 || []).filter((t) => inStageM('trust', t, t.txn_date));
     const mg = can('finance.manage');
     // totals for the stage shown (or the whole file)

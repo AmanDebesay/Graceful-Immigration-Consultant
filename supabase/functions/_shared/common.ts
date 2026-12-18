@@ -60,6 +60,22 @@ export async function hasPerm(admin: SupabaseClient, role: string, perm: string)
   return !!data;
 }
 
+/** A dashboard notification (bell + phone push, within seconds) for the owner and active staff whose role has `perm`.
+ *  kind decides what passes "important only" on phones: 'meeting' (bookings) and 'invoice' (money) do. Never throws. */
+export async function notifyStaff(admin: SupabaseClient, perm: string, kind: string, title: string, body: string, link: string): Promise<number> {
+  try {
+    const { data: roles } = await admin.from("role_permissions").select("role").eq("permission", perm);
+    const allowed = new Set(["owner", ...((roles ?? []) as { role: string }[]).map((r) => r.role)]);
+    const { data: people } = await admin.from("profiles").select("id, role").eq("active", true).neq("role", "client");
+    const rows = ((people ?? []) as { id: string; role: string }[]).filter((p) => allowed.has(p.role))
+      .map((p) => ({ user_id: p.id, kind, title: title.slice(0, 200), body: body.slice(0, 1000), link }));
+    if (!rows.length) return 0;
+    const { error } = await admin.from("user_notifications").insert(rows);
+    if (error) { console.error("notifyStaff", error.message); return 0; }
+    return rows.length;
+  } catch (e) { console.error("notifyStaff", e); return 0; }
+}
+
 export async function sha256(text: string): Promise<string> {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");

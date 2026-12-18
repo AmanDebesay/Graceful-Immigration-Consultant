@@ -1,5 +1,5 @@
 import { db, state, can, esc, icon, fmtDate, rpc, toast, fail, confirmBox, modal } from '../core.js';
-import { money, num, invoiceBadge, accounts, itemsList, contactsList, contactOptions, orgSettings, receivePayment, METHOD_LABEL, clearFinCache, payerModal, outsideCanada, ZERO_RATED_NOTE } from '../fin.js';
+import { money, num, invoiceBadge, markHeld, accounts, itemsList, contactsList, contactOptions, orgSettings, receivePayment, METHOD_LABEL, clearFinCache, payerModal, outsideCanada, ZERO_RATED_NOTE } from '../fin.js';
 
 export async function render(el, [id], { setTitle }) {
   const [{ data: inv, error }, accs, items, contacts, s] = await Promise.all([
@@ -7,6 +7,7 @@ export async function render(el, [id], { setTitle }) {
     accounts(), itemsList(), contactsList(), orgSettings(),
   ]);
   if (error) { el.innerHTML = '<div class="alert err">Invoice not found.</div>'; return; }
+  await markHeld([inv]);
   const { data: lines } = await db.from('invoice_lines').select('*').eq('invoice_id', id).order('position');
   const { data: pays } = await db.from('payment_applications').select('amount, payments(id, number, payment_date, method, voided)').eq('invoice_id', id);
   setTitle(`Invoice ${inv.number}`);

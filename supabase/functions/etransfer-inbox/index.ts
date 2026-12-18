@@ -5,7 +5,7 @@
 // the notice arrived in says nothing: notices for both accounts may be delivered to the same mailbox. It suggests the client (invoice number in the message, or the sender's name) and
 // marks it done by itself when a receipt for the same amount already exists. Nothing is posted to the books here.
 // Called every 15 minutes by cron (x-alert-secret) and by finance staff from Client Receipts ("Check now").
-import { adminClient, callerProfile, corsHeaders, hasPerm, isCompanyEmail, json } from "../_shared/common.ts";
+import { adminClient, callerProfile, corsHeaders, hasPerm, isCompanyEmail, json, notifyStaff } from "../_shared/common.ts";
 import { graph, graphConfigured } from "../_shared/m365.ts";
 
 const htmlToText = (h: string) => h.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<script[\s\S]*?<\/script>/gi, "")
@@ -61,6 +61,10 @@ Deno.serve(async (req) => {
   const since = Date.now() - 60 * 86400_000;   // look back 60 days
   const errors: Record<string, string> = {};
   let added = 0, matched = 0, read = 0;
+  // Interac emails that were read but not listed, with the reason, so a missed payment is never silent.
+  const skipped: { received: string; subject: string; reason: string; mailbox: string }[] = [];
+  const skip = (m: any, box: string, reason: string) => skipped.push({ received: String(m.receivedDateTime ?? ""), subject: String(m.subject ?? "").slice(0, 120), reason, mailbox: box });
+  const fresh: { sender: string | null; amount: number; account: string | null }[] = [];
 
   for (const box of boxes) {
     let list: any[] = [];
@@ -85,9 +89,9 @@ Deno.serve(async (req) => {
       const raw = String(m.body?.content ?? "");
       const text = m.body?.contentType === "html" ? htmlToText(raw) : raw;
       // Only money received (not "you sent", "request", "cancelled" or "declined" notices).
-      if (/(you sent|request|cancel|declin|expired|reminder|demande|annul)/i.test(subject) && !/received|sent you|deposited|d[ée]pos[ée]|re[çc]u/i.test(subject)) continue;
+      if (/(you sent|request|cancel|declin|expired|reminder|demande|annul)/i.test(subject) && !/received|sent you|deposited|d[ée]pos[ée]|re[çc]u/i.test(subject)) { skip(m, box, "Not money received (sent, request, cancelled or reminder notice)"); continue; }
       const p = parseInterac(subject, text);
-      if (!p.amount) continue;
+      if (!p.amount) { skip(m, box, "No dollar amount found in the email"); continue; }
       const to = ((m.toRecipients ?? []) as any[]).map((r) => String(r.emailAddress?.address ?? "").toLowerCase());
       const lower = `${text}`.toLowerCase();
       // The address the money was sent to: named in the email body ("deposited … at clientfunds@…"), else the recipient.
@@ -97,7 +101,7 @@ Deno.serve(async (req) => {
       const account = byDigits ?? (sentTo === trAddr ? "trust" : sentTo === opAddr ? "operating" : null);
       if (p.reference) {
         const { data: dup } = await admin.from("etransfers").select("id").eq("reference", p.reference).maybeSingle();
-        if (dup) continue;   // the same e-Transfer seen in another mailbox
+        if (dup) { skip(m, box, `Already listed (same reference ${p.reference}, from another mailbox)`); continue; }
       }
 
       // Suggest the client: an invoice number in the message, else the sender's name.
@@ -139,9 +143,13 @@ Deno.serve(async (req) => {
         note: auto ? "Matched to a receipt already recorded." : self ? "From your own business (a transfer between your accounts)." : null,
       });
       if (error) { if (!/duplicate/i.test(error.message)) errors[box] = error.message.slice(0, 200); continue; }
-      if (auto) matched++; else if (!self) added++;
+      if (auto) matched++; else if (!self) { added++; fresh.push({ sender: p.sender, amount: p.amount, account }); }
     }
   }
   await admin.from("integration_settings").update({ etransfer_checked_at: new Date().toISOString(), etransfer_errors: Object.keys(errors).length ? errors : null }).eq("id", 1);
-  return json(req, { mailboxes: boxes, read, added, matched, errors });
+  // A new e-Transfer waiting for a receipt: bell + phone for the owner and finance staff, within seconds of being found.
+  for (const f of fresh) await notifyStaff(admin, "finance.view", "invoice", `e-Transfer received: ${f.sender || "unknown sender"}`,
+    `$${f.amount.toFixed(2)} into ${f.account === "trust" ? "client trust" : f.account === "operating" ? "operating" : "an account to choose"} · issue the receipt in Client Receipts`, "#/client-receipts");
+  skipped.sort((a, b) => b.received.localeCompare(a.received));
+  return json(req, { mailboxes: boxes, read, added, matched, errors, skipped: skipped.slice(0, 60) });
 });
