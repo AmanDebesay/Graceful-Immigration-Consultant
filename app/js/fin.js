@@ -15,6 +15,10 @@ export function invoiceBadge(inv) {
   if ((inv.status === 'open' || inv.status === 'partial') && inv._held) return `<span class="badge b-gold" title="Paid by card when booking. The money is held in the client's trust account until the consultation is held, then moved to pay this invoice.">Paid by card · in trust</span>`;
   if ((inv.status === 'open' || inv.status === 'partial') && inv.due_date < today()) return '<span class="badge b-RED">Overdue</span>';
   const [l, c] = INV_STATUS[inv.status] || [inv.status, ''];
+  const rf = Number(inv.refunded || 0);
+  if (rf > 0 && inv.status !== 'void') return rf >= Number(inv.amount_paid || 0) - 0.005
+    ? `<span class="badge" title="Refunded ${rf.toFixed(2)}">Refunded</span>`
+    : `<span class="badge ${c}">${l}</span> <span class="badge" title="Refunded ${rf.toFixed(2)}">Part refunded</span>`;
   return `<span class="badge ${c}">${l}</span>`;
 }
 /** Marks open invoices that were paid by card at booking but whose money still waits in trust (inv._held = amount).

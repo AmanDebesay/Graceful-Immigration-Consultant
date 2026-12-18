@@ -122,7 +122,7 @@ export async function exportTracker(onStep = () => {}) {
     all(() => db.from('agreements').select('id, number, contact_id, case_id, status, data, client_signed_at, paper_signed_on, rcic_signed_at, created_at').eq('status', 'signed').order('created_at')),
     all(() => db.from('profiles').select('id, full_name, role, active').neq('role', 'client')),
     all(() => db.from('billing_charges').select('*').neq('status', 'cancelled').order('created_at')),
-    all(() => db.from('invoices').select('id, number, contact_id, case_id, issue_date, status, subtotal, tax_total, total, amount_paid, tax_place, notes').not('status', 'in', '(void,draft)').order('issue_date')),
+    all(() => db.from('invoices').select('id, number, contact_id, case_id, issue_date, status, subtotal, tax_total, total, amount_paid, refunded, tax_place, notes').not('status', 'in', '(void,draft)').order('issue_date')),
     all(() => db.from('payment_applications').select('payment_id, invoice_id, amount, payments(payment_date, method, voided, number, reference)')),
   ]);
   onStep('Reading dates, documents and activity…');
@@ -193,6 +193,7 @@ export async function exportTracker(onStep = () => {}) {
     const ps = appsOf(invId).sort((a, b) => String(a.payments.payment_date).localeCompare(String(b.payments.payment_date)));
     const last = ps[ps.length - 1]?.payments;
     Object.assign(row, { Q: inv.number, R: D(inv.issue_date), S: take, T: take > 0 ? D(last?.payment_date) : null, V: take > 0 ? METHOD[last?.method] || '' : '' });
+    if (num(inv.refunded) > 0) row.X = short([row.X, `Refunded $${num(inv.refunded).toFixed(2)} on ${inv.number} (see the invoice)`].filter(Boolean).join(' · '), 200);
   };
   const chargeRow = (ch, a, i, m) => {
     const c = cById.get(ch?.contact_id || a?.contact_id);

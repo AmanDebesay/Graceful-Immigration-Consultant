@@ -39,12 +39,16 @@ export async function moneyByDay(box) {
   if (!box) return;
   if (!document.getElementById('mcCss')) document.head.insertAdjacentHTML('beforeend', CSS);
   box.innerHTML = '<div class="h"><h2>Money in by day</h2></div><p style="color:#667085;font-size:13px">Adding up every payment…</p>';
-  let pays, trust;
+  let pays, trust, refunds = [];
   try {
     [pays, trust] = await Promise.all([
       all(() => db.from('payments').select('payment_date, amount, method, voided, moved_to_trust').eq('voided', false).neq('method', 'trust').is('moved_to_trust', null).order('payment_date')),
       all(() => db.from('trust_transactions').select('txn_date, amount, moved_to_payment').eq('type', 'deposit').is('moved_to_payment', null).order('txn_date')),
     ]);
+    // refunds paid back (operating refunds and trust refunds): shown as money out next to the totals
+    const [rf, tr] = await Promise.all([db.from('refunds').select('refund_date, total').then((r) => r.data || [], () => []),
+      db.from('trust_transactions').select('txn_date, amount').eq('type', 'refund').then((r) => r.data || [], () => [])]);
+    refunds = [...rf.map((x) => ({ d: x.refund_date, a: Number(x.total) })), ...tr.map((x) => ({ d: x.txn_date, a: Number(x.amount) }))];
   } catch (e) { box.innerHTML = `<div class="h"><h2>Money in by day</h2></div><p class="dk-muted" style="font-size:13px">Could not load payments (${esc(e.message || e)}).</p>`; return; }
 
   const days = new Map();   // date -> { op, tr, n }
@@ -61,6 +65,7 @@ export async function moneyByDay(box) {
     for (let d = from; d <= last; d = addDay(d, 1)) list.push({ d, ...(days.get(d) || { op: 0, tr: 0, n: 0 }) });
     const tot = (k) => list.reduce((s, x) => s + x[k], 0);
     const sumOp = tot('op'), sumTr = tot('tr'), withMoney = list.filter((x) => x.op + x.tr > 0);
+    const out = refunds.filter((r) => r.d >= from && r.d <= last).reduce((s, r) => s + r.a, 0);
     const best = withMoney.reduce((b, x) => (x.op + x.tr > (b ? b.op + b.tr : 0) ? x : b), null);
 
     // chart geometry
@@ -89,7 +94,8 @@ export async function moneyByDay(box) {
       <div class="mc-stats"><div><b>${money0(sumOp + sumTr)}</b><span>Total received</span></div><div><b style="color:${OP}">${money0(sumOp)}</b><span>Operating (business)</span></div>
         <div><b style="color:#8A6414">${money0(sumTr)}</b><span>Client trust</span></div>
         <div><b>${best ? money0(best.op + best.tr) : '—'}</b><span>Best day${best ? ' · ' + esc(fmtDay(best.d, { month: 'short', day: 'numeric', year: 'numeric' })) : ''}</span></div>
-        <div><b>${withMoney.length} of ${n}</b><span>Days with money in</span></div></div>
+        <div><b>${withMoney.length} of ${n}</b><span>Days with money in</span></div>
+        ${out > 0 ? `<div><b style="color:#B42318">−${money0(out)}</b><span>Refunded to clients · net ${money0(sumOp + sumTr - out)}</span></div>` : ''}</div>
       <div class="mc-leg"><span><i style="background:${OP}"></i>Operating account</span><span><i style="background:${TR}"></i>Client trust account</span></div>
       ${table ? `<div class="mc-tbl table-wrap"><table class="t"><thead><tr><th>Day</th><th style="text-align:right">Operating</th><th style="text-align:right">Client trust</th><th style="text-align:right">Total</th></tr></thead><tbody>
           ${withMoney.slice().reverse().map((x) => `<tr><td>${esc(fmtDay(x.d))}</td><td style="text-align:right">${money(x.op)}</td><td style="text-align:right">${money(x.tr)}</td><td style="text-align:right"><b>${money(x.op + x.tr)}</b></td></tr>`).join('')}</tbody></table></div>`
