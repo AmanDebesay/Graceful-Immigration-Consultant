@@ -77,6 +77,7 @@ export async function render(el, _p, ctx) {
     <section class="cc-focus" aria-label="Focus now"><div class="h"><h2>Focus now</h2><span>The things that matter most today. Everything else can wait.</span></div>
       <div class="cc-fg" id="ccFocus"><div class="cc-f"><p>Looking at your day…</p></div></div></section>
     <section class="cc-k" id="ccKpi" aria-label="Practice numbers"></section>
+    ${fin ? '<section class="cc-card" id="ccMoney" aria-label="Money in by day"></section>' : ''}
     <div class="cc-2"><section class="cc-card wide" id="ccPipe" aria-label="Where every client is"></section><section class="cc-card" id="ccToday" aria-label="Today"></section></div>
     ${crm ? '<section class="cc-card" id="ccRisk" aria-label="Files needing attention"></section>' : ''}
     <section class="cc-ai" aria-label="Shortcuts"><b>Shortcuts</b>
@@ -94,6 +95,7 @@ export async function render(el, _p, ctx) {
       toast(`Downloaded ${r.name}: ${r.counts.clients} clients, ${r.counts.files} files, ${r.counts.billing} billing lines.${r.warn.length ? ' ' + r.warn.join(' ') : ''}`);
     } catch (e) { fail(e); } finally { xl.disabled = false; xl.innerHTML = label; }
   };
+  if (fin) import('../money-chart.js').then((m) => m.moneyByDay(el.querySelector('#ccMoney'))).catch((e) => console.error(e));
   el.querySelector('#ccNew').onclick = () => { const b = document.getElementById('plusNew'); if (b) b.click(); else location.hash = '#/contacts'; };
 
   const ms = monthsBack(9), yr = day().slice(0, 4), mStart = day().slice(0, 8) + '01';
