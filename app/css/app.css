@@ -1044,7 +1044,7 @@ table.t{width:100%;border-collapse:collapse}
   mask-image:linear-gradient(to left,#000 45%,transparent 96%),linear-gradient(to bottom,#000 50%,transparent 100%);mask-composite:intersect}
 .main.themed::after{content:"";position:absolute;z-index:-1;left:0;right:0;bottom:0;height:170px;pointer-events:none;
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 170' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' x2='1'%3E%3Cstop offset='0' stop-color='%23B8861F' stop-opacity='0'/%3E%3Cstop offset='.5' stop-color='%23F2C462'/%3E%3Cstop offset='1' stop-color='%23E2AE45'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0 170 C 380 165 760 140 1030 100 S 1370 30 1440 6 V170 H0Z' fill='%23051330' opacity='.9'/%3E%3Cpath d='M0 166 C 420 162 790 134 1060 96 S 1390 26 1440 10' fill='none' stroke='url(%23g)' stroke-width='3'/%3E%3Cpath d='M300 170 C 640 160 900 140 1120 112 S 1400 56 1440 40' fill='none' stroke='url(%23g)' stroke-width='1.5' opacity='.7'/%3E%3C/svg%3E") bottom/100% 100% no-repeat}
-.main.themed .topbar{background:linear-gradient(180deg,rgba(6,21,49,.55),rgba(6,21,49,0));backdrop-filter:none}
+.main.themed .topbar{background:rgba(6,21,49,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid rgba(226,174,69,.18)}
 .main.themed .topbar h1,.main.themed .topbar h1 .wb{color:#fff}.main.themed .topbar h1 .wb em{color:#F2C462;font-style:italic}
 .main.themed .topbar h1 small{color:rgba(255,255,255,.88)}
 .main.home .topbar h1{padding-right:24px;border-right:1px solid rgba(255,255,255,.18)}

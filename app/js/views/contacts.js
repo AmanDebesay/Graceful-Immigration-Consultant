@@ -22,7 +22,7 @@ export async function render(el) {
     if (prio === 'none') query = query.is('priority', null); else if (prio !== 'all') query = query.eq('priority', prio);
     if (!joined.length) joined = (await db.from('contacts').select('id, full_name, file_of, file_role').not('file_of', 'is', null)).data || [];
     if (stage !== 'all') query = query.eq('stage', stage);
-    else if (section === 'active') query = query.not('stage', 'in', '(abandoned,closed_lost)');
+    else if (section === 'active') query = query.not('stage', 'in', '(completed,abandoned,closed_lost)');
     else if (section !== 'all') query = query.eq('stage', section);
     drawSections();
     if (q) { const like = `%${q.replace(/[%_,()]/g, '')}%`; query = query.or(`full_name.ilike.${like},email.ilike.${like},phone.ilike.${like}`); }
@@ -72,8 +72,8 @@ export async function render(el) {
   // counts for the section buttons
   async function drawSections() {
     const n = async (f) => (await f(db.from('contacts').select('id', { count: 'exact', head: true }).is('file_of', null))).count ?? 0;
-    const [act, ab, lost] = await Promise.all([n((x) => x.not('stage', 'in', '(abandoned,closed_lost)')), n((x) => x.eq('stage', 'abandoned')), n((x) => x.eq('stage', 'closed_lost'))]);
-    const S = [['active', 'Active', act], ['abandoned', 'Abandoned by client', ab], ['closed_lost', 'Closed / lost', lost], ['all', 'All', act + ab + lost]];
+    const [act, done, ab, lost] = await Promise.all([n((x) => x.not('stage', 'in', '(completed,abandoned,closed_lost)')), n((x) => x.eq('stage', 'completed')), n((x) => x.eq('stage', 'abandoned')), n((x) => x.eq('stage', 'closed_lost'))]);
+    const S = [['active', 'Active', act], ['completed', 'Service completed', done], ['abandoned', 'Abandoned by client', ab], ['closed_lost', 'Lost', lost], ['all', 'All', act + done + ab + lost]];
     el.querySelector('#sec').innerHTML = S.map(([k, l, c]) => `<button data-sec="${k}" class="${section === k && stage === 'all' ? 'on' : ''}">${l}<b>${c}</b></button>`).join('');
   }
   el.querySelector('#sec').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (!b) return; section = b.dataset.sec; stage = 'all'; el.querySelector('#stage').value = 'all'; load(); };

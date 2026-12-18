@@ -161,7 +161,7 @@ export async function exportTracker(onStep = () => {}) {
     const ks = casesOf(c.id), p = payerOf(c.id);
     let status = 'Lead';
     if (c.stage === 'retained') status = ks.length && ks.every((k) => CLOSED_CASE.has(k.status)) ? 'Closed' : 'Active';
-    else if (c.stage === 'abandoned' || c.stage === 'closed_lost') status = 'Closed';
+    else if (c.stage === 'completed' || c.stage === 'abandoned' || c.stage === 'closed_lost') status = 'Closed';
     return { A: CID(c.id), B: c.full_name, C: c.email, D: c.phone,
       E: [c.address, c.city, c.province, c.postal_code, c.country].filter((x) => String(x || '').trim()).join(', '),
       F: placeFromContact(c) || '', G: p ? p.payer_name : '', H: p ? placeFromText(p.payer_address || '') || '' : '',

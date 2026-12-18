@@ -1,4 +1,4 @@
-import { db, state, can, canDraftAgreements, esc, icon, STAGES, triageBadge, priorityBadge, staffName, staffOptions, fmtDate, fmtDateTime, timeAgo,
+import { db, state, can, canDraftAgreements, esc, icon, STAGES, stageOptions, triageBadge, priorityBadge, staffName, staffOptions, fmtDate, fmtDateTime, timeAgo,
   modal, confirmBox, toast, fail, today, SERVICE_LABEL, initials, rpc, callFn, clientAvatar } from '../core.js';
 import { money, invoiceBadge, markHeld, newInvoice, receivePayment, trustTxn } from '../fin.js';
 import { logActivity, editDeal, editCase, dealBadge, caseBadge, ACT_LABEL, ACT_ICON, composeEmail } from '../crm.js';
@@ -14,10 +14,11 @@ export async function render(el, [id], { setTitle }) {
   let tab = new URLSearchParams(location.hash.split('?')[1] || '').get('tab') || sessionStorage.getItem('gi_contact_tab') || 'activity';
   const [{ data: openDeals }, money360] = await Promise.all([
     db.from('deals').select('value, stage').eq('contact_id', id),
-    fin ? Promise.all([db.from('invoices').select('balance, status, total').eq('contact_id', id), rpc('trust_balance', { p_contact: id }).catch(() => 0)]) : [null, null],
+    fin ? Promise.all([db.from('invoices').select('id, balance, status, total').eq('contact_id', id).then(async (r) => { await markHeld(r.data || []); return r; }), rpc('trust_balance', { p_contact: id }).catch(() => 0)]) : [null, null],
   ]);
   const [invs, trust] = money360 || [];
-  const owing = (invs?.data || []).filter((i) => ['open', 'partial'].includes(i.status)).reduce((s, i) => s + +i.balance, 0);
+  const owing = (invs?.data || []).filter((i) => ['open', 'partial'].includes(i.status) && !i._held).reduce((s, i) => s + +i.balance, 0);
+  const heldSum = (invs?.data || []).filter((i) => i._held).reduce((s, i) => s + +i.balance, 0);   // paid by card at booking, waiting in trust
   const billed = (invs?.data || []).filter((i) => i.status !== 'void' && i.status !== 'draft').reduce((s, i) => s + +i.total, 0);
   const openDealsSum = (openDeals || []).filter((d) => !['won', 'lost'].includes(d.stage)).reduce((s, d) => s + +d.value, 0);
 
@@ -50,15 +51,16 @@ export async function render(el, [id], { setTitle }) {
     <div class="detail" id="cxDetail">
       <section class="cx-hero" aria-label="Client">${clientAvatar(c, 'cx-av')}
         <div class="cxh-id"><h2>${esc(c.full_name)}</h2>
-          <small>${[(STAGES.find(([k]) => k === c.stage) || [, c.stage])[1], c.citizenship && esc(c.citizenship), c.job_title && esc(c.job_title), c.companies && `<a href="#/companies/${c.companies.id}">${esc(c.companies.name)}</a>`, 'client since ' + fmtDate(c.created_at)].filter(Boolean).join(' · ')}</small>
+          <small><span id="heroSvc"></span>${[(STAGES.find(([k]) => k === c.stage) || [, c.stage])[1], c.citizenship && esc(c.citizenship), c.job_title && esc(c.job_title), c.companies && `<a href="#/companies/${c.companies.id}">${esc(c.companies.name)}</a>`, 'client since ' + fmtDate(c.created_at)].filter(Boolean).join(' · ')}</small>
           <div class="cx-pills">${c.priority ? triageBadge(c.priority) : ''}${c.last_activity_at ? `<span class="cx-pill">${icon('clock')} Last contact ${timeAgo(c.last_activity_at)}</span>` : ''}</div></div>
         <div class="cxh-act">${c.email && edit ? `<button class="cxh-b gold" data-hero="email">${icon('mail')} Email</button>` : ''}${c.phone ? `<a class="cxh-b" href="tel:${esc(c.phone)}">${icon('phone')} Call</a>` : ''}${edit ? `<button class="cxh-b" data-hero="note">${icon('note')} Add note</button>` : ''}</div>
       </section>
       <div class="grid" style="gap:16px">
         <div class="cx-prof">
           <div class="cx-body">
-            <div class="cx-field">${icon('idcard')}<div class="field"><label>Lifecycle stage</label><select class="input" id="stage" ${edit ? '' : 'disabled'}>
-              ${STAGES.map(([k, l]) => `<option value="${k}" ${k === c.stage ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+            <div class="cx-field">${icon('briefcase')}<div class="field"><label>Service</label><button type="button" class="input" id="svcBtn" style="text-align:left;cursor:pointer;display:flex;justify-content:space-between;align-items:center" ${edit ? '' : 'disabled'} title="What we do for this client (sets the steps in Client journey)"><span id="svcLbl">…</span>${icon('down')}</button></div></div>
+            <div class="cx-field">${icon('idcard')}<div class="field"><label>Status</label><select class="input" id="stage" ${edit ? '' : 'disabled'}>
+              ${stageOptions(c.stage)}</select></div></div>
             <div class="cx-field">${icon('user')}<div class="field"><label>Owner</label><select class="input" id="assign" ${edit ? '' : 'disabled'}>${staffOptions(c.assigned_to)}</select></div></div>
             ${kv('mail', 'Email', c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '—')}${kv('phone', 'Phone', esc(c.phone || '—'))}<div id="cxPayer"></div>
             <a href="#" id="allDetails" style="display:block;margin-top:10px;font-size:13px;font-weight:600">${icon('idcard')} All details in What we know →</a>
@@ -66,6 +68,7 @@ export async function render(el, [id], { setTitle }) {
         ${fin ? `<section class="cxm" aria-label="Money"><div class="cxm-h"><h3>Money</h3><a href="#" data-hero="billing">Billing →</a></div>
           <div class="cxm-g"><div><small>Billed</small><b>${money(billed)}</b></div><div class="ok"><small>Received</small><b>${money(Math.max(0, billed - owing))}</b></div>
             <div class="${owing > 0 ? 'bad' : ''}"><small>Owing</small><b>${money(owing)}</b></div><div class="tr"><small>In trust</small><b>${money(trust)}</b></div></div>
+          ${heldSum > 0 ? `<span class="cxm-n" style="color:#8A6414">${icon('lock')} ${money(heldSum)} paid by card at booking, held in trust until the consultation is held: not owing</span>` : ''}
           ${billed > 0 ? `<div class="cxm-bar"><i style="width:${Math.round(Math.max(0, billed - owing) / billed * 100)}%"></i></div><span class="cxm-n">${Math.round(Math.max(0, billed - owing) / billed * 100)}% of what was billed is received</span>` : '<span class="cxm-n">Nothing billed yet</span>'}
           ${openDealsSum ? `<span class="cxm-n">${icon('handshake')} Open deals ${money(openDealsSum)}</span>` : ''}</section>`
           : `<div class="cx-money">${tile('handshake', 'Open deals', money(openDealsSum))}</div>`}
@@ -116,8 +119,22 @@ export async function render(el, [id], { setTitle }) {
     };
     setTimeout(() => document.addEventListener('click', () => d.remove(), { once: true }));
   };
-  el.querySelector('#stage').onchange = (e) => {
-    if (e.target.value !== 'abandoned') return update({ stage: e.target.value }, 'Stage updated');
+  // Service type comes from Client journey (chosen, or guessed from the agreements and cases)
+  el.querySelector('#journey').addEventListener('journey-plan', (e) => {
+    const { label, guessed } = e.detail || {};
+    const l = el.querySelector('#svcLbl'); if (l) l.innerHTML = `${esc(label)}${guessed ? ' <small class="dk-muted">(guessed, click to set)</small>' : ''}`;
+    const h = el.querySelector('#heroSvc'); if (h) h.textContent = label ? `${label} · ` : '';
+  });
+  el.querySelector('#svcBtn')?.addEventListener('click', () => el.querySelector('#journey [data-plan]')?.click());
+  el.querySelector('#stage').onchange = async (e) => {
+    if (e.target.value === 'completed') {
+      await update({ stage: 'completed' }, 'Service completed');
+      c.stage = 'completed';
+      if (fin && Number(trust) > 0) modal({ title: 'Money still in trust', body: `<p style="margin-top:0">This client still has <b>${money(trust)}</b> in trust. Now that the service is completed, move the earned fees out of trust to pay the invoice (Billing → Receive payment → Transfer from client's trust funds), or refund any unearned amount (Trust → Refund from trust).</p>`,
+        actions: [{ label: 'Later' }, { label: 'Open Billing', cls: 'btn-primary', onClick: () => { el.querySelector('[data-k="billing"]')?.click(); } }] });
+      return;
+    }
+    if (e.target.value !== 'abandoned') return update({ stage: e.target.value }, 'Status updated');
     const sel = e.target, before = c.stage; let saved = false;
     const REASONS = ['Stopped replying to us', 'Did not pay the fees', 'Did not send the documents', 'Chose another representative', 'Decided not to go ahead', 'Other'];
     const { el: m } = modal({ title: 'Abandoned by client', body: `<p class="dk-muted" style="margin-top:0">The file moves to the <b>Abandoned</b> section of Contacts and stops counting as an open lead. It stays on file and can be moved back at any time.</p>

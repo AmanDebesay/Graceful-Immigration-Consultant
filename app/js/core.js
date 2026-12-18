@@ -21,8 +21,12 @@ export const ROLE_LABEL = {
 };
 export const STAGES = [
   ['new', 'New'], ['contacted', 'Contacted'], ['consultation_booked', 'Consultation booked'],
-  ['assessed', 'Assessed'], ['retained', 'Retained'], ['abandoned', 'Abandoned by client'], ['closed_lost', 'Closed / lost'],
+  ['assessed', 'Assessed'], ['retained', 'Active client (retained)'], ['completed', 'Service completed'], ['abandoned', 'Abandoned by client'], ['closed_lost', 'Lost (never became a client)'],
 ];
+// Status, grouped: where a lead is, whether a client is being served or was served, and files that did not go ahead.
+// (What service the client gets is separate: the Service type in Client journey.)
+export const STAGE_GROUPS = [['Lead', ['new', 'contacted', 'consultation_booked', 'assessed']], ['Client', ['retained', 'completed']], ['Did not go ahead', ['abandoned', 'closed_lost']]];
+export const stageOptions = (sel) => STAGE_GROUPS.map(([g, ks]) => `<optgroup label="${g}">${ks.map((k) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${STAGES.find(([x]) => x === k)[1]}</option>`).join('')}</optgroup>`).join('');
 export const STAGE_LABEL = Object.fromEntries(STAGES);
 export const SERVICE_LABEL = {
   refugee: 'Refugee claim / IRB hearing', protectedPR: 'PR as protected person', resettle: 'Refugee resettlement / sponsorship',
@@ -147,7 +151,7 @@ export const icon = (name, cls = 'i') => `<svg class="${cls} svg" viewBox="0 0 2
 
 // ── Badges ──
 export const triageBadge = (lvl) => lvl ? `<span class="badge b-${lvl}">${lvl}</span>` : '<span class="badge plain">—</span>';
-const STAGE_CLS = { new: 'b-blue', contacted: 'b-navy', consultation_booked: 'b-gold', assessed: 'b-navy', retained: 'b-GREEN', abandoned: 'b-AMBER', closed_lost: '' };
+const STAGE_CLS = { new: 'b-blue', contacted: 'b-navy', consultation_booked: 'b-gold', assessed: 'b-navy', retained: 'b-GREEN', completed: 'b-GREEN', abandoned: 'b-AMBER', closed_lost: '' };
 export const stageBadge = (s) => `<span class="badge ${STAGE_CLS[s] || ''}">${esc(STAGE_LABEL[s] || s)}</span>`;
 export const priorityBadge = (p) => `<span class="badge b-${p}">${esc(p[0].toUpperCase() + p.slice(1))}</span>`;
 export const roleBadge = (r) => `<span class="badge plain ${r === 'owner' ? 'b-gold' : r === 'client' ? '' : 'b-navy'}">${ROLE_LABEL[r] || r}</span>`;

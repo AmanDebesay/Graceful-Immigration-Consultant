@@ -194,6 +194,7 @@ export async function journeyBar(box, c, { openTab, onTabs, view = null, data = 
   const skips = Object.fromEntries(Object.entries(c.journey_skips || {}).filter(([, v]) => { const t = T(v.at); return isNaN(t) || (t >= from && t < to); }));
   const cw = { ...c, journey_skips: skips };
   const plan = planOf(c, all);
+  box.dispatchEvent(new CustomEvent('journey-plan', { detail: { type: plan.type, label: PLANS[plan.type].label, guessed: plan.guessed } }));
   const steps = STEPS.filter((s) => (!s.show || s.show()) && plan.on.has(s.k)).map((s) => {
     const st = s.state?.(d, cw) || {}, sk = skips[s.k];
     if (!st.done && sk?.done) return { ...s, label: plan.names[s.k] || s.label, st: 'done', text: `Done${sk.on ? ' ' + fmtDate(sk.on) : ''}${sk.note ? ' · ' + sk.note : ''}` };
@@ -219,7 +220,7 @@ export async function journeyBar(box, c, { openTab, onTabs, view = null, data = 
       ${next && next.manual && edit && !(sv?.end && cur !== 'next') ? `<button class="btn btn-sm btn-gold" data-done="${next.k}">${icon('check')} Mark “${esc(next.label)}” done</button>` : ''}
       ${sv?.end && cur !== 'next' ? '<span class="jr-next">This service has ended</span>' : next ? `<span class="jr-next">Next: <b>${esc(next.label)}</b></span>${next.act && next.st === 'next' ? `<button class="btn btn-sm btn-gold" data-act="${next.k}">${esc(next.act[0])}</button>` : `<button class="btn btn-sm" data-open="${next.k}">Open</button>`}
         ${next.k === 'payment' && edit ? '<button class="btn btn-sm" data-free>Free / pro bono</button>' : ''}
-` : `<span class="jr-next ok">${icon('check')} Every step is done</span>`}
+` : `<span class="jr-next ok">${icon('check')} Every step is done</span>${live && edit && !['completed', 'abandoned', 'closed_lost'].includes(c.stage) ? `<button class="btn btn-sm btn-gold" data-complete title="Set the client's status to Service completed">${icon('check')} Mark service completed</button>` : c.stage === 'completed' ? '<span class="jr-next ok">· Service completed</span>' : ''}`}
       ${edit && !(sv?.end && cur !== 'next') && steps.some((s) => s.st !== 'done' && s.st !== 'skip') ? `<button class="btn btn-sm btn-ghost" data-skip="${next && next.st === 'next' ? next.k : ''}" title="Mark a step as not needed for this client, with a reason">Skip a step…</button>` : ''}</div>
     <ol class="jr-steps">${steps.map((s, i) => `<li class="jr-s ${s.st}" data-open="${s.k}" tabindex="0" title="${esc(s.text)}${s.st === 'skip' && skips[s.k].note ? ' · ' + esc(skips[s.k].note) : ''}">
       <span class="jr-dot">${s.st === 'done' ? icon('check') : s.st === 'skip' ? '–' : i + 1}</span><b>${esc(s.label)}</b><small>${esc(s.text)}</small></li>`).join('')}</ol></div>`;
@@ -228,6 +229,14 @@ export async function journeyBar(box, c, { openTab, onTabs, view = null, data = 
     const v = e.target.closest('[data-view]');
     if (v) return journeyBar(box, c, { openTab, data: all, view: v.dataset.view === 'next' ? 'next' : +v.dataset.view });
     if (e.target.closest('[data-plan]')) return edit ? choosePlan(c, plan) : null;
+    if (e.target.closest('[data-complete]')) {
+      // the client page's Status field does the saving (and the money-in-trust reminder); elsewhere save here
+      const sel = document.querySelector('#stage');
+      if (sel) { sel.value = 'completed'; sel.dispatchEvent(new Event('change')); }
+      else { const { error } = await db.from('contacts').update({ stage: 'completed' }).eq('id', c.id); if (error) return toast(error.message, true); toast('Status: Service completed'); }
+      c.stage = 'completed';
+      return again();
+    }
     const dn = e.target.closest('[data-done]');
     if (dn) return markDone(step(dn.dataset.done), c, again);
     if (e.target.closest('[data-end]')) return endService(c, sv, () => journeyBar(box, c, { openTab }));
