@@ -127,7 +127,14 @@ export async function render(el, [id], { setTitle }) {
   });
   el.querySelector('#svcBtn')?.addEventListener('click', () => el.querySelector('#journey [data-plan]')?.click());
   el.querySelector('#stage').onchange = async (e) => {
-    if (e.target.value === 'completed') {
+    // Closing or reopening a file is a big step: ask first, and put the old status back if the answer is no.
+    const to = e.target.value, from = c.stage, ENDED = ['completed', 'abandoned', 'closed_lost'];
+    const ask = to === 'completed' ? ['Mark the service completed?', `${c.full_name}’s file moves to the Service completed section of Contacts and stops showing as an active client. You can move it back at any time.`, 'Yes, service completed']
+      : to === 'closed_lost' ? ['Mark as lost?', `${c.full_name} never became a client. The file moves to the Lost section of Contacts and stops counting as an open lead. You can move it back at any time.`, 'Yes, mark as lost']
+      : ENDED.includes(from) && !ENDED.includes(to) ? ['Reopen this file?', `${c.full_name}’s file was ${from === 'completed' ? 'service completed' : from === 'abandoned' ? 'abandoned' : 'lost'}. It will show as ${(STAGES.find(([k]) => k === to) || [, to])[1]} again.`, 'Yes, reopen'] : null;
+    if (ask && !(await confirmBox(ask[0], ask[1], ask[2], to === 'closed_lost'))) { e.target.value = from; return; }
+    if (to !== 'abandoned') c.stage = to;
+    if (to === 'completed') {
       await update({ stage: 'completed' }, 'Service completed');
       c.stage = 'completed';
       if (fin && Number(trust) > 0) modal({ title: 'Money still in trust', body: `<p style="margin-top:0">This client still has <b>${money(trust)}</b> in trust. Now that the service is completed, move the earned fees out of trust to pay the invoice (Billing → Receive payment → Transfer from client's trust funds), or refund any unearned amount (Trust → Refund from trust).</p>`,

@@ -1,5 +1,5 @@
 // Shared CRM forms: log activity, deal editor, case editor.
-import { db, state, esc, icon, modal, toast, staffOptions, today, callFn } from './core.js';
+import { db, state, esc, icon, modal, confirmBox, toast, staffOptions, today, callFn } from './core.js';
 import { money, itemsList, contactsList, contactOptions } from './fin.js';
 import { RULES, checkAppNo, checkUci, suggestOffice, COUNTRIES, IN_CANADA, ALL_OFFICES } from './ircc-rules.js';
 
@@ -155,6 +155,9 @@ export async function editCase(c = {}, { contactId } = {}) {
         visa_office: v('#vo').trim() || null, applicant_country: v('#ctry') || null, next_action: v('#na').trim() || null, next_action_on: v('#nad') || null };
       if (!c.id && !v('#cl')) throw new Error('Choose a client.');
       if (row.status === 'submitted' && !row.submitted_on) row.submitted_on = today();
+      const END = { refused: 'Refused', withdrawn: 'Withdrawn', closed: 'Closed' };
+      if (c.id && END[row.status] && row.status !== c.status
+        && !(await confirmBox(`Mark the case as ${END[row.status]}?`, `This ends the case: it leaves the active cases list${row.status === 'refused' ? ' and the refusal is recorded' : ''}. You can change the status back later.`, `Yes, ${END[row.status].toLowerCase()}`, true))) return false;
       const { data, error } = c.id ? await db.from('cases').update(row).eq('id', c.id).select('id').single()
         : await db.from('cases').insert({ ...row, contact_id: v('#cl'), created_by: state.profile.id }).select('id').single();
       if (error) throw error;

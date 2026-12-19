@@ -603,6 +603,40 @@ Clients may be mentioned: refer to them only as the summary does, and never add 
     catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
   }
 
+  // Case notes summary (owner only): reads the client's file (notes, calls, emails, cases, deadlines; contact details and
+  // ID numbers removed) and writes a short summary of where the file stands. Nothing is saved here; the owner reads it
+  // and chooses whether to keep it as a pinned note.
+  if (body.mode === "notes_summary") {
+    const cid = String(body.contact_id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(cid)) return json(req, { error: "Invalid client" }, 400);
+    const cf = await clientFile(admin, cid);
+    if (!cf) return json(req, { error: "Client not found." }, 404);
+    if (!/## File notes|## History/.test(cf.file)) return json(req, { error: "There are no notes or history on this file yet to summarize." }, 400);
+    const S = (d: string) => ({ type: "string", description: d });
+    const L = (d: string) => ({ type: "array", items: { type: "string" }, description: d });
+    const schema = { type: "object", additionalProperties: false, required: ["summary", "done", "waiting", "next_steps", "dates", "check"], properties: {
+      summary: S("Three to five sentences: who the client is (first name only), what service, where the file stands today"),
+      done: L("What has been done on the file, oldest to newest, each one short line starting with the date (YYYY-MM-DD) when known"),
+      waiting: L("What the file is waiting on and from whom (client, IRCC, us), short"),
+      next_steps: L("Suggested next steps for the RCIC, starting with a verb, most urgent first"),
+      dates: L("Upcoming dates and deadlines that matter, as 'YYYY-MM-DD: what', soonest first"),
+      check: L("Anything unclear, conflicting or missing in the notes the RCIC should check; empty if none") } };
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: 6000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        system: `You summarize a client file for the RCIC (Regulated Canadian Immigration Consultant) who runs a Canadian immigration practice.
+Use only what is in the file: never invent facts, dates, numbers or decisions. Where the notes conflict, say so in "check".
+Write short, plain, professional Canadian English. Refer to the client by first name only. Today is ${cf.today}.`,
+        messages: [{ role: "user", content: cf.file }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not summarize the notes. Try again."); }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    try { return json(req, JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "")); }
+    catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+  }
+
   // Video script (owner only): drafts the title, main message, questions to answer and content of a marketing video
   // from the owner's idea. Nothing is saved here; the owner checks it in the script editor. Follows CICC advertising rules.
   if (body.mode === "video_script") {

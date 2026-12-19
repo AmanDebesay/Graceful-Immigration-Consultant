@@ -1,6 +1,6 @@
 // "Case notes" in the left column of the client page: type what has been done on the case and keep a dated list of it.
 // The notes are the file's ordinary notes (the same ones shown in Activity and What we know), newest first.
-import { db, state, can, esc, icon, staffName, fmtDateTime, modal, confirmBox, toast } from './core.js';
+import { db, state, can, esc, icon, staffName, fmtDateTime, modal, confirmBox, toast, callFn } from './core.js';
 
 const CSS = `
 .cn{border-radius:22px;border:1px solid rgba(201,162,74,.45);background:radial-gradient(120% 90% at 0 0,#fffdf7 0,#fbf6ea 100%);
@@ -32,6 +32,9 @@ const CSS = `
 .cn-more{border:0;background:none;color:#24508F;font-weight:600;font-size:12.5px;padding:4px 0 0;cursor:pointer}
 .cn-all{width:100%;margin-top:10px}
 .cn-empty{font-size:13px;color:#667085;text-align:center;padding:8px 0 2px}
+.cn-ai{border:1px solid rgba(231,200,115,.7);background:rgba(255,255,255,.1);color:#fff;border-radius:9px;padding:5px 10px;font:inherit;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:5px}
+.cn-ai:hover{background:rgba(231,200,115,.25)}.cn-ai svg{width:14px;height:14px;color:#e7c873}
+.cn-sum h4{margin:14px 0 6px;color:#17386b;font-size:14px}.cn-sum h4:first-child{margin-top:0}.cn-sum ul{margin:0;padding-left:20px}.cn-sum li{margin:3px 0}
 `;
 
 export async function caseNotes(box, c) {
@@ -57,7 +60,7 @@ export async function caseNotes(box, c) {
   const draw = () => {
     const sorted = [...all.filter((n) => n.pinned), ...all.filter((n) => !n.pinned)];
     const list = showAll ? sorted : sorted.slice(0, 5);
-    box.innerHTML = `<div class="cn"><div class="cn-h"><span class="ic">${icon('note')}</span><h3>Case notes</h3><small>${all.length ? `${all.length} note${all.length > 1 ? 's' : ''}` : ''}</small></div>
+    box.innerHTML = `<div class="cn"><div class="cn-h"><span class="ic">${icon('note')}</span><h3>Case notes</h3><small>${all.length ? `${all.length} note${all.length > 1 ? 's' : ''}` : ''}</small>${owner && all.length ? `<button class="cn-ai" id="cnAi" title="The AI reads this file's notes and history and writes a summary for you to check (owner only)">${icon('sparkle')} AI summary</button>` : ''}</div>
       <div class="cn-b">
         ${edit ? `<div class="cn-new"><textarea id="cnText" placeholder="What was done on the case? e.g. Called IRCC, sent the documents list, client to send passport copy…"></textarea>
           <div class="cn-row"><label><input type="checkbox" id="cnPin"> Pin to the top</label><button class="btn btn-primary btn-sm" id="cnAdd">${icon('plus')} Add note</button></div></div>` : ''}
@@ -80,6 +83,7 @@ export async function caseNotes(box, c) {
       });
     });
     box.querySelector('#cnAll')?.addEventListener('click', () => { showAll = !showAll; draw(); });
+    box.querySelector('#cnAi')?.addEventListener('click', summarize);
     const ta = box.querySelector('#cnText'), add = box.querySelector('#cnAdd');
     if (!ta) return;
     const save = async () => {
@@ -92,6 +96,30 @@ export async function caseNotes(box, c) {
     };
     add.onclick = save;
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
+  };
+
+  // Owner only (the server refuses anyone else): the AI summarizes the file; nothing is saved unless the owner chooses to.
+  const summarize = async () => {
+    const b = box.querySelector('#cnAi');
+    if (!(await confirmBox('AI summary of the notes', 'This client\u2019s notes, calls, emails, cases and deadlines are sent to the AI (Claude) to write a summary. Email addresses, phone and ID numbers are removed first. Nothing is saved unless you choose to keep it.', 'Summarize'))) return;
+    b.disabled = true; b.innerHTML = `${icon('sparkle')} Reading the file…`;
+    let r;
+    try { r = await callFn('ai-intake', { mode: 'notes_summary', contact_id: c.id }); }
+    catch (e) { toast(e.message || 'The AI could not summarize the notes.', 'err'); return draw(); }
+    draw();
+    const ul = (a) => (Array.isArray(a) && a.length ? `<ul>${a.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="dk-muted" style="margin:0">None.</p>');
+    const parts = [['Where the file stands', null], ['What has been done', 'done'], ['Waiting on', 'waiting'], ['Suggested next steps', 'next_steps'], ['Dates that matter', 'dates'], ['Please check', 'check']];
+    const txt = (a) => (Array.isArray(a) && a.length ? a.map((x) => `- ${x}`).join('\n') : '- None');
+    const note = `AI summary (checked by ${staffName(me) || 'the RCIC'}, ${new Date().toLocaleDateString('en-CA')})\n\n${r.summary || ''}\n\n`
+      + parts.slice(1).filter(([, k]) => k !== 'check' || (r.check || []).length).map(([h, k]) => `${h}:\n${txt(r[k])}`).join('\n\n');
+    modal({ title: 'AI summary of the notes', wide: true, body: `<span data-noai></span><div class="alert info" style="margin-bottom:12px">Written by the AI from the notes and history. Check it before you rely on it or keep it.</div>
+      <div class="cn-sum">${parts.map(([h, k]) => (k === 'check' && !(r.check || []).length) ? '' : `<h4>${h}</h4>${k ? ul(r[k]) : `<p style="margin:0">${esc(r.summary || '')}</p>`}`).join('')}</div>`,
+      actions: [{ label: 'Close' }, { label: 'Copy', onClick: async () => { try { await navigator.clipboard.writeText(note); toast('Copied'); } catch { toast('Could not copy', 'err'); } return false; } },
+        { label: 'Keep as pinned note', cls: 'btn-primary', onClick: async () => {
+          const { error } = await db.from('notes').insert({ contact_id: c.id, author_id: me, body: note.slice(0, 20000), pinned: true });
+          if (error) { toast(error.message, 'err'); return false; }
+          toast('Summary saved as a pinned note'); load();
+        } }] });
   };
 
   const editNote = (n) => {
