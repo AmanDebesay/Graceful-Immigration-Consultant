@@ -239,12 +239,16 @@ async function boot() {
   import('./worktime.js').then((m) => m.startWorkTimer()).catch(() => {});
 }
 
+// Colour themes of the new look: key, name, sidebar colour, accent colour
+const PALETTES = [['', 'Sapphire & sand', '#1F3D6B', '#3D68C4'], ['ocean', 'Ocean', '#12445A', '#1B7FA3'], ['emerald', 'Emerald', '#17453F', '#1E8A70'], ['plum', 'Plum', '#3D2F66', '#6E56CF'], ['graphite', 'Graphite & gold', '#2C323B', '#B9822A']];
+
 function buildShell() {
   const app = document.getElementById('app');
   const p = state.profile;
   // Pro look by default; the classic navy & gold look can be chosen in the profile menu.
   const classic = localStorage.getItem('gi-look') === 'classic';
-  app.innerHTML = `<div class="layout${classic ? '' : ' pro'}">
+  const pal = (localStorage.getItem('gi-pal') || '').replace(/[^a-z]/g, '');
+  app.innerHTML = `<div class="layout${classic ? '' : ' pro'}"${pal ? ` data-pal="${pal}"` : ''}>
     <aside class="sidebar" id="sidebar">
       <a class="sb-brand" href="#/"><img src="../public/img/logo-emblem.png" alt=""><b>GRACEFUL</b><span>Immigration Consultant Inc.</span></a>
       <nav class="sb-nav" id="sbNav"></nav>
@@ -276,10 +280,13 @@ function buildShell() {
     const d = document.createElement('div'); d.className = 'dropdown';
     d.innerHTML = `<a href="#/account">${icon('user')} My profile &amp; photo</a><a href="#/guide">${icon('book')} How it works</a><a href="#/resources">${icon('book')} Resources</a>
       <button id="thm">${icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')} ${document.documentElement.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
+      ${localStorage.getItem('gi-look') === 'classic' ? '' : `<div style="padding:8px 10px 0;font-size:11.5px;font-weight:700;color:#667085;text-transform:uppercase;letter-spacing:.06em">Colour theme</div><div class="pal-pick">${PALETTES.map(([k, l, a, b]) => `<button data-pal="${k}" title="${l}" class="${(localStorage.getItem('gi-pal') || '') === k ? 'on' : ''}" style="background:linear-gradient(135deg,${a} 50%,${b} 50%)"></button>`).join('')}</div>`}
       <button id="look">${icon('layers')} ${localStorage.getItem('gi-look') === 'classic' ? 'New look' : 'Classic look (navy & gold)'}</button>
       <button id="inst">${icon('monitor')} Install the app</button><button id="psh">${icon('bell')} Phone notifications…</button><button id="lo">${icon('logout')} Sign out</button>`;
     e.currentTarget.appendChild(d);
     d.querySelector('#thm').onclick = () => window.dispatchEvent(new Event('toggle-theme'));
+    d.querySelectorAll('[data-pal]').forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); const k = b.dataset.pal; if (k) localStorage.setItem('gi-pal', k); else localStorage.removeItem('gi-pal');
+      const lay = document.querySelector('.layout'); if (k) lay.dataset.pal = k; else delete lay.dataset.pal; d.querySelectorAll('[data-pal]').forEach((x) => x.classList.toggle('on', x === b)); }));
     d.querySelector('#look').onclick = () => { if (localStorage.getItem('gi-look') === 'classic') localStorage.removeItem('gi-look'); else localStorage.setItem('gi-look', 'classic'); location.reload(); };
     import('./pwa.js').then(async (w) => {
       if (w.installed()) d.querySelector('#inst').remove(); else d.querySelector('#inst').onclick = () => w.install();
