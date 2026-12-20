@@ -176,7 +176,8 @@ export async function render(el, _p, { setTitle } = {}) {
     const d = r.details || {}, items = [], live = !['cancelled', 'cancelled_unpaid', 'refunded'].includes(r.status);
     items.push(`<button data-do="vw">${icon('eye')} View booking</button>`);
     if (x.link && live && Number(d.start) > Date.now() - 36e5) items.push(`<a href="${esc(x.link)}" target="_blank" rel="noopener">${icon('video')} Join Teams meeting</a>`);
-    if (d.start) items.push(`<a href="${outlookDay(d)}" target="_blank" rel="noopener" title="The meeting is in the Outlook calendar. Moving it there sends the client the updated invitation.">${icon('calendar')} ${live && Number(d.start) > Date.now() ? 'Reschedule in Outlook' : 'Open the day in Outlook'}</a>`);
+    if (can('crm.edit') && ['awaiting_payment', 'paid', 'free'].includes(r.status)) items.push(`<button data-do="rs">${icon('calendar')} Reschedule</button>`);
+    if (d.start) items.push(`<a href="${outlookDay(d)}" target="_blank" rel="noopener">${icon('external')} Open the day in Outlook</a>`);
     if (can('crm.edit') && ['awaiting_payment', 'cancelled_unpaid'].includes(r.status) && d.start > Date.now()) items.push(`<button data-do="pd" class="grn">${icon('check')} ${r.status === 'cancelled_unpaid' ? 'Paid already: rebook' : 'Mark as paid (e-Transfer, cash…)'}</button>`);
     if (manage && ['paid', 'paid_after_cancel', 'free', 'awaiting_payment'].includes(r.status)) items.push(`<button data-do="mk" class="red">${icon('x')} Cancel booking or refund…</button>`);
     items.push('<hr>');
@@ -194,9 +195,55 @@ export async function render(el, _p, { setTitle } = {}) {
     addEventListener('scroll', close, { once: true, capture: true });
     m.onclick = async (e) => { const b = e.target.closest('[data-do]'); close(); if (!b) return;
       const k = b.dataset.do;
-      if (k === 'pd') paidAlready(r); else if (k === 'mk') mark(r); else if (k === 'vw') view(r, x);
+      if (k === 'pd') paidAlready(r); else if (k === 'mk') mark(r); else if (k === 'vw') view(r, x); else if (k === 'rs') reschedule(r);
       else if (k === 'ga') { try { await generate(r); } catch (err) { fail(err); } } };
     setTimeout(() => document.addEventListener('click', close, { once: true }));
+  }
+  // Move a booking to another open time: the Outlook/Teams meeting moves and the client is emailed (Teams link unchanged).
+  function reschedule(r) {
+    const d = r.details || {}, TZ = 'America/Edmonton';
+    const ymd = (t) => new Date(t).toLocaleDateString('en-CA', { timeZone: TZ });
+    let from = ymd(Date.now()), pick = null;
+    modal({
+      title: `Reschedule: ${d.name || 'booking'}`,
+      wide: true,
+      body: `<style>.rs-days{display:grid;gap:12px;max-height:46vh;overflow:auto;padding-right:4px}.rs-day b{display:block;margin-bottom:6px;color:#0F1B33}
+        .rs-t{display:flex;flex-wrap:wrap;gap:6px}.rs-t button{border:1px solid #D5DBE5;background:#fff;border-radius:9px;padding:7px 11px;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;color:#1F2937}
+        .rs-t button:hover{border-color:#1F56D0;color:#1F56D0}.rs-t button.on{background:#1F56D0;border-color:#1F56D0;color:#fff}
+        .rs-nav{display:flex;gap:8px;align-items:center;margin:12px 0}.rs-nav .grow{flex:1}</style>
+        <p style="margin-top:0">Now: <b>${esc(at(d))}</b> (Alberta time) · ${d.serviceId === 'cal-30' ? '30 minutes' : '1 hour'}. Pick a new open time below.
+        The Outlook meeting moves and the Teams link stays the same.${r.status === 'awaiting_payment' ? ' The client gets a new pay link with the new date; the payment deadline does not move later.' : ''}</p>
+        <div class="rs-nav"><button class="btn btn-sm" id="rsPrev">« Earlier</button><span id="rsRange" style="font-weight:600;color:#344054"></span><div class="grow"></div><input type="date" class="input" id="rsFrom" style="width:auto"><button class="btn btn-sm" id="rsNext">Later »</button></div>
+        <div class="rs-days" id="rsDays"><div class="empty">Loading open times…</div></div>
+        <div class="field" style="margin-top:12px"><label>Note <small class="dk-muted">(optional, kept in the client file)</small></label><input class="input" id="rsNote" placeholder="e.g. Client asked by phone to move it"></div>
+        <label class="row" style="gap:8px"><input type="checkbox" id="rsMail" checked> Email ${esc(d.email || 'the client')} the new time${r.status === 'awaiting_payment' ? ' and the new pay link' : ''}</label>`,
+      onOpen: (m) => load(m),
+      actions: [{ label: 'Cancel' }, { label: 'Move booking', cls: 'btn-primary', onClick: async (m) => {
+        if (!pick) { toast('Pick a new time first', true); return false; }
+        const res = await callFn('booking', { action: 'staff_reschedule', id: r.id, start: pick, note: m.querySelector('#rsNote').value.trim(), email: m.querySelector('#rsMail').checked });
+        toast(`Moved to ${fmtDateTime(res.start)}${res.emailed ? ': the client was emailed' : ''}`);
+        window.dispatchEvent(new Event('crm-changed')); refresh();
+      } }],
+    });
+    async function load(m) {
+      const box = m.querySelector('#rsDays'), inp = m.querySelector('#rsFrom');
+      inp.value = from; pick = null;
+      m.querySelector('#rsPrev').disabled = from <= ymd(Date.now());
+      m.querySelector('#rsPrev').onclick = () => { const t = new Date(from + 'T12:00:00'); t.setDate(t.getDate() - 14); from = ymd(Math.max(t.getTime(), Date.now())); load(m); };
+      m.querySelector('#rsNext').onclick = () => { const t = new Date(from + 'T12:00:00'); t.setDate(t.getDate() + 14); from = ymd(t.getTime()); load(m); };
+      inp.onchange = () => { if (inp.value) { from = inp.value < ymd(Date.now()) ? ymd(Date.now()) : inp.value; load(m); } };
+      const end = new Date(from + 'T12:00:00'); end.setDate(end.getDate() + 13);
+      m.querySelector('#rsRange').textContent = `${fmtDate(from)} – ${fmtDate(ymd(end.getTime()))}`;
+      box.innerHTML = '<div class="empty">Loading open times…</div>';
+      let res;
+      try { res = await callFn('booking', { action: 'staff_slots', id: r.id, from, days: 14 }); } catch (e) { box.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; return; }
+      const by = new Map();
+      for (const iso of res.slots || []) { const k = ymd(iso); if (!by.has(k)) by.set(k, []); by.get(k).push(iso); }
+      if (!by.size) { box.innerHTML = '<div class="empty">No open times in these two weeks. Try later dates.</div>'; return; }
+      box.innerHTML = [...by].map(([k, list]) => `<div class="rs-day"><b>${esc(new Date(list[0]).toLocaleDateString('en-CA', { timeZone: TZ, weekday: 'long', month: 'long', day: 'numeric' }))}</b>
+        <div class="rs-t">${list.map((iso) => `<button type="button" data-t="${iso}">${esc(new Date(iso).toLocaleTimeString('en-CA', { timeZone: TZ, hour: 'numeric', minute: '2-digit' }))}</button>`).join('')}</div></div>`).join('');
+      box.onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; box.querySelectorAll('.on').forEach((x) => x.classList.remove('on')); b.classList.add('on'); pick = b.dataset.t; };
+    }
   }
   // Everything about one booking, in one window.
   function view(r, x = {}) {
@@ -242,7 +289,8 @@ export async function render(el, _p, { setTitle } = {}) {
     const linkOf = new Map((aps || []).map((x) => [x.id, x.meeting_link]));
     for (const r of rows) {
       const cid = byEmail.get(String(r.details?.email || '').toLowerCase());
-      const a = (ags || []).find((g) => g.contact_id === cid && g.data?.consult_date === dayOf(r.details)) || null;
+      const days = [r.details?.start, ...(r.details?.moved_from || [])].map((t) => dayOf({ start: t }));
+      const a = (ags || []).find((g) => g.contact_id === cid && days.includes(g.data?.consult_date)) || null;
       out.set(r.id, { cid, a, link: linkOf.get(r.appointment_id) || null });
     }
     return out;

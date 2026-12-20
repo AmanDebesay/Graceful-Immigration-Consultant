@@ -7,6 +7,8 @@
 //            cancels an unpaid booking from the private link in their email (the payment deadline does not move)
 //          | confirm { session } - after payment: records the paid invoice (only once)
 //          | expire - run every 5 minutes: reminders, and releases unpaid holds past their deadline.
+//          | staff_slots { id, from, days } / staff_reschedule { id, start, email, note } - staff move a booking to another open time
+//            (the Outlook/Teams meeting moves, so the client gets the updated invitation; the Teams link stays the same)
 import { adminClient, callerProfile, corsHeaders, escapeHtml, hasPerm, json, notifyStaff, rateLimit, sendEmail, sha256 } from "../_shared/common.ts";
 import { bookings, graph, graphDeleteEvent, HUB, notifyTeams } from "../_shared/m365.ts";
 
@@ -75,8 +77,8 @@ function statHolidays(y: number) {
   const p = (m: number, dd: number) => `${y}-${String(m + 1).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
   return new Set([p(0, 1), p(1, nthMon(1, 3)), gf.toISOString().slice(0, 10), p(4, vic), p(6, 1), p(7, nthMon(7, 1)), p(8, nthMon(8, 1)), p(8, 30), p(9, nthMon(9, 2)), p(10, 11), p(11, 25), p(11, 26)]);
 }
-async function calSlots(minutes: number, from: string, to: string, ignoreEvent?: string | null) {
-  const R = await bookingRules(), LEAD = R.lead_hours * 36e5, AHEAD = R.ahead_days * DAY, STEP = R.step_min, AFTER = R.buffer_min * 60000;
+async function calSlots(minutes: number, from: string, to: string, ignoreEvent?: string | null, staffLead = false) {
+  const R = await bookingRules(), LEAD = staffLead ? 30 * 60000 : R.lead_hours * 36e5, AHEAD = R.ahead_days * DAY, STEP = R.step_min, AFTER = R.buffer_min * 60000;
   const now = Date.now(), startT = Math.max(zoned(from, "00:00"), now), endT = zoned(addDays(to, 1), "00:00");
   if (endT <= startT) return [];
   // Times are exchanged with Outlook in UTC only, so a time-zone name can never be read with different rules
@@ -610,6 +612,92 @@ Deno.serve(async (req) => {
         <p style="font-size:13px;color:${MUTED};background:#FBF6EA;border-radius:8px;padding:12px 14px"><b style="color:#1C2333">Need to cancel or change?</b> ${REFUND_POLICY} Reply to this email or call (403) 915-4230.</p>`,
         { title: "Your consultation is confirmed", sub: escapeHtml(fmtAB(d.start)) + " (Alberta time)", pre: `Your consultation on ${fmtAB(d.start, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} is confirmed.` }));
       return json(req, { ok: true, rebooked: p.status === "cancelled_unpaid", joinUrl });
+    }
+    // ── Staff: move a booking to another open time ──
+    if (body.action === "staff_slots" || body.action === "staff_reschedule") {
+      const staff = await callerProfile(req, admin);
+      if (!staff || staff.role === "client" || !(await hasPerm(admin, staff.role, "crm.edit"))) return json(req, { error: "Only staff can reschedule a booking." }, 403);
+      const { data: p } = await admin.from("pending_bookings").select("*").eq("id", String(body.id ?? "")).maybeSingle();
+      if (!p) return json(req, { error: "Booking not found." }, 404);
+      if (!["awaiting_payment", "paid", "free"].includes(p.status)) return json(req, { error: "Only a booked consultation (paid, free or waiting for payment) can be moved. For a cancelled or released one, book a new time." }, 400);
+      const old = p.details as Booking, svc = serviceOf(old);
+      const slotsFor = (from: string, to: string) => cat.cal ? calSlots(svc.minutes, from, to, p.cal_mode !== false ? p.event_id : null, true) : openSlots(svc, from, to);
+
+      if (body.action === "staff_slots") {
+        const from = /^\d{4}-\d{2}-\d{2}$/.test(String(body.from)) ? String(body.from) : localDate(Date.now());
+        const days = Math.min(Math.max(Number(body.days) || 14, 1), 42);
+        const slots = await slotsFor(from, addDays(from, days - 1));
+        return json(req, { tz: TZ, minutes: svc.minutes, service: svc.name, current: new Date(old.start).toISOString(), slots: slots.map((x) => new Date(x.t).toISOString()) });
+      }
+
+      const start = Date.parse(String(body.start ?? ""));
+      if (!start) return json(req, { error: "Choose the new time." }, 400);
+      if (start === old.start) return json(req, { error: "That is already the booked time." }, 400);
+      const day = localDate(start);
+      if (!(await slotsFor(addDays(day, -1), addDays(day, 1))).some((x) => x.t === start)) return json(req, { error: "That time is no longer open. Please choose another time.", taken: true }, 409);
+      const note = String(body.note ?? "").trim().slice(0, 300);
+      const was = fmtAB(old.start, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+      const d: Booking & { moved_from?: number[] } = { ...old, start, moved_from: [...(((old as any).moved_from ?? []) as number[]), old.start].slice(-10) };
+      const end = start + svc.minutes * 60000;
+      const held = p.status === "awaiting_payment";
+
+      // Waiting for payment: a new pay link with the new date (the payment deadline never moves later).
+      let sess: any = null, deadline = 0, pr: Awaited<ReturnType<typeof pricing>> | null = null;
+      if (held) {
+        deadline = Math.min(Date.parse(p.pay_deadline), start - 30 * 60000);
+        if (deadline <= Date.now() + 60000) return json(req, { error: "The payment deadline is too close to move this unpaid booking. Mark it as paid first, or book a new time." }, 400);
+        if (p.session_id) {
+          const cur = await stripe(`checkout/sessions/${p.session_id}`).catch(() => null);
+          if (cur?.payment_status === "paid") { await confirmPaid(p.session_id); return json(req, { error: "The client has just paid. Refresh the page and move it again." }, 409); }
+        }
+        const promo = old.promo ? await findPromo(admin, old.promo, svc.itemId) : null;
+        pr = await pricing(admin, Number(old.price ?? svc.price), old.inCanada !== false, promo);
+        try { sess = await checkout(svc, d, pr, promo, deadline, p.id); }
+        catch (e) { return json(req, { error: `Card payment link could not be made: ${(e as Error).message}` }, 502); }
+      }
+
+      // Move the meeting: Outlook sends the client the updated invitation; the Teams link stays the same.
+      try {
+        if (p.event_id && p.cal_mode !== false) await graph(`/users/${encodeURIComponent(CAL_USER)}/events/${encodeURIComponent(p.event_id)}`, { method: "PATCH", body: JSON.stringify({
+          start: when(start), end: when(end), body: { contentType: "Text", content: eventText(d, held ? deadline : undefined) } }) });
+        else if (p.event_id) await bookings(`/appointments/${p.event_id}`, { method: "PATCH", body: JSON.stringify({ "@odata.type": "#microsoft.graph.bookingAppointment",
+          startDateTime: when(start), endDateTime: when(end) }) });
+      } catch (e) {
+        if (sess) await stripe(`checkout/sessions/${sess.id}/expire`, {}).catch(() => null);
+        return json(req, { error: `The Outlook meeting could not be moved, so nothing was changed: ${(e as Error).message}` }, 502);
+      }
+
+      const upd: Record<string, unknown> = { details: d };
+      if (held) {
+        if (p.session_id) await stripe(`checkout/sessions/${p.session_id}/expire`, {}).catch(() => null);
+        Object.assign(upd, { session_id: sess.id, pay_url: sess.url, pay_deadline: new Date(deadline).toISOString() });
+      }
+      const { data: claim } = await admin.from("pending_bookings").update(upd).eq("id", p.id).eq("status", p.status).select("id");
+      if (!claim?.length) return json(req, { error: "This booking changed while moving it (for example it was just paid). Refresh the page and check the time." }, 409);
+
+      let joinUrl: string | null = null;
+      const by = staff.full_name ?? "staff";
+      if (p.appointment_id) {
+        const { data: a } = await admin.from("appointments").select("notes, meeting_link, contact_id").eq("id", p.appointment_id).maybeSingle();
+        joinUrl = a?.meeting_link ?? null;
+        await admin.from("appointments").update({ starts_at: new Date(start).toISOString(), ends_at: new Date(end).toISOString(),
+          notes: `${String(a?.notes ?? "")}\nMoved by ${by} (was ${was})${note ? `: ${note}` : "."}` }).eq("id", p.appointment_id);
+      }
+      const { data: c } = await admin.from("contacts").select("id").ilike("email", old.email).order("created_at").limit(1).maybeSingle();
+      if (c?.id) await admin.from("activities").insert({ type: "note", contact_id: c.id, author_id: staff.id, body: `Consultation moved from ${was} to ${fmtAB(start)} (Alberta time)${note ? `: ${note}` : "."}` });
+
+      if (body.email !== false) {
+        if (held && pr) await payEmail(svc, d, pr, sess.url, deadline, p.manage_token, true);
+        else await sendEmail(d.email, `Your consultation has moved to ${fmtAB(start, { month: "short", day: "numeric" })}`, mailShell(
+          `<p>Hello ${escapeHtml(d.name)},</p><p>Your consultation has been moved to a new time. <b>Nothing else changes</b>: ${p.status === "free" ? "there is still nothing to pay" : "your payment stays on file"}${joinUrl ? " and the Teams link is the same" : ""}.</p>
+          ${apptCard(svc.name, start, d.tz)}
+          <p style="font-size:13px;color:${MUTED}">Was: ${escapeHtml(was)} (Alberta time)</p>
+          ${joinUrl ? `<p style="margin:22px 0 8px">${btn(joinUrl, "Join the Microsoft Teams meeting")}</p>` : ""}
+          <p style="font-size:13px;color:${MUTED};background:#FBF6EA;border-radius:8px;padding:12px 14px"><b style="color:#1C2333">Does this time not work?</b> Reply to this email or call (403) 915-4230.</p>`,
+          { title: "Your consultation has a new time", sub: escapeHtml(fmtAB(start)) + " (Alberta time)", pre: `Your consultation is now on ${fmtAB(start, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} (Alberta time).` }));
+      }
+      await notifyTeams(admin, `🔁 Booking moved by ${by}: ${svc.name}`, `${d.name} · ${d.email}\nNow: ${fmtAB(start)} (Alberta time)\nWas: ${fmtAB(old.start)}${note ? `\n${note}` : ""}`, HUB, false, "client");
+      return json(req, { ok: true, start: new Date(start).toISOString(), was: new Date(old.start).toISOString(), emailed: body.email !== false });
     }
     if (body.action === "promo") {
       if (!service) return json(req, { error: "Please choose a consultation." }, 400);
