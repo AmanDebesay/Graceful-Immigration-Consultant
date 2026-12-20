@@ -279,7 +279,7 @@ function buildShell() {
   const pal = (localStorage.getItem('gi-pal') || '').replace(/[^a-z]/g, '');
   app.innerHTML = `<div class="layout${classic ? '' : ' pro'}"${pal ? ` data-pal="${pal}"` : ''}>
     <aside class="sidebar" id="sidebar">
-      <a class="sb-brand" href="#/"><img src="../public/img/logo-emblem.png" alt=""><b>GRACEFUL</b><span>Immigration Consultant Inc.</span></a>
+      <a class="sb-brand" href="#/"><img src="../public/img/logo-emblem.png" alt=""><b>GRACEFUL</b><span>Immigration Consultant Inc.</span><em class="sb-lic" title="Regulated Canadian Immigration Consultant, licensed to appear before the Immigration and Refugee Board">RCIC-IRB</em></a>
       <nav class="sb-nav" id="sbNav"></nav>
       <div class="sb-foot"><a class="sb-help" href="#/guide">${icon('book')}<span><b>Need help?</b><small>How the dashboard works</small></span>${icon('arrowr')}</a>
         <a class="sb-site" href="../public/index.html" target="_blank" rel="noopener">View website ↗</a></div>
