@@ -89,6 +89,9 @@ Deno.serve(async (req) => {
       const raw = String(m.body?.content ?? "");
       const text = m.body?.contentType === "html" ? htmlToText(raw) : raw;
       // Only money received (not "you sent", "request", "cancelled" or "declined" notices).
+      // Money YOU sent (a refund or payment out): "X has accepted your transfer", "Your transfer to X was deposited".
+      // Refunds are recorded on the invoice (Refund), so these notices are not money received.
+      if (/accepted your (?:money |interac )?(?:e-)?transfer|your (?:money |interac )?(?:e-)?transfer (?:to|of|was|has)|transfer you sent|a accept[ée] (?:votre|ton) virement|votre virement (?:à|a|de)\b/i.test(subject)) { skip(m, box, "Money you sent (a refund or payment out): record it with Refund on the invoice, not as a receipt"); continue; }
       if (/(you sent|request|cancel|declin|expired|reminder|demande|annul)/i.test(subject) && !/received|sent you|deposited|d[ée]pos[ée]|re[çc]u/i.test(subject)) { skip(m, box, "Not money received (sent, request, cancelled or reminder notice)"); continue; }
       const p = parseInterac(subject, text);
       if (!p.amount) { skip(m, box, "No dollar amount found in the email"); continue; }
