@@ -1,5 +1,5 @@
 // Pathway assessments: the RCIC's route assessment (Pathway map tool) for each client, saved to the client file.
-import { db, state, can, esc, icon, fmtDate, timeAgo, staffName, modal, fail, rpc, toast } from '../core.js';
+import { db, state, can, esc, icon, fmtDate, timeAgo, staffName, modal, fail, rpc, toast, kpis, pctChange, pager as pagerOf } from '../core.js';
 import { contactsList, contactOptions, clearFinCache } from '../fin.js';
 
 export const PA_BADGE = (s) => s === 'final' ? '<span class="badge b-GREEN">Final</span>' : '<span class="badge b-gold">Draft</span>';
@@ -133,25 +133,131 @@ export const pathwayRows = (list, withClient = true) => `<table class="t"><thead
     <td style="text-align:right">${canDeletePathway(p) ? `<button class="btn btn-ghost btn-sm" data-padel="${p.id}" data-num="${esc(p.number)}" data-st="${p.status}" data-client="${esc(p.contacts?.full_name || '')}" title="Delete" aria-label="Delete ${esc(p.number)}">${icon('trash')}</button>` : ''}</td></tr>`).join('')}</tbody></table>`;
 
 export async function render(el) {
-  let status = 'all';
-  el.innerHTML = `<div class="toolbar">
-      <div class="seg" id="seg">${[['all', 'All'], ['draft', 'Drafts'], ['final', 'Final']].map(([k, l]) => `<button data-k="${k}">${l}</button>`).join('')}</div>
-      <div class="grow"></div>
-      <a class="btn" href="/app/tools/pathway-map.html" target="_blank" rel="noopener">${icon('external')} Open tool on its own</a>
-      ${can('pathway.edit') ? `<button class="btn btn-primary" id="new">${icon('plus')} New pathway assessment</button>` : ''}</div>
-    <div class="alert info">Use this as the client's intake too: choose <b>New client</b> and the client file is created for you. Give advice after the Initial Consultation Agreement is signed. Answers save to the client file as you go; the RCIC marks the assessment <b>final</b> once reviewed.</div>
-    <div class="card"><div class="table-wrap" id="list"></div></div>`;
-  const seg = el.querySelector('#seg');
-  seg.onclick = (e) => { if (e.target.dataset.k) { status = e.target.dataset.k; load(); } };
+  const PA_CSS = `<style id="paCss">
+.pa-w{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:18px;align-items:start}@media (max-width:1250px){.pa-w{grid-template-columns:1fr}}
+.pa-tb{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}.pa-tb .grow{flex:1}
+.pa-t{min-width:1020px}.pa-t td b{color:#0F1B33}.pa-t td:nth-child(2){white-space:nowrap}.pa-t td small{display:block;color:#5B6678;font-size:12.5px;margin-top:1px}
+.pa-rt{display:flex;gap:10px;align-items:flex-start;min-width:230px;max-width:340px}.pa-rt svg{width:22px;height:22px;color:#1F56D0;flex:none;margin-top:1px}.pa-rt span{font-weight:700;color:#0F1B33}
+.pa-by{display:flex;gap:8px;align-items:center;white-space:nowrap}.pa-by i{width:30px;height:30px;border-radius:50%;background:#E0EAFF;color:#1C46A8;display:grid;place-items:center;font-style:normal;font-size:11px;font-weight:800}
+.pa-t th.srt{cursor:pointer;user-select:none;white-space:nowrap}.pa-t th.srt::after{content:' ⇅';color:#98A2B3}
+.pa-side{display:flex;flex-direction:column;gap:16px}
+.pa-p{background:#fff;border:1px solid #E1E6EF;border-radius:18px;padding:16px 18px;box-shadow:0 1px 2px rgba(17,26,44,.05),0 12px 28px -20px rgba(17,26,44,.35)}
+.pa-p h3{margin:0 0 12px;font:800 16px var(--sans);color:#0F1B33;letter-spacing:0;text-transform:none;display:flex;gap:8px;align-items:center}.pa-p h3 svg{width:20px;height:20px;color:#E8912D}
+.pa-hd{background:linear-gradient(135deg,#0E2A5E,#1C46A8);color:#fff;border-color:#1C46A8}.pa-hd h3{color:#fff}.pa-hd h3 svg{color:#F0C060}
+.pa-li{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}.pa-li button{display:flex;gap:10px;align-items:center;text-align:left;border:0;background:rgba(255,255,255,.1);color:#fff;border-radius:10px;padding:9px 10px;font:inherit;font-size:13px;cursor:pointer}.pa-li button:hover{background:rgba(255,255,255,.18)}.pa-li svg{width:17px;height:17px;color:#F0C060;flex:none}
+.pa-dn{display:flex;flex-direction:column;gap:14px;align-items:center}.pa-dn .r{position:relative;width:128px;height:128px;flex:none}.pa-dn svg{width:100%;height:100%;transform:rotate(-90deg)}
+.pa-dn .r div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}.pa-dn .r b{font-size:26px;font-weight:800;color:#0F1B33;line-height:1}.pa-dn .r small{font-size:11.5px;color:#5B6678;font-weight:600}
+.pa-lg{width:100%;display:flex;flex-direction:column;gap:7px;min-width:0}.pa-lg div{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12.5px;color:#1F2937}.pa-lg i{width:10px;height:10px;border-radius:50%}.pa-lg span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.pa-lg em{font-style:normal;font-weight:700;white-space:nowrap}
+.pa-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;background:#fff;border:1px solid #E4E8EF;border-radius:12px;box-shadow:0 18px 40px -16px rgba(15,27,51,.4);padding:6px;min-width:200px;text-align:left}
+.pa-menu a,.pa-menu button{display:flex;gap:8px;align-items:center;width:100%;border:0;background:none;padding:9px 10px;border-radius:8px;font:inherit;font-size:13.5px;color:#1F2937;cursor:pointer;text-decoration:none}.pa-menu a:hover,.pa-menu button:hover{background:#F2F6FF}.pa-menu svg{width:16px;height:16px;color:#475467}
+</style>`;
+  let tab = 'all', q = '', fRoute = '', fBy = '', fPer = 'all', sort = ['up', -1];
+  const sel = new Set();
+  el.innerHTML = `${PA_CSS}<div id="paK"></div><div class="pa-w"><div style="min-width:0">
+      <div class="pa-tb"><div class="seg" id="seg"></div><div class="grow"></div>
+        <a class="btn" href="/app/tools/pathway-map.html" target="_blank" rel="noopener">${icon('external')} Open tool on its own</a>
+        ${can('pathway.edit') ? `<button class="btn btn-primary" id="new">${icon('plus')} New pathway assessment</button>` : ''}<button class="btn" id="paX">${icon('download')} Export</button></div>
+      <div class="alert info">Use this as the client's intake too: choose <b>New client</b> and the client file is created for you. Give advice after the Initial Consultation Agreement is signed. Answers save to the client file as you go; the RCIC marks the assessment <b>final</b> once reviewed.</div>
+      <div class="fl-row"><div class="fl-s">${icon('search')}<input class="input" id="paQ" placeholder="Search by name, number or pathway…" autocomplete="off"></div>
+        <select class="input" id="paR"><option value="">All pathways</option></select><select class="input" id="paB"><option value="">All assessors</option></select>
+        <select class="input" id="paD" title="By the date it was last updated"><option value="all">All time</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 12 months</option></select></div>
+      <div class="card"><div class="table-wrap" id="list"></div><div id="paPg"></div></div></div>
+    <aside class="pa-side" id="paSide"></aside></div>`;
   el.querySelector('#new')?.addEventListener('click', () => startPathway().catch(fail));
-  async function load() {
-    seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === status));
-    let q = db.from('pathway_assessments').select('id, number, status, top_route, urgent_flags, updated_at, updated_by, created_by, contacts(full_name)').order('updated_at', { ascending: false }).limit(300);
-    if (status !== 'all') q = q.eq('status', status);
-    const { data, error } = await q, box = el.querySelector('#list');
-    if (error) { box.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
-    box.innerHTML = data.length ? pathwayRows(data) : `<div class="empty">${icon('route')}<div>No pathway assessments yet.</div></div>`;
-    wirePathwayDelete(box, load);
+  const [{ data, error }, { data: cs }] = await Promise.all([
+    db.from('pathway_assessments').select('id, number, status, top_route, urgent_flags, case_id, contact_id, created_at, updated_at, updated_by, created_by, contacts(full_name, email)').order('updated_at', { ascending: false }).limit(2000),
+    db.from('cases').select('contact_id').limit(5000)]);
+  if (error) { el.querySelector('#list').innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
+  const all = data || [], withCase = new Set((cs || []).map((c) => c.contact_id));
+  const conv = (p) => !!p.case_id || withCase.has(p.contact_id);
+  const RICON = [[/refug|protect|asylum|\birb\b|\brpd\b|\brad\b/i, 'shield', 'Refugee & protection'], [/h&c|humanit/i, 'heart', 'Humanitarian (H&C)'], [/citizen/i, 'flag', 'Citizenship'],
+    [/visit|trv|super ?visa|\beta\b/i, 'send', 'Visitor visa (TRV)'], [/study|student/i, 'book', 'Study permit'], [/work|lmia|owp|pgwp|employ/i, 'briefcase', 'Work permit'],
+    [/spous|partner|common.?law|parent|grandparent|child|famil|sponsor/i, 'users', 'Family sponsorship'], [/express|pnp|nomin|permanent|\bpr\b|skilled|economic/i, 'award', 'Permanent residence'],
+    [/appeal|refus|judicial|reconsider/i, 'scale', 'Refusal / appeal']];
+  const cat = (p) => RICON.find(([re]) => re.test(p.top_route || ''));
+  const ric = (p) => (cat(p) || [0, 'route'])[1];
+  const routeName = (p) => (cat(p) || [0, 0, ''])[2] || String(p.top_route || '').trim() || '—';
+  const who = (p) => p.updated_by || p.created_by;
+  const routes = [...new Set(all.map(routeName).filter((r) => r !== '—'))].sort(), bys = [...new Set(all.map(who).filter(Boolean))];
+  el.querySelector('#paR').innerHTML += routes.map((r) => `<option>${esc(r)}</option>`).join('');
+  el.querySelector('#paB').innerHTML += bys.map((b) => `<option value="${b}">${esc(staffName(b))}</option>`).join('');
+
+  // figures
+  const n = all.length, drafts = all.filter((p) => p.status === 'draft'), finals = all.filter((p) => p.status === 'final'), urgent = all.filter((p) => p.urgent_flags > 0), cv = all.filter(conv);
+  const m0 = new Date(); m0.setDate(1); m0.setHours(0, 0, 0, 0); const m1 = new Date(m0); m1.setMonth(m1.getMonth() - 1);
+  const tm = all.filter((p) => new Date(p.created_at) >= m0).length, lm = all.filter((p) => new Date(p.created_at) >= m1 && new Date(p.created_at) < m0).length, ch = pctChange(tm, lm);
+  const pc = (x) => (n ? `${Math.round((x / n) * 100)}% of total` : '—');
+  el.querySelector('#paK').innerHTML = kpis([
+    { icon: 'layers', label: 'Total assessments', value: n, tone: 'blue', ...(ch == null ? { note: `${tm} new this month` } : { note: `${ch >= 0 ? '+' : ''}${ch}% from last month`, up: ch >= 0, down: ch < 0 }) },
+    { icon: 'clock', label: 'Draft', value: drafts.length, tone: 'amber', note: pc(drafts.length), key: 'draft' },
+    { icon: 'check', label: 'Final', value: finals.length, tone: 'green', note: pc(finals.length), key: 'final' },
+    { icon: 'alert', label: 'Urgent flags', value: urgent.length, tone: 'red', note: urgent.length ? 'need a quick look' : 'none', warn: !!urgent.length, key: 'urgent' },
+    { icon: 'users', label: 'Converted to case', value: cv.length, tone: 'purple', note: n ? `${Math.round((cv.length / n) * 100)}% conversion rate` : '—' }]);
+  el.querySelectorAll('[data-kp]').forEach((t) => (t.onclick = () => { tab = tab === t.dataset.kp ? 'all' : t.dataset.kp; draw(); }));
+
+  // side panels: what needs attention (from the records, no AI) and assessments by top pathway
+  const finalNoCase = finals.filter((p) => !conv(p)), oldDraft = drafts.filter((p) => (Date.now() - new Date(p.updated_at)) / 864e5 > 14);
+  const att = [[drafts.length, `${drafts.length} draft${drafts.length === 1 ? '' : 's'} to review and finalize`, 'draft'], [urgent.length, `${urgent.length} with urgent flags`, 'urgent'],
+    [finalNoCase.length, `${finalNoCase.length} final, no case opened yet`, 'final'], [oldDraft.length, `${oldDraft.length} draft${oldDraft.length === 1 ? '' : 's'} not touched for 14+ days`, 'draft']].filter((x) => x[0]);
+  const grp = {}; all.forEach((p) => { const r = routeName(p); grp[r] = (grp[r] || 0) + 1; });
+  const top = Object.entries(grp).filter(([r]) => r !== '—').sort((a, b) => b[1] - a[1]), main = top.slice(0, 4), other = n - main.reduce((s, x) => s + x[1], 0);
+  const segs = main.concat(other ? [['Other', other]] : []), COL = ['#1F6FEB', '#A259E6', '#F5B70A', '#22C55E', '#CBD2DC'], C = 2 * Math.PI * 40;
+  let off = 0;
+  const arcs = n ? segs.map(([, v], i) => { const len = (v / n) * C, a = `<circle cx="50" cy="50" r="40" fill="none" stroke="${COL[i]}" stroke-width="14" stroke-dasharray="${Math.max(0, len - 1).toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}"/>`; off += len; return a; }).join('') : '<circle cx="50" cy="50" r="40" fill="none" stroke="#EEF1F5" stroke-width="14"/>';
+  el.querySelector('#paSide').innerHTML = `<div class="pa-p pa-hd"><h3>${icon('sparkle')} Needs your attention</h3><div class="pa-li">${att.map(([, t, k]) => `<button data-go="${k}">${icon('checksq')}${esc(t)}</button>`).join('') || `<button disabled>${icon('check')} All caught up</button>`}</div>
+      ${drafts.length && can('pathway.finalize') ? `<button class="btn" style="width:100%;justify-content:center" data-go="draft">Review drafts ${icon('arrowr')}</button>` : ''}</div>
+    <div class="pa-p"><h3>${icon('route')} Assessments by top pathway</h3><div class="pa-dn"><div class="r"><svg viewBox="0 0 100 100" aria-hidden="true">${arcs}</svg><div><b>${n}</b><small>assessments</small></div></div>
+      <div class="pa-lg">${segs.map(([r, v], i) => `<div><i style="background:${COL[i]}"></i><span title="${esc(r)}">${esc(r)}</span><em>${v} (${Math.round((v / n) * 100)}%)</em></div>`).join('') || '<div><span>No assessments yet</span></div>'}</div></div></div>`;
+  el.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { tab = b.dataset.go; draw(); }));
+
+  const seg = el.querySelector('#seg');
+  seg.onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (k) { tab = k; draw(); } };
+  const on = (id, ev, fn) => { el.querySelector(id)[ev] = (e) => { fn(e.target.value); draw(); }; };
+  on('#paQ', 'oninput', (v) => (q = v.trim().toLowerCase())); on('#paR', 'onchange', (v) => (fRoute = v)); on('#paB', 'onchange', (v) => (fBy = v)); on('#paD', 'onchange', (v) => (fPer = v));
+  const rows = () => { const since = fPer === 'all' ? '' : new Date(Date.now() - +fPer * 864e5).toISOString();
+    const r = all.filter((p) => (tab === 'all' || (tab === 'urgent' ? p.urgent_flags > 0 : p.status === tab)) && (!fRoute || routeName(p) === fRoute) && (!fBy || who(p) === fBy) && (!since || p.updated_at >= since)
+      && (!q || `${p.number} ${p.contacts?.full_name} ${p.contacts?.email} ${p.top_route}`.toLowerCase().includes(q)));
+    const key = { num: (p) => p.number, cl: (p) => String(p.contacts?.full_name || '').toLowerCase(), st: (p) => p.status, up: (p) => p.updated_at };
+    return r.sort((a, b) => (key[sort[0]](a) > key[sort[0]](b) ? 1 : key[sort[0]](a) < key[sort[0]](b) ? -1 : 0) * sort[1]); };
+  const fmtWhen = (d) => { const x = new Date(d); return `${fmtDate(x.toLocaleDateString('en-CA'))}<small>${x.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' })}</small>`; };
+  const ini = (id) => esc(staffName(id).split(' ').map((w) => w[0]).join('').slice(0, 2));
+  function draw() {
+    seg.innerHTML = [['all', 'All', n], ['draft', 'Drafts', drafts.length], ['final', 'Final', finals.length], ['urgent', 'Urgent', urgent.length]].map(([k, l, c]) => `<button data-k="${k}" class="${tab === k ? 'on' : ''}">${l} (${c})</button>`).join('');
+    el.querySelectorAll('[data-kp]').forEach((t) => t.classList.toggle('on', t.dataset.kp === tab));
+    const list = rows(), box = el.querySelector('#list');
+    if (!list.length) { box.innerHTML = `<div class="empty">${icon('route')}<div>${n ? 'No assessments match these filters.' : 'No pathway assessments yet.'}</div></div>`; el.querySelector('#paPg').innerHTML = ''; return; }
+    box.innerHTML = `<table class="t pa-t"><thead><tr><th style="width:40px"><input type="checkbox" id="paAll" aria-label="Select all"></th><th class="srt" data-s="num">Number</th><th class="srt" data-s="cl">Client</th><th>Top route / pathway</th><th>Urgent</th><th class="srt" data-s="st">Status</th><th class="srt" data-s="up">Updated</th><th>By</th><th style="text-align:right">Actions</th></tr></thead><tbody id="paTb"></tbody></table>`;
+    box.querySelectorAll('[data-s]').forEach((h) => (h.onclick = () => { sort = [h.dataset.s, sort[0] === h.dataset.s ? -sort[1] : (h.dataset.s === 'up' ? -1 : 1)]; draw(); }));
+    box.querySelector('#paAll').onchange = (e) => { list.forEach((p) => (e.target.checked ? sel.add(p.id) : sel.delete(p.id))); box.querySelectorAll('[data-ck]').forEach((c) => (c.checked = e.target.checked)); };
+    pagerOf(el.querySelector('#paPg'), list, (page) => {
+      box.querySelector('#paTb').innerHTML = page.map((p) => { const rest = cat(p) ? String(p.top_route || '') : '';
+        return `<tr class="click" data-id="${p.id}"><td><input type="checkbox" data-ck="${p.id}" ${sel.has(p.id) ? 'checked' : ''} aria-label="Select"></td><td><b>${esc(p.number)}</b></td>
+        <td><b>${esc(p.contacts?.full_name || '—')}</b>${p.contacts?.email ? `<small>${esc(p.contacts.email)}</small>` : ''}</td>
+        <td><div class="pa-rt">${icon(ric(p))}<div><span>${esc(routeName(p))}</span>${rest ? `<small>(${esc(rest)})</small>` : ''}</div></div></td>
+        <td>${p.urgent_flags ? `<span class="badge b-RED">${icon('alert')} Yes${p.urgent_flags > 1 ? ` (${p.urgent_flags})` : ''}</span>` : '—'}</td>
+        <td>${p.status === 'final' ? '<span class="badge b-GREEN dot">Final</span>' : '<span class="badge b-gold dot">Draft</span>'}${conv(p) ? '<small>case opened</small>' : ''}</td>
+        <td style="white-space:nowrap">${fmtWhen(p.updated_at)}</td><td><span class="pa-by"><i>${ini(who(p))}</i>${esc(staffName(who(p)))}</span></td>
+        <td style="text-align:right;position:relative"><button class="act" data-act="${p.id}" aria-label="Actions">${icon('dots')}</button></td></tr>`; }).join('');
+      box.querySelectorAll('[data-ck]').forEach((c) => { c.onclick = (e) => e.stopPropagation(); c.onchange = () => (c.checked ? sel.add(c.dataset.ck) : sel.delete(c.dataset.ck)); });
+      box.querySelectorAll('[data-act]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); rowMenu(b, all.find((x) => x.id === b.dataset.act)); }));
+      box.querySelectorAll('tr[data-id]').forEach((r) => (r.onclick = (e) => { if (!e.target.closest('.act,.pa-menu,input')) location.hash = `#/pathways/${r.dataset.id}`; }));
+    }, { noun: 'assessments' });
   }
-  load();
+  function rowMenu(btn, p) {
+    document.querySelector('.pa-menu')?.remove();
+    const m = document.createElement('div'); m.className = 'pa-menu';
+    m.innerHTML = `<a href="#/pathways/${p.id}">${icon('route')} Open assessment</a>${p.contact_id ? `<a href="#/contacts/${p.contact_id}">${icon('user')} Open client file</a>` : ''}${p.contacts?.email ? `<a href="mailto:${esc(p.contacts.email)}">${icon('mail')} Email the client</a>` : ''}
+      ${canDeletePathway(p) ? `<button data-del>${icon('trash')} Delete</button>` : ''}`;
+    btn.parentElement.appendChild(m);
+    m.onclick = async (e) => { e.stopPropagation(); const d = e.target.closest('[data-del]'); m.remove(); if (d && await deletePathway({ id: p.id, number: p.number, status: p.status, client: p.contacts?.full_name })) render(el); else if (e.target.closest('a')) location.hash = e.target.closest('a').getAttribute('href'); };
+    setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }));
+  }
+  el.querySelector('#paX').onclick = () => {
+    const list = sel.size ? all.filter((p) => sel.has(p.id)) : rows(); if (!list.length) return toast('Nothing to export', true);
+    const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = [['Number', 'Client', 'Email', 'Top route', 'Urgent flags', 'Status', 'Case opened', 'Updated', 'By'].map(cell).join(',')]
+      .concat(list.map((p) => [p.number, p.contacts?.full_name, p.contacts?.email, p.top_route, p.urgent_flags, p.status, conv(p) ? 'Yes' : 'No', String(p.updated_at).slice(0, 16).replace('T', ' '), staffName(who(p))].map(cell).join(',')));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv.join('\r\n')], { type: 'text/csv' })); a.download = 'pathway-assessments.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  draw();
 }
