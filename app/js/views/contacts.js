@@ -72,7 +72,7 @@ const PROG = [[/spous|partner|common.?law/i, 'Spousal sponsorship', 'heart'], [/
   [/citizen/i, 'Citizenship', 'maple'], [/express|pnp|nomin|permanent|\bpr\b|economic|skilled/i, 'Permanent residence', 'award'],
   [/h&c|humanitarian/i, 'H&C', 'heart'], [/refus|reconsider|judicial|appeal/i, 'Refusal / appeal', 'scale'], [/gcms|atip|status check/i, 'GCMS / status check', 'file'],
   [/review/i, 'Document review', 'file'], [/consult/i, 'Consultation', 'chat']];
-function program(c, kase) {
+export function program(c, kase) {
   const txt = kase ? `${kase.application_type || ''} ${kase.title || ''}` : '';
   const plan = c.journey_plan?.type && PLANS[c.journey_plan.type]?.label;
   const svc = Array.isArray(c.services) ? c.services.join(' ') : String(c.services || '');
