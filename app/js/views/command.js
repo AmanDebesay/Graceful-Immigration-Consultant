@@ -4,7 +4,7 @@
 import { db, state, can, esc, icon, fmtDate, toast, fail } from '../core.js';
 
 const CSS = `<style id="ccCss">
-.cc{display:flex;flex-direction:column;gap:20px;color:#1C2333}
+.cc{display:flex;flex-direction:column;gap:20px;color:#1C2333}.cc-mv{display:flex;flex-direction:column;gap:20px}#ccMvBar{margin:-12px 0 -12px}
 .cc-top{display:flex;flex-wrap:wrap;align-items:center;gap:14px}
 .cc-top .hi{flex:1 1 320px;display:flex;flex-direction:column;gap:2px}
 .cc-top .hi span{font-size:13px;color:#F2C462;font-weight:600}
@@ -74,18 +74,19 @@ export async function render(el, _p, ctx) {
       <button type="button" class="cc-search" id="ccFind">${icon('search')} Search a client, file or UCI…<kbd>Ctrl K</kbd></button>
       ${owner ? `<button type="button" class="cc-new xl" id="ccXl" title="Download every client, file, billing line, trust line, key date, document and activity as the Client Tracker workbook">${icon('file')} Export to Excel</button>` : ''}
       <button type="button" class="cc-new" id="ccNew">${icon('plus')} New</button></div>
-    <section class="cc-focus" aria-label="Focus now"><div class="h"><h2>Focus now</h2><span>The things that matter most today. Everything else can wait.</span></div>
-      <div class="cc-fg" id="ccFocus"><div class="cc-f"><p>Looking at your day…</p></div></div></section>
-    <section class="cc-k" id="ccKpi" aria-label="Practice numbers"></section>
-    ${fin ? '<section class="cc-card" id="ccMoney" aria-label="Money in by day"></section>' : ''}
-    <div class="cc-2"><section class="cc-card wide" id="ccPipe" aria-label="Where every client is"></section><section class="cc-card" id="ccToday" aria-label="Today"></section></div>
-    ${crm ? '<section class="cc-card" id="ccRisk" aria-label="Files needing attention"></section>' : ''}
-    <section class="cc-ai" aria-label="Shortcuts"><b>Shortcuts</b>
+    <div id="ccMvBar"></div><div class="cc-mv" id="ccMv"><div data-card="focus"><section class="cc-focus" aria-label="Focus now"><div class="h"><h2>Focus now</h2><span>The things that matter most today. Everything else can wait.</span></div>
+      <div class="cc-fg" id="ccFocus"><div class="cc-f"><p>Looking at your day…</p></div></div></section></div>
+    <div data-card="kpi"><section class="cc-k" id="ccKpi" aria-label="Practice numbers"></section></div>
+    ${fin ? '<div data-card="money"><section class="cc-card" id="ccMoney" aria-label="Money in by day"></section></div>' : ''}
+    <div data-card="pipe"><div class="cc-2"><section class="cc-card wide" id="ccPipe" aria-label="Where every client is"></section><section class="cc-card" id="ccToday" aria-label="Today"></section></div></div>
+    ${crm ? '<div data-card="risk"><section class="cc-card" id="ccRisk" aria-label="Files needing attention"></section></div>' : ''}
+    <div data-card="shortcuts"><section class="cc-ai" aria-label="Shortcuts"><b>Shortcuts</b>
       <a class="cc-chip" href="#/today">${icon('sun')} Everything due today</a>
       ${owner ? `<a class="cc-chip" href="#/intake">${icon('sparkle')} Read a new IRCC letter or email with AI</a><a class="cc-chip" href="#/assistant?q=${encodeURIComponent('What changed recently in IRCC processing that could affect my clients?')}">${icon('sparkle')} Ask the assistant</a>` : ''}
       ${fin ? `<a class="cc-chip" href="#/trust">${icon('lock')} Trust transfers</a>` : ''}
-      <a class="cc-chip" href="#/overview">${icon('bars')} Practice overview and charts</a></section>
+      <a class="cc-chip" href="#/overview">${icon('bars')} Practice overview and charts</a></section></div></div>
   </div>`;
+  import('../sortable-cards.js').then((m) => m.sortableCards(el.querySelector('#ccMv'), 'command', { bar: el.querySelector('#ccMvBar') })).catch(() => {});
   el.querySelector('#ccFind').onclick = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
   const xl = el.querySelector('#ccXl');
   if (xl) xl.onclick = async () => {

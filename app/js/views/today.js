@@ -5,7 +5,9 @@
 import { db, state, can, esc, icon, fmtDate, timeAgo, toast, fail, callFn, modal, rpc } from '../core.js';
 
 const CSS = `<style>
-.td-head{color:#fff;margin-bottom:16px}.td-head h2{font-family:var(--serif);font-size:28px;margin:4px 0}.td-head p{margin:0;color:#E9D8AE}
+.td-head{color:#fff;margin-bottom:16px}.td-kick{display:inline-flex;gap:6px;align-items:center;color:#F2C462;font-weight:800;letter-spacing:.1em;font-size:12px;text-transform:uppercase}.td-kick svg{width:16px;height:16px}
+.td-start{display:inline-flex;gap:6px;align-items:center;margin-top:10px;font-size:12.5px;color:#E9D8AE;cursor:pointer}
+.pro .td-kick{color:var(--accent)}.pro .td-start{color:var(--muted)}.td-head h2{font-family:var(--serif);font-size:28px;margin:4px 0}.td-head p{margin:0;color:#E9D8AE}
 .td-chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.td-chip{display:inline-flex;gap:6px;align-items:center;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.1);color:#fff;font-size:13px;font-weight:600;text-decoration:none;border:1px solid rgba(255,255,255,.18)}
 .td-chip b{font-size:15px}.td-chip.r{background:rgba(217,45,32,.25);border-color:rgba(255,120,110,.5)}.td-chip.ok{background:rgba(18,183,106,.2)}
 .td-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:16px}
@@ -28,11 +30,11 @@ const q = (on, p) => (on ? p.then((r) => r.data || []).catch(() => []) : Promise
 export async function render(el) {
   const me = state.profile.id, owner = state.profile.role === 'owner', crm = can('crm.view'), fin = can('finance.view');
   const hour = +new Date().toLocaleString('en-CA', { timeZone: 'America/Edmonton', hour: 'numeric', hour12: false });
-  el.innerHTML = `${CSS}<div class="td-head"><span class="ai-badge" style="color:#F2C462;font-weight:800;letter-spacing:.1em;font-size:12px;text-transform:uppercase">${icon('sun')} Today</span>
+  el.innerHTML = `${CSS}<div class="td-head"><span class="td-kick">${icon('sun')} Today</span>
     <h2>Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, ${esc((state.profile.full_name || '').split(' ')[0])}</h2>
     <p>${new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton', weekday: 'long', month: 'long', day: 'numeric' })} · everything that needs you, most urgent first.</p><div class="td-chips" id="chips"></div>
-    <label style="display:inline-flex;gap:6px;align-items:center;margin-top:10px;font-size:12.5px;color:#E9D8AE;cursor:pointer"><input type="checkbox" id="startToday" ${localStorage.getItem('gi_start') === 'today' ? 'checked' : ''}> Open the dashboard on Today</label></div>
-    <div class="td-grid" id="grid"><div class="loading"><div class="spin"></div>Gathering your day…</div></div>`;
+    <label class="td-start"><input type="checkbox" id="startToday" ${localStorage.getItem('gi_start') === 'today' ? 'checked' : ''}> Open the dashboard on Today</label></div>
+    <div id="tdBar"></div><div class="td-grid" id="grid"><div class="loading"><div class="spin"></div>Gathering your day…</div></div>`;
   const [calls, dls, tasks, agrs, trust, invs, drafts, appts, tt] = await Promise.all([
     q(crm, db.from('calls').select('id, occurred_at, direction, status, from_number, to_number, caller_name, called_back_at, category, contact_id').gte('occurred_at', new Date(Date.now() - 21 * 864e5).toISOString()).order('occurred_at', { ascending: false }).limit(500)),
     q(crm, db.from('deadlines').select('id, title, due_on, owner, contact_id, contacts(full_name)').eq('done', false).lte('due_on', day(7)).order('due_on').limit(30)),
@@ -55,7 +57,8 @@ export async function render(el) {
     && !((later.get(key(c.from_number)) || 0) > +new Date(c.occurred_at)) && !seen.has(key(c.from_number) || c.id) && seen.add(key(c.from_number) || c.id));
   const waitSign = agrs.filter((a) => a.status !== 'signed'), noCopy = agrs.filter((a) => a.status === 'signed' && !a.copy_sent_at);
 
-  const card = (ico, title, n, body, red) => `<section class="td-card"><h3>${icon(ico)}${title}<span class="n${red && n ? ' r' : ''}">${n}</span></h3>${body}</section>`;
+  const slug = (t) => t.toLowerCase().replace(/<[^>]+>|&[a-z]+;/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const card = (ico, title, n, body, red) => `<div data-card="${slug(title)}"><section class="td-card"><h3>${icon(ico)}${title}<span class="n${red && n ? ' r' : ''}">${n}</span></h3>${body}</section></div>`;
   const ok = (t) => `<div class="td-ok">${icon('check')} ${t}</div>`;
   const row = (main, sub, acts = '', lead = '') => `<div class="td-row">${lead}<div class="m"><b>${main}</b><small>${sub}</small></div><div class="acts">${acts}</div></div>`;
   const cards = [];
@@ -85,10 +88,12 @@ export async function render(el) {
     `<button class="btn btn-sm btn-gold" data-upd="${d.id}">Review &amp; send</button><button class="btn btn-sm" data-skip="${d.id}">Skip</button>`)).join('') || ok('No client updates waiting. They are drafted when a case moves to a new stage.'))]);
   if (crm) cards.push([appts.length, card('calendar', 'Appointments today and tomorrow', appts.length, appts.map((a) => row(esc(a.title), new Date(a.starts_at).toLocaleString('en-CA', { timeZone: 'America/Edmonton', weekday: 'short', hour: 'numeric', minute: '2-digit' }),
     a.meeting_link ? `<a class="btn btn-sm btn-gold" href="${esc(a.meeting_link)}" target="_blank" rel="noopener">${icon('video')} Join</a>` : a.contact_id ? `<a class="btn btn-sm" href="#/contacts/${a.contact_id}">Open</a>` : '')).join('') || ok('No appointments today or tomorrow'))]);
-  if (fin) cards.push([5, '<section class="td-card" id="moneyCard"><h3>' + icon('shield') + 'Money checks<span class="n">…</span></h3><div class="td-ok" style="color:#667085">Checking the books…</div></section>']);
-  if (owner) cards.push([0, '<section class="td-card" id="irccCard"><h3>' + icon('globe') + 'New IRCC emails<span class="n">…</span></h3><div class="td-ok" style="color:#667085">Checking your IRCC folder…</div></section>']);
+  if (fin) cards.push([5, '<div data-card="money"><section class="td-card" id="moneyCard"><h3>' + icon('shield') + 'Money checks<span class="n">…</span></h3><div class="td-ok" style="color:#667085">Checking the books…</div></section></div>']);
+  if (owner) cards.push([0, '<div data-card="ircc"><section class="td-card" id="irccCard"><h3>' + icon('globe') + 'New IRCC emails<span class="n">…</span></h3><div class="td-ok" style="color:#667085">Checking your IRCC folder…</div></section></div>']);
   // Most urgent first
   el.querySelector('#grid').innerHTML = cards.sort((a, b) => b[0] - a[0]).map((c) => c[1]).join('');
+  // cards can be dragged into any order (remembered for each person)
+  import('../sortable-cards.js').then((m) => m.sortableCards(el.querySelector('#grid'), 'today', { bar: el.querySelector('#tdBar') })).catch(() => {});
   const chip = (n, label, href, red) => `<a class="td-chip${n ? red ? ' r' : '' : ' ok'}" href="${href}"><b>${n}</b> ${label}</a>`;
   el.querySelector('#chips').innerHTML = [crm && chip(back.length, 'calls to return', '#/calls', true), crm && chip(dls.length, 'deadlines this week', '#/deadlines', true),
     chip(tasks.length, 'tasks', '#/tasks'), fin && chip(trust.length, 'fees to move', '#/trust', true), fin && chip(invs.filter((i) => i.due_date && days(i.due_date) < 0).length, 'invoices overdue', '#/invoices', true), owner && chip(drafts.length, 'client updates', '#/today')].filter(Boolean).join('');
