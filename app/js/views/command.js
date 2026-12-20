@@ -64,13 +64,17 @@ const monthsBack = (n) => [...Array(n)].map((_, i) => { const d = new Date(); d.
 const ACTIVE = ['open', 'in_progress', 'submitted', 'decision_pending'];
 const READY = { open: 15, in_progress: 45, submitted: 75, decision_pending: 85 };
 
+// A small waving Canadian flag next to the greeting: the flag is cut into thin strips that move one after another.
+const FLAG_SVG = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9600 4800'><path fill='%23D52B1E' d='M0 0h2400v4800H0zM7200 0h2400v4800H7200z'/><path fill='%23fff' d='M2400 0h4800v4800H2400z'/><path fill='%23D52B1E' d='m4890 4430-45-863a95 95 0 0 1 111-98l859 151-116-320a65 65 0 0 1 20-73l941-762-212-99a65 65 0 0 1-34-79l186-572-542 115a65 65 0 0 1-73-38l-105-247-423 454a65 65 0 0 1-111-57l204-1052-327 189a65 65 0 0 1-91-27l-332-652-332 652a65 65 0 0 1-91 27l-327-189 204 1052a65 65 0 0 1-111 57l-423-454-105 247a65 65 0 0 1-73 38l-542-115 186 572a65 65 0 0 1-34 79l-212 99 941 762a65 65 0 0 1 20 73l-116 320 859-151a95 95 0 0 1 111 98l-45 863z'/></svg>`;
+const FLAG = `<span class="cc-flag" role="img" aria-label="Canada" style="--flag:url(&quot;data:image/svg+xml,${FLAG_SVG.replace(/"/g, "'")}&quot;)">${Array.from({ length: 12 }, (_, i) => `<i style="background-position:${-i * 5}px 0;animation-delay:${(i * 0.12).toFixed(2)}s"></i>`).join('')}</span>`;
+
 export async function render(el, _p, ctx) {
   const p = state.profile, owner = p.role === 'owner', crm = can('crm.view'), fin = can('finance.view');
   ctx?.setTitle?.('Command centre');
   const hour = +new Date().toLocaleString('en-CA', { timeZone: TZ, hour: 'numeric', hour12: false });
   el.innerHTML = `${document.getElementById('ccCss') ? '' : CSS}<div class="cc">
     <div class="cc-top"><div class="hi"><span>${new Date().toLocaleDateString('en-CA', { timeZone: TZ, weekday: 'long', month: 'long', day: 'numeric' })}</span>
-      <h1>Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, ${esc((p.full_name || '').split(' ')[0] || 'there')}</h1></div>
+      <h1>Good ${hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}, ${esc((p.full_name || '').split(' ')[0] || 'there')}${FLAG}</h1></div>
       <button type="button" class="cc-search" id="ccFind">${icon('search')} Search a client, file or UCI…<kbd>Ctrl K</kbd></button>
       ${owner ? `<button type="button" class="cc-new xl" id="ccXl" title="Download every client, file, billing line, trust line, key date, document and activity as the Client Tracker workbook">${icon('file')} Export to Excel</button>` : ''}
       <button type="button" class="cc-new" id="ccNew">${icon('plus')} New</button></div>
