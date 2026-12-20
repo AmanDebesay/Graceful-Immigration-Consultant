@@ -1810,3 +1810,41 @@ html[data-theme="dark"] body{background:#050E1F}
 @keyframes ccWave{0%,100%{transform:translateY(-2px)}50%{transform:translateY(2px)}}
 @media (prefers-reduced-motion:reduce){.cc-flag i{animation:none}}
 .pro .sb-brand b,.pro .sb-brand span,.pro .sb-brand img{align-self:center}.pro .sb-brand img{width:96px;padding:8px 12px}
+
+/* ════════ Pro look: fixes (sidebar never slides, My Desk readable, welcome title fits) ════════ */
+.pro .sidebar,.pro .sb-nav{overflow-x:hidden}
+.pro .sb-brand{max-width:100%;overflow:hidden}
+.pro .sb-brand span{white-space:normal;max-width:100%;line-height:1.35;font-size:8px;letter-spacing:.08em}
+.pro .dk-card.dsk-clock{background:linear-gradient(160deg,var(--side1),var(--side2))!important;border:0!important}
+.pro .dsk-ib,.pro .dsk-show{border:1px solid var(--line);background:#fff;color:var(--ink)}
+.pro .dsk-ib:hover,.pro .dsk-show:hover{background:var(--surface2)}
+.pro .dsk-h{color:var(--ink)}.pro .dsk-h svg{color:#2457C5}
+.pro .dsk-muted,.pro .dsk-wdays small,.pro .dsk-wdays em,.pro .dsk-wrow>span small,.pro .dsk-wrow>small{color:#4C586C}
+.pro .dsk-wdays div{background:#EEF3FB}
+.pro .dsk-notes{background:#fff!important}
+.pro .dsk-td{color:var(--ink)}.pro .dsk-td:hover{background:#F1F5FC}
+.pro .topbar h1 .wb{font-size:21px;line-height:1.2;color:var(--ink)}
+.pro .topbar h1 .wb em{color:#2457C5}
+.pro .topbar h1 small{font-size:12.5px;color:var(--muted)}
+.pro .topbar.tb-home{height:68px}
+
+/* ════════ Pro look: buttons in the logo's colours ════════
+   Blue (globe) for main actions, light blue for everyday buttons, gold (swoosh) for special actions, red (maple) for danger. */
+.pro{--lb1:#2E64D6;--lb2:#1C46A8;--lgold1:#F0C060;--lgold2:#CF962E;--lred1:#E5483B;--lred2:#B42318}
+.pro .btn{background:linear-gradient(180deg,#FFFFFF 0%,#EEF3FD 100%);border:1px solid #BACBEF;color:#1C3F8F;font-weight:600;box-shadow:0 1px 2px rgba(28,63,143,.08);transition:background .15s,box-shadow .15s,transform .15s,border-color .15s}
+.pro .btn:hover{background:linear-gradient(180deg,#F7FAFF 0%,#E2EBFC 100%);border-color:#2E64D6;box-shadow:0 4px 12px -4px rgba(46,100,214,.35);transform:translateY(-1px)}
+.pro .btn:active{transform:none}
+.pro .btn svg{color:currentColor}
+.pro .btn-primary,.pro .topbar .btn-gold,.pro .cxh-b.gold,.pro .cc-new:not(.xl),.pro .cc-btn:not(.l){background:linear-gradient(180deg,var(--lb1) 0%,var(--lb2) 100%)!important;border:1px solid var(--lb2)!important;color:#fff!important;box-shadow:0 6px 16px -6px rgba(28,70,168,.55),inset 0 1px 0 rgba(255,255,255,.18)!important}
+.pro .btn-primary:hover,.pro .topbar .btn-gold:hover,.pro .cxh-b.gold:hover,.pro .cc-new:not(.xl):hover,.pro .cc-btn:not(.l):hover{filter:brightness(1.08);transform:translateY(-1px)}
+.pro .content .btn-gold,.pro .modal .btn-gold{background:linear-gradient(180deg,var(--lgold1) 0%,var(--lgold2) 100%)!important;border:1px solid #B9821F!important;color:#1B2540!important;box-shadow:0 6px 16px -6px rgba(207,150,46,.6),inset 0 1px 0 rgba(255,255,255,.35)!important}
+.pro .content .btn-gold:hover,.pro .modal .btn-gold:hover{filter:brightness(1.05);transform:translateY(-1px)}
+.pro .btn-danger{background:linear-gradient(180deg,#FFFFFF 0%,#FEF0EE 100%);border-color:#F2A49B;color:var(--lred2)}
+.pro .btn-danger:hover{background:linear-gradient(180deg,var(--lred1),var(--lred2));border-color:var(--lred2);color:#fff;box-shadow:0 6px 16px -6px rgba(180,35,24,.5)}
+.pro .btn-ghost,.pro .btn-ghost:hover{background:transparent;border-color:transparent;box-shadow:none;transform:none}
+.pro .cc-btn.l,.pro .cc-new.xl,.pro .cxh-b:not(.gold),.pro .ct-more{background:linear-gradient(180deg,#FFFFFF 0%,#EEF3FD 100%)!important;border:1px solid #BACBEF!important;color:#1C3F8F!important}
+.pro .seg button.on,.pro .ct-tabs button.on,.pro .ct-f .dens button.on{background:linear-gradient(180deg,var(--lb1),var(--lb2));color:#fff;box-shadow:0 4px 10px -4px rgba(28,70,168,.5)}
+.pro .ct-tabs button.on i{background:rgba(255,255,255,.22);color:#fff}
+.pro .tabs button.on{color:#1C46A8;border-bottom-color:#2E64D6}
+.pro .input:focus{border-color:#2E64D6;box-shadow:0 0 0 4px rgba(46,100,214,.15)}
+.pro .ct-head h2 .ic,.pro .cn-h .ic,.pro .fg-h .ic{background:linear-gradient(135deg,var(--lb1),var(--lb2))!important}
