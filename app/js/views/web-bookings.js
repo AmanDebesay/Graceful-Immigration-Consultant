@@ -31,12 +31,16 @@ const WB_CSS = `<style id="wbCss">
 .wb-t .agr-s{display:flex;gap:6px;align-items:flex-start;color:#067647;font-weight:700;font-size:13px;text-decoration:none}.wb-t .agr-s svg{width:18px;height:18px;flex:none;margin-top:1px}
 .wb-t .agr-s small{color:#067647;font-weight:600}
 .wb-t .btn-ga{background:#EAF1FF!important;color:#1F56D0!important;border:1px solid #CFE0FF!important;box-shadow:none!important;font-weight:700}
-.wb-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;background:#fff;border:1px solid #E4E8EF;border-radius:12px;box-shadow:0 18px 40px -16px rgba(15,27,51,.4);padding:6px;min-width:230px;text-align:left}
+.wb-menu{position:fixed;z-index:300;background:#fff;border:1px solid #E4E8EF;border-radius:12px;box-shadow:0 18px 40px -16px rgba(15,27,51,.4);padding:6px;min-width:230px;text-align:left}
 .wb-menu button,.wb-menu a{display:flex;gap:8px;align-items:center;width:100%;border:0;background:none;padding:9px 10px;border-radius:8px;font:inherit;font-size:13.5px;color:#1F2937;cursor:pointer;text-decoration:none;white-space:nowrap}
 .wb-menu button:hover,.wb-menu a:hover{background:#F2F6FF}.wb-menu svg{width:16px;height:16px;color:#475467}
 .wb-sel{display:flex;gap:10px;align-items:center;background:#0E2A5E;color:#fff;border-radius:12px;padding:8px 14px;margin-bottom:12px;font-weight:600}.wb-sel .grow{flex:1}
 .wb-info summary{cursor:pointer;color:#475467;font-size:13px;font-weight:600;list-style:none;display:inline-flex;gap:6px;align-items:center}.wb-info summary svg{width:15px;height:15px}
 .wb-info .alert{margin-top:8px}
+.wb-t th,.wb-t td{padding-left:10px;padding-right:10px}.wb-t td:nth-child(3){min-width:190px}
+.wb-t .btn-ga{white-space:nowrap;padding:6px 10px;font-size:12.5px}
+.wb-t th:last-child,.wb-t td:last-child{position:sticky;right:0;background:#fff;box-shadow:-8px 0 10px -8px rgba(15,27,51,.18);width:64px}
+.wb-t thead th:last-child{background:inherit;background-color:#F8FAFC}
 </style>`;
 
 export async function render(el, _p, { setTitle } = {}) {
@@ -110,7 +114,7 @@ export async function render(el, _p, { setTitle } = {}) {
       body.querySelectorAll('[data-kp]').forEach((t) => t.classList.toggle('on', !!t.dataset.kp && (t.dataset.kp === `pay:${pay}` || t.dataset.kp === `st:${st}`)));
       const tab = body.querySelector('#wtab');
       if (!rows.length) { tab.innerHTML = `<div class="empty">${icon('calendar')}<div>No website bookings ${inM.length ? 'match these filters' : month ? 'with an appointment in this month' : 'yet'}.</div></div>`; body.querySelector('#wpg').innerHTML = ''; return; }
-      tab.innerHTML = `<table class="t wb-t"><thead><tr><th style="width:40px"><input type="checkbox" id="wall" aria-label="Select all"></th><th class="srt" data-s="dt">Date &amp; time</th><th class="srt" data-s="cl">Client</th><th>Service</th><th>Status</th><th>Payment</th><th class="srt" data-s="am" style="text-align:right">Amount</th><th>Agreement</th><th style="text-align:right">Actions</th></tr></thead><tbody id="wtb"></tbody></table>`;
+      tab.innerHTML = `<table class="t wb-t"><thead><tr><th style="width:40px"><input type="checkbox" id="wall" aria-label="Select all"></th><th class="srt" data-s="dt">Date &amp; time</th><th class="srt" data-s="cl">Client</th><th>Service</th><th>Status</th><th>Payment</th><th class="srt" data-s="am" style="text-align:right">Amount</th><th>Agreement</th><th style="text-align:center">Actions</th></tr></thead><tbody id="wtb"></tbody></table>`;
       tab.querySelectorAll('[data-s]').forEach((h) => (h.onclick = () => { sort = [h.dataset.s, sort[0] === h.dataset.s ? -sort[1] : (h.dataset.s === 'cl' ? 1 : -1)]; list(); }));
       tab.querySelector('#wall').onchange = (e) => { rows.forEach((r) => (e.target.checked ? sel.add(r.id) : sel.delete(r.id))); pager.go(cur); selBar(); };
       let cur = 1;
@@ -125,7 +129,7 @@ export async function render(el, _p, { setTitle } = {}) {
           <td>${pill(PAY[payOf(r)])}${d.paid_outside ? `<small>${esc(d.paid_outside)}</small>` : ''}</td>
           <td style="text-align:right"><b>${money(total(d))}</b>${r.promo_code ? `<small>${esc(r.promo_code)} −${money(r.discount)}</small>` : ''}</td>
           <td>${agrCell(r, agrOf.get(r.id))}</td>
-          <td style="text-align:right;position:relative"><button class="act" data-act="${r.id}" aria-label="Actions">${icon('dots')}</button></td></tr>`; }).join('');
+          <td style="text-align:center"><button class="act" data-act="${r.id}" aria-label="Actions">${icon('dots')}</button></td></tr>`; }).join('');
         tab.querySelectorAll('[data-ck]').forEach((c) => (c.onchange = () => { c.checked ? sel.add(c.dataset.ck) : sel.delete(c.dataset.ck); selBar(); }));
         tab.querySelectorAll('[data-ga]').forEach((b) => (b.onclick = async () => {
           b.disabled = true; b.textContent = 'Generating…';
@@ -160,7 +164,12 @@ export async function render(el, _p, { setTitle } = {}) {
     if (d.email) items.push(`<a href="mailto:${esc(d.email)}">${icon('mail')} Email the client</a>`);
     if (!items.length) items.push('<button disabled style="color:#667085">Nothing to do for this booking</button>');
     const m = document.createElement('div'); m.className = 'wb-menu'; m.innerHTML = items.join('');
-    btn.parentElement.appendChild(m);
+    document.body.appendChild(m);
+    const rc = btn.getBoundingClientRect();
+    m.style.position = 'fixed'; m.style.right = `${Math.max(8, innerWidth - rc.right)}px`;
+    const h = m.offsetHeight;
+    m.style.top = `${rc.bottom + 6 + h > innerHeight ? Math.max(8, rc.top - 6 - h) : rc.bottom + 6}px`;
+    addEventListener('scroll', () => m.remove(), { once: true, capture: true });
     m.onclick = (e) => { const b = e.target.closest('[data-do]'); m.remove(); if (!b) return; if (b.dataset.do === 'pd') paidAlready(r); else mark(r); };
     setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }));
   }

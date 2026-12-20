@@ -1935,3 +1935,5 @@ html[data-theme="dark"] body{background:#050E1F}
 .pro .topbar h1{flex:1 1 auto;overflow:hidden}.pro .topbar .search{flex:0 1 auto;width:min(340px,26vw);min-width:200px}
 @media (max-width:1250px){.pro .topbar .search{width:200px}}
 .pro .topbar h1 .pt-title{display:flex;max-width:100%}.pro .pt-txt{overflow:hidden;flex:1 1 auto}
+/* wide screens: use the space (page stopped at 1500px) */
+.pro .content{max-width:1760px}
