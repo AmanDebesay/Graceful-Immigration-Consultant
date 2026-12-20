@@ -132,6 +132,10 @@ const P = {
   bolt: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/>',
   heart: '<path d="M19 14c1.5-1.5 3-3.3 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7Z"/>',
   flag: '<path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/>',
+  dots: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  download: '<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>',
+  bank: '<path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 21h18"/>',
+  userplus: '<circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0 1 14 0"/><path d="M19 8v6M16 11h6"/>',
   grip: '<circle cx="9" cy="6" r="1.3"/><circle cx="15" cy="6" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="18" r="1.3"/><circle cx="15" cy="18" r="1.3"/>',
   pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
   idcard: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><path d="M5 16c.5-1.5 1.7-2 3-2s2.5.5 3 2M14 10h5M14 13h4"/>',
@@ -239,4 +243,30 @@ export async function loadStaff() {
 export function staffOptions(selected, { blank = 'Unassigned' } = {}) {
   return `<option value="">${esc(blank)}</option>` + state.staff.filter((s) => s.active)
     .map((s) => `<option value="${s.id}" ${s.id === selected ? 'selected' : ''}>${esc(s.full_name || s.email)}</option>`).join('');
+}
+
+// House style: a row of figure tiles. items: { icon, label, value, note, tone: blue|green|amber|purple|red|teal, warn, up, down, key }
+export function kpis(items) {
+  return `<div class="kp-row" style="--n:${items.length}">${items.map((k) => `<div class="kp t-${k.tone || 'blue'}${k.key ? ' click' : ''}"${k.key ? ` data-kp="${esc(k.key)}" role="button" tabindex="0"` : ''}>
+    <span class="kp-i">${icon(k.icon || 'bars')}</span><div class="kp-b"><small>${esc(k.label)}</small><b>${k.value}</b>${k.note ? `<em class="${k.warn ? 'warn' : k.up ? 'up' : k.down ? 'down' : ''}">${k.warn ? icon('alert') : k.up ? '↑ ' : k.down ? '↓ ' : ''}${k.note}</em>` : ''}</div></div>`).join('')}</div>`;
+}
+// % change helper for figure tiles: "+24% from last month"
+export const pctChange = (now, before) => (before ? Math.round(((now - before) / before) * 100) : null);
+
+// House style: "Showing 1-10 of 42 bookings" with numbered pages. Calls draw(pageRows) on every page change.
+export function pager(host, rows, draw, { per = 10, noun = 'items' } = {}) {
+  let page = 1;
+  const pages = Math.max(1, Math.ceil(rows.length / per));
+  const go = (n) => {
+    page = Math.min(pages, Math.max(1, n));
+    draw(rows.slice((page - 1) * per, page * per));
+    const from = rows.length ? (page - 1) * per + 1 : 0, to = Math.min(rows.length, page * per);
+    const nums = [];
+    for (let i = 1; i <= pages; i++) if (i === 1 || i === pages || Math.abs(i - page) <= 2) nums.push(i); else if (nums[nums.length - 1] !== '…') nums.push('…');
+    host.innerHTML = `<span>Showing ${from}–${to} of ${rows.length} ${esc(noun)}</span>${pages > 1 ? `<div class="pg-n"><button data-pg="${page - 1}" ${page === 1 ? 'disabled' : ''} aria-label="Previous page">«</button>${nums.map((n) => n === '…' ? '<i>…</i>' : `<button data-pg="${n}" class="${n === page ? 'on' : ''}">${n}</button>`).join('')}<button data-pg="${page + 1}" ${page === pages ? 'disabled' : ''} aria-label="Next page">»</button></div>` : ''}`;
+  };
+  host.classList.add('pg');
+  host.onclick = (e) => { const b = e.target.closest('[data-pg]'); if (b && !b.disabled) go(+b.dataset.pg); };
+  go(1);
+  return { go };
 }

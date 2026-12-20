@@ -1,59 +1,176 @@
 // Online Bookings: every consultation booked on the website (paid, awaiting payment, released, refunded),
 // and the promo codes clients can use when booking.
-import { db, can, canDraftAgreements, esc, icon, modal, toast, fail, fmtDate, fmtDateTime, confirmBox, state, callFn } from '../core.js';
+import { db, can, canDraftAgreements, esc, icon, modal, toast, fail, fmtDate, fmtDateTime, confirmBox, state, callFn, kpis, pctChange, pager as pagerOf } from '../core.js';
 import { money, orgSettings } from '../fin.js';
 
-const STATUS = {
-  awaiting_payment: ['Awaiting payment', 'b-gold'], paid: ['Paid', 'b-GREEN'], free: ['Free (promo)', 'b-blue'],
-  cancelled_unpaid: ['Released: not paid', 'b-RED'], paid_after_cancel: ['Paid after release: rebook or refund', 'b-AMBER'],
-  cancelled: ['Cancelled', ''], refunded: ['Refunded', 'b-navy'], expired: ['Not completed', ''],
-};
-const badge = (s) => `<span class="badge ${STATUS[s]?.[1] || ''}">${STATUS[s]?.[0] || esc(s)}</span>`;
 const total = (d) => Number(d?.net ?? 0) + Number(d?.gst ?? 0);
 const at = (d) => d?.start ? fmtDateTime(new Date(d.start)) : '—';
 
+// What the client said they need help with → a program name and icon for the Service column.
+const PROG = [[/spous|partner|common.?law|wife|husband/i, 'Spousal sponsorship', 'heart'], [/parent|grandparent|super ?visa|family/i, 'Family sponsorship', 'users'],
+  [/express|ee\b|crs|skilled/i, 'Express Entry (PR)', 'award'], [/\bpr\b|permanent/i, 'Permanent residence', 'idcard'], [/study|student|school|college|universit/i, 'Study permit', 'book'],
+  [/pgwp|post.?grad/i, 'PGWP', 'briefcase'], [/work|lmia|job|employ/i, 'Work permit', 'briefcase'], [/visit|trv|tourist|travel/i, 'Visitor visa (TRV)', 'send'],
+  [/citizen/i, 'Citizenship', 'flag'], [/refug|asylum|protect/i, 'Refugee claim', 'shield'], [/appeal|refus|procedural|pfl/i, 'Refusal / appeal', 'scale']];
+const program = (d) => { const hit = PROG.find(([re]) => re.test(d.notes || '')); return hit ? [hit[1], hit[2]] : ['General consultation', 'chat']; };
+const PAID = ['paid', 'paid_after_cancel', 'free'], CANC = ['cancelled', 'cancelled_unpaid', 'refunded'];
+const stage = (r) => CANC.includes(r.status) ? 'cancelled' : PAID.includes(r.status) && Number(r.details?.start) < Date.now() ? 'completed' : 'scheduled';
+const STAGE = { scheduled: ['Scheduled', 'b-gold'], completed: ['Completed', 'b-GREEN'], cancelled: ['Cancelled', 'b-RED dot'] };
+const payOf = (r) => ['paid', 'paid_after_cancel'].includes(r.status) || (r.status === 'cancelled' && r.paid_at) ? 'paid' : r.status === 'free' ? 'free'
+  : r.status === 'awaiting_payment' ? 'awaiting' : r.status === 'refunded' ? 'refunded' : 'notpaid';
+const PAY = { paid: ['Paid', 'b-GREEN dot'], free: ['Free (promo)', 'b-blue'], awaiting: ['Awaiting', 'b-gold dot'], refunded: ['Refunded', ''], notpaid: ['Not paid', 'b-RED'] };
+const pill = ([l, c]) => `<span class="badge ${c}">${l}</span>`;
+const WB_CSS = `<style id="wbCss">
+.wb-top{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}.wb-top .grow{flex:1}
+.wb-mo{display:inline-flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line,#D0D5DD);border-radius:12px;padding:0 6px 0 12px;height:42px;box-shadow:0 1px 2px rgba(17,26,44,.05)}
+.wb-mo svg{width:18px;height:18px;color:#1F56D0}.wb-mo input{border:0;background:none;font:inherit;font-weight:700;color:#1F2937;height:38px;outline:none}
+.wb-mo button{border:0;background:none;color:#667085;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;padding:4px 6px}
+.wb-t td.dt{white-space:nowrap}.wb-t .dtc{display:flex;gap:10px;align-items:center}.wb-t .dtc svg{width:20px;height:20px;color:#344054;flex:none}
+.wb-t td b{color:#0F1B33}.wb-t td small{display:block;color:#5B6678;font-size:12.5px;margin-top:1px}
+.wb-t .svc{display:flex;gap:8px;align-items:center;white-space:nowrap}.wb-t .svc svg{width:18px;height:18px;color:#1F56D0;flex:none}
+.wb-t th.srt{cursor:pointer;user-select:none;white-space:nowrap}.wb-t th.srt::after{content:' ⇅';color:#98A2B3;font-weight:600}
+.wb-t .agr-s{display:flex;gap:6px;align-items:flex-start;color:#067647;font-weight:700;font-size:13px;text-decoration:none}.wb-t .agr-s svg{width:18px;height:18px;flex:none;margin-top:1px}
+.wb-t .agr-s small{color:#067647;font-weight:600}
+.wb-t .btn-ga{background:#EAF1FF!important;color:#1F56D0!important;border:1px solid #CFE0FF!important;box-shadow:none!important;font-weight:700}
+.wb-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;background:#fff;border:1px solid #E4E8EF;border-radius:12px;box-shadow:0 18px 40px -16px rgba(15,27,51,.4);padding:6px;min-width:230px;text-align:left}
+.wb-menu button,.wb-menu a{display:flex;gap:8px;align-items:center;width:100%;border:0;background:none;padding:9px 10px;border-radius:8px;font:inherit;font-size:13.5px;color:#1F2937;cursor:pointer;text-decoration:none;white-space:nowrap}
+.wb-menu button:hover,.wb-menu a:hover{background:#F2F6FF}.wb-menu svg{width:16px;height:16px;color:#475467}
+.wb-sel{display:flex;gap:10px;align-items:center;background:#0E2A5E;color:#fff;border-radius:12px;padding:8px 14px;margin-bottom:12px;font-weight:600}.wb-sel .grow{flex:1}
+.wb-info summary{cursor:pointer;color:#475467;font-size:13px;font-weight:600;list-style:none;display:inline-flex;gap:6px;align-items:center}.wb-info summary svg{width:15px;height:15px}
+.wb-info .alert{margin-top:8px}
+</style>`;
+
 export async function render(el, _p, { setTitle } = {}) {
-  let tab = 'bookings', filter = 'all';
-  const manage = can('finance.manage');
-  el.innerHTML = `<div class="toolbar"><div class="seg" id="tab"><button data-k="bookings">Bookings</button><button data-k="promo">Promo codes</button></div><div class="grow"></div><span id="tools"></span></div>
-    <div class="alert info">Clients book on the website, then have <b>2 hours to pay by card</b>. Unpaid bookings are released automatically (the client is emailed and the meeting is cancelled) and stay here as history.
-      <b>Refund policy:</b> cancelled 3+ hours before the start = full refund; later or no-show = no refund. Refunds are made in Stripe (Payments → the payment → Refund), then marked here.</div>
+  let tab = 'bookings';
+  const manage = can('finance.manage'), admin = can('settings.manage');
+  const now = new Date(), ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  let month = ym, q = '', svc = '', st = '', pay = '', sort = ['dt', -1];
+  const sel = new Set();
+  el.innerHTML = `${WB_CSS}<div class="wb-top"><div class="seg" id="tab"><button data-k="bookings">Bookings</button>${admin ? '<button data-k="hours">Availability</button><button data-k="services">Services</button>' : ''}<button data-k="promo">Promo codes</button>${admin ? '<button data-k="settings">Booking settings</button>' : ''}</div>
+      <div class="grow"></div><span id="tools"></span></div>
     <div id="body"></div>`;
-  el.querySelector('#tab').onclick = (e) => { if (e.target.dataset.k) { tab = e.target.dataset.k; draw(); } };
+  el.querySelector('#tab').onclick = (e) => {
+    const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return;
+    if (k === 'services') { location.hash = '#/settings?tab=pricing'; return; }
+    if (k === 'settings') { location.hash = '#/settings?tab=booking'; return; }
+    tab = k; draw();
+  };
 
   async function draw() {
     el.querySelectorAll('#tab button').forEach((b) => b.classList.toggle('on', b.dataset.k === tab));
+    if (tab === 'hours') { el.querySelector('#tools').innerHTML = ''; return (await import('./booking-hours.js')).bookingHours(el.querySelector('#body')); }
     return tab === 'bookings' ? bookings() : promos();
   }
 
+  let all = null;
   async function bookings() {
-    const tools = el.querySelector('#tools');
-    tools.innerHTML = `<div class="seg" id="f">${[['all', 'All'], ['awaiting_payment', 'Awaiting payment'], ['paid', 'Paid'], ['cancelled_unpaid', 'Released'], ['refunded', 'Refunded']]
-      .map(([k, l]) => `<button data-k="${k}" class="${filter === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-    tools.querySelector('#f').onclick = (e) => { if (e.target.dataset.k) { filter = e.target.dataset.k; bookings(); } };
-    let q = db.from('pending_bookings').select('*').neq('status', 'expired').order('created_at', { ascending: false }).limit(300);
-    if (filter !== 'all') q = q.eq('status', filter);
-    const { data: rows = [], error } = await q;
-    const body = el.querySelector('#body');
-    if (error) { body.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
-    const agrOf = await agreementsFor(rows);
-    body.innerHTML = `<div class="card"><div class="table-wrap">${rows.length ? `<table class="t"><thead><tr><th>Appointment</th><th>Client</th><th>Status</th><th style="text-align:right">Amount</th><th>Booked</th><th>Agreement</th><th></th></tr></thead><tbody>
-      ${rows.map((r) => { const d = r.details || {}; return `<tr>
-        <td><b>${esc(at(d))}</b><br><small style="color:var(--muted)">${d.serviceId === 'cal-30' ? '30-minute' : d.serviceId === 'cal-60' ? '1-hour' : ''} consultation${d.inCanada === false ? ' · lives outside Canada' : ''}</small></td>
-        <td>${esc(d.name || '')}<br><small style="color:var(--muted)">${esc(d.email || '')}${d.phone ? ' · ' + esc(d.phone) : ''}</small></td>
-        <td>${badge(r.status)}${r.status === 'awaiting_payment' && r.pay_deadline ? `<br><small style="color:var(--muted)">pay by ${esc(fmtDateTime(r.pay_deadline))}</small>` : ''}
-          ${r.cancel_reason ? `<br><small style="color:var(--muted)">${esc(r.cancel_reason)}</small>` : ''}${d.paid_outside ? `<br><small style="color:var(--muted)">${esc(d.paid_outside)} (recorded by staff)</small>` : r.status === 'free' && d.skip_reason ? `<br><small style="color:var(--muted)">${esc(d.skip_reason)}</small>` : ''}</td>
-        <td style="text-align:right">${money(total(d))}${r.promo_code ? `<br><small style="color:var(--muted)">${esc(r.promo_code)} −${money(r.discount)}</small>` : ''}</td>
-        <td>${esc(fmtDateTime(r.booked_at || r.created_at))}${r.paid_at ? `<br><small style="color:var(--muted)">paid ${esc(fmtDateTime(r.paid_at))}</small>` : ''}</td>
-        <td>${agrCell(r, agrOf.get(r.id))}</td>
-        <td style="text-align:right;white-space:nowrap">${can('crm.edit') && ['awaiting_payment', 'cancelled_unpaid'].includes(r.status) && d.start > Date.now() ? `<button class="btn btn-sm btn-gold" data-pd="${r.id}" title="Paid by e-Transfer, cash… or no fee: ${r.status === 'cancelled_unpaid' ? 'books the same time again and emails the client the confirmation' : 'confirms it and cancels the pay link'}">${icon('check')} ${r.status === 'cancelled_unpaid' ? 'Paid already: rebook' : 'Paid already'}</button> ` : ''}${manage && ['paid', 'paid_after_cancel', 'free', 'awaiting_payment'].includes(r.status) ? `<button class="btn btn-sm" data-m="${r.id}">Mark…</button>` : ''}</td></tr>`; }).join('')}
-      </tbody></table>` : `<div class="empty">${icon('calendar')}<div>No website bookings ${filter === 'all' ? 'yet' : 'with this status'}.</div></div>`}</div></div>`;
-    body.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => mark(rows.find((x) => x.id === b.dataset.m))));
-    body.querySelectorAll('[data-pd]').forEach((b) => (b.onclick = () => paidAlready(rows.find((x) => x.id === b.dataset.pd))));
-    body.querySelectorAll('[data-ga]').forEach((b) => (b.onclick = async () => {
-      b.disabled = true; b.textContent = 'Generating…';
-      try { await generate(rows.find((x) => x.id === b.dataset.ga)); } catch (e) { fail(e); b.disabled = false; b.textContent = 'Generate agreement'; }
+    const tools = el.querySelector('#tools'), body = el.querySelector('#body');
+    tools.innerHTML = `<label class="wb-mo" title="Show bookings for this month (by appointment date)">${icon('calendar')}<input type="month" id="mo" value="${month}"><button id="moAll" type="button">${month ? 'All months' : 'This month'}</button></label>`;
+    tools.querySelector('#mo').onchange = (e) => { month = e.target.value; bookings(); };
+    tools.querySelector('#moAll').onclick = () => { month = month ? '' : ym; bookings(); };
+    if (!all) {
+      const { data, error } = await db.from('pending_bookings').select('*').neq('status', 'expired').order('created_at', { ascending: false }).limit(2000);
+      if (error) { body.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
+      all = data || [];
+    }
+    const mOf = (r) => { const s = Number(r.details?.start); if (!s) return ''; const d = new Date(s); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+    const prevM = (() => { const [y, m] = (month || ym).split('-').map(Number); const d = new Date(y, m - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; })();
+    const inM = month ? all.filter((r) => mOf(r) === month) : all, before = month ? all.filter((r) => mOf(r) === prevM) : [];
+    const n = inM.length, pc = (x) => (n ? `${Math.round((x / n) * 100)}% of bookings` : '—');
+    const cnt = (rows, f) => rows.filter(f).length;
+    const paidN = cnt(inM, (r) => payOf(r) === 'paid'), waitN = cnt(inM, (r) => r.status === 'awaiting_payment'), doneN = cnt(inM, (r) => stage(r) === 'completed'), cancN = cnt(inM, (r) => stage(r) === 'cancelled');
+    const tc = pctChange(n, before.length), dc = pctChange(doneN, cnt(before, (r) => stage(r) === 'completed'));
+    const vs = (c) => (month && c != null ? { note: `${c >= 0 ? '+' : ''}${c}% from last month`, up: c >= 0, down: c < 0 } : { note: month ? 'First month with bookings' : 'All months' });
+    body.innerHTML = `${kpis([{ icon: 'calendar', label: 'Total bookings', value: n, tone: 'blue', key: '', ...vs(tc) },
+      { icon: 'check', label: 'Paid', value: paidN, tone: 'green', note: pc(paidN), key: 'pay:paid' },
+      { icon: 'clock', label: 'Awaiting payment', value: waitN, tone: 'amber', note: pc(waitN), key: 'pay:awaiting' },
+      { icon: 'checksq', label: 'Completed', value: doneN, tone: 'purple', key: 'st:completed', ...vs(dc) },
+      { icon: 'x', label: 'Cancelled', value: cancN, tone: 'red', note: pc(cancN), key: 'st:cancelled' }])}
+      <div class="fl-row"><div class="fl-s">${icon('search')}<input class="input" id="wq" placeholder="Search by client name, email or phone…" value="${esc(q)}" autocomplete="off"></div>
+        <select class="input" id="wsv"><option value="">All services</option><option value="cal-30">30-minute consultation</option><option value="cal-60">1-hour consultation</option></select>
+        <select class="input" id="wst"><option value="">All statuses</option><option value="scheduled">Scheduled</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select>
+        <select class="input" id="wpy"><option value="">All payment status</option><option value="paid">Paid</option><option value="awaiting">Awaiting</option><option value="notpaid">Not paid</option><option value="refunded">Refunded</option><option value="free">Free (promo)</option></select>
+        <div class="grow"></div><button class="btn" id="wex">${icon('download')} Export</button>${can('crm.edit') ? `<a class="btn btn-primary" href="../public/book.html" target="_blank" rel="noopener" title="Opens the website booking page in a new tab, to book for a client">${icon('plus')} Add booking</a>` : ''}</div>
+      <div id="wsel"></div>
+      <div class="card"><div class="table-wrap" id="wtab"></div><div id="wpg"></div></div>
+      <details class="wb-info" style="margin-top:12px"><summary>${icon('alert')} How online bookings and refunds work</summary><div class="alert info">Clients book on the website, then have <b>2 hours to pay by card</b>. Unpaid bookings are released automatically (the client is emailed and the meeting is cancelled) and stay here as history.
+        <b>Refund policy:</b> cancelled 3+ hours before the start = full refund; later or no-show = no refund. Refunds are made in Stripe (Payments → the payment → Refund), then marked here.</div></details>`;
+    body.querySelector('#wsv').value = svc; body.querySelector('#wst').value = st; body.querySelector('#wpy').value = pay;
+    const agrOf = await agreementsFor(inM);
+    body.querySelectorAll('[data-kp]').forEach((t) => (t.onclick = () => {
+      const [k, v] = t.dataset.kp.split(':');
+      if (!k) { st = ''; pay = ''; } else if (k === 'pay') { pay = pay === v ? '' : v; st = ''; } else { st = st === v ? '' : v; pay = ''; }
+      body.querySelector('#wst').value = st; body.querySelector('#wpy').value = pay; list();
     }));
+    const list = () => {
+      const qq = q.toLowerCase();
+      const rows = inM.filter((r) => { const d = r.details || {};
+        return (!svc || d.serviceId === svc) && (!st || stage(r) === st) && (!pay || payOf(r) === pay) && (!qq || `${d.name} ${d.email} ${d.phone}`.toLowerCase().includes(qq)); });
+      const key = { dt: (r) => Number(r.details?.start) || 0, cl: (r) => String(r.details?.name || '').toLowerCase(), am: (r) => total(r.details) };
+      rows.sort((a, b) => (key[sort[0]](a) > key[sort[0]](b) ? 1 : key[sort[0]](a) < key[sort[0]](b) ? -1 : 0) * sort[1]);
+      body.querySelectorAll('[data-kp]').forEach((t) => t.classList.toggle('on', !!t.dataset.kp && (t.dataset.kp === `pay:${pay}` || t.dataset.kp === `st:${st}`)));
+      const tab = body.querySelector('#wtab');
+      if (!rows.length) { tab.innerHTML = `<div class="empty">${icon('calendar')}<div>No website bookings ${inM.length ? 'match these filters' : month ? 'with an appointment in this month' : 'yet'}.</div></div>`; body.querySelector('#wpg').innerHTML = ''; return; }
+      tab.innerHTML = `<table class="t wb-t"><thead><tr><th style="width:40px"><input type="checkbox" id="wall" aria-label="Select all"></th><th class="srt" data-s="dt">Date &amp; time</th><th class="srt" data-s="cl">Client</th><th>Service</th><th>Status</th><th>Payment</th><th class="srt" data-s="am" style="text-align:right">Amount</th><th>Agreement</th><th style="text-align:right">Actions</th></tr></thead><tbody id="wtb"></tbody></table>`;
+      tab.querySelectorAll('[data-s]').forEach((h) => (h.onclick = () => { sort = [h.dataset.s, sort[0] === h.dataset.s ? -sort[1] : (h.dataset.s === 'cl' ? 1 : -1)]; list(); }));
+      tab.querySelector('#wall').onchange = (e) => { rows.forEach((r) => (e.target.checked ? sel.add(r.id) : sel.delete(r.id))); pager.go(cur); selBar(); };
+      let cur = 1;
+      const pager = pagerOf(body.querySelector('#wpg'), rows, (page) => {
+        cur = Math.floor(rows.indexOf(page[0]) / 10) + 1;
+        tab.querySelector('#wtb').innerHTML = page.map((r) => { const d = r.details || {}, [pn, pi] = program(d);
+          return `<tr><td><input type="checkbox" data-ck="${r.id}" ${sel.has(r.id) ? 'checked' : ''} aria-label="Select"></td>
+          <td class="dt"><div class="dtc">${icon('calendar')}<div><b>${esc(at(d))}</b><small>${d.serviceId === 'cal-30' ? '30-minute' : d.serviceId === 'cal-60' ? '1-hour' : ''} consultation${d.inCanada === false ? ' · outside Canada' : ''}</small></div></div></td>
+          <td><b>${esc(d.name || '')}</b><small>${esc(d.email || '')}</small>${d.phone ? `<small>${esc(d.phone)}</small>` : ''}</td>
+          <td><span class="svc" title="${esc(d.notes || 'No note from the client')}">${icon(pi)}${esc(pn)}</span></td>
+          <td>${pill(STAGE[stage(r)])}${r.status === 'awaiting_payment' && r.pay_deadline ? `<small>pay by ${esc(fmtDateTime(r.pay_deadline))}</small>` : ''}${r.status === 'paid_after_cancel' ? '<small>paid after release: rebook or refund</small>' : ''}</td>
+          <td>${pill(PAY[payOf(r)])}${d.paid_outside ? `<small>${esc(d.paid_outside)}</small>` : ''}</td>
+          <td style="text-align:right"><b>${money(total(d))}</b>${r.promo_code ? `<small>${esc(r.promo_code)} −${money(r.discount)}</small>` : ''}</td>
+          <td>${agrCell(r, agrOf.get(r.id))}</td>
+          <td style="text-align:right;position:relative"><button class="act" data-act="${r.id}" aria-label="Actions">${icon('dots')}</button></td></tr>`; }).join('');
+        tab.querySelectorAll('[data-ck]').forEach((c) => (c.onchange = () => { c.checked ? sel.add(c.dataset.ck) : sel.delete(c.dataset.ck); selBar(); }));
+        tab.querySelectorAll('[data-ga]').forEach((b) => (b.onclick = async () => {
+          b.disabled = true; b.textContent = 'Generating…';
+          try { await generate(all.find((x) => x.id === b.dataset.ga)); } catch (e) { fail(e); b.disabled = false; b.textContent = 'Generate agreement'; }
+        }));
+        tab.querySelectorAll('[data-act]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); rowMenu(b, all.find((x) => x.id === b.dataset.act), agrOf.get(b.dataset.act)); }));
+      }, { noun: 'bookings' });
+      const selBar = () => {
+        const bar = body.querySelector('#wsel');
+        bar.innerHTML = sel.size ? `<div class="wb-sel"><span>${sel.size} selected</span><div class="grow"></div><button class="btn btn-sm" id="wsx">${icon('download')} Export selected</button><button class="btn btn-sm" id="wsc">Clear</button></div>` : '';
+        bar.querySelector('#wsx')?.addEventListener('click', () => exportRows(all.filter((r) => sel.has(r.id))));
+        bar.querySelector('#wsc')?.addEventListener('click', () => { sel.clear(); selBar(); pager.go(cur); });
+      };
+      selBar();
+      body.querySelector('#wex').onclick = () => exportRows(rows);
+    };
+    body.querySelector('#wq').oninput = (e) => { q = e.target.value.trim(); list(); };
+    body.querySelector('#wsv').onchange = (e) => { svc = e.target.value; list(); };
+    body.querySelector('#wst').onchange = (e) => { st = e.target.value; list(); };
+    body.querySelector('#wpy').onchange = (e) => { pay = e.target.value; list(); };
+    list();
+  }
+  const refresh = () => { all = null; bookings(); };
+
+  function rowMenu(btn, r, x = {}) {
+    document.querySelector('.wb-menu')?.remove();
+    const d = r.details || {}, items = [];
+    if (x.cid) items.push(`<a href="#/contacts/${x.cid}">${icon('user')} Open client file</a>`);
+    if (x.a) items.push(`<a href="#/agreements/${x.a.id}">${icon('file')} Open agreement ${esc(x.a.number || '')}</a>`);
+    if (can('crm.edit') && ['awaiting_payment', 'cancelled_unpaid'].includes(r.status) && d.start > Date.now()) items.push(`<button data-do="pd">${icon('check')} ${r.status === 'cancelled_unpaid' ? 'Paid already: rebook' : 'Paid already (e-Transfer, cash…)'}</button>`);
+    if (manage && ['paid', 'paid_after_cancel', 'free', 'awaiting_payment'].includes(r.status)) items.push(`<button data-do="mk">${icon('x')} Cancelled or refunded…</button>`);
+    if (d.email) items.push(`<a href="mailto:${esc(d.email)}">${icon('mail')} Email the client</a>`);
+    if (!items.length) items.push('<button disabled style="color:#667085">Nothing to do for this booking</button>');
+    const m = document.createElement('div'); m.className = 'wb-menu'; m.innerHTML = items.join('');
+    btn.parentElement.appendChild(m);
+    m.onclick = (e) => { const b = e.target.closest('[data-do]'); m.remove(); if (!b) return; if (b.dataset.do === 'pd') paidAlready(r); else mark(r); };
+    setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }));
+  }
+  function exportRows(rows) {
+    if (!rows.length) return toast('Nothing to export', true);
+    const cell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [['Date and time', 'Length', 'Client', 'Email', 'Phone', 'Service', 'Status', 'Payment', 'Amount', 'Promo code', 'Note from client'].map(cell).join(',')]
+      .concat(rows.map((r) => { const d = r.details || {}; return [at(d), d.serviceId === 'cal-30' ? '30 min' : '1 hour', d.name, d.email, d.phone, program(d)[0], STAGE[stage(r)][0], PAY[payOf(r)][0], total(d).toFixed(2), r.promo_code || '', d.notes || ''].map(cell).join(','); }));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' }));
+    a.download = `online-bookings-${month || 'all'}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
   // ── Consultation agreement from a booking: no typing needed ──
@@ -74,9 +191,10 @@ export async function render(el, _p, { setTitle } = {}) {
   }
   function agrCell(r, x = {}) {
     const AS = { draft: ['Draft: review & send', 'b-gold'], sent: ['Sent to sign', 'b-blue'], viewed: ['Viewed', 'b-gold'], signed: ['Signed', 'b-GREEN'] };
+    if (x.a?.status === 'signed') return `<a href="#/agreements/${x.a.id}" class="agr-s">${icon('check')}<span>Signed<small>${esc(x.a.number || '')}</small></span></a>`;
     if (x.a) return `<a href="#/agreements/${x.a.id}" class="badge ${AS[x.a.status]?.[1] || ''}" style="text-decoration:none">${esc(x.a.number || '')} · ${AS[x.a.status]?.[0] || esc(x.a.status)}</a>`;
     if (!['paid', 'free', 'paid_after_cancel'].includes(r.status)) return '<span style="color:var(--muted)">—</span>';
-    return canDraftAgreements() ? `<button class="btn btn-sm btn-gold" data-ga="${r.id}">${icon('file')} Generate agreement</button>` : '<span style="color:var(--muted)">Not yet</span>';
+    return canDraftAgreements() ? `<button class="btn btn-sm btn-ga" data-ga="${r.id}">${icon('file')} Generate agreement</button>` : '<span style="color:var(--muted)">Not yet</span>';
   }
   async function generate(r) {
     const d = r.details || {}, email = String(d.email || '').toLowerCase();
@@ -113,7 +231,7 @@ export async function render(el, _p, { setTitle } = {}) {
       actions: [{ label: 'Cancel' }, { label: rel ? 'Rebook as paid' : 'Confirm as paid', cls: 'btn-gold', onClick: async (m) => {
         const how = m.querySelector('#pdHow').value, free = how.startsWith('No fee');
         const res = await callFn('booking', { action: 'staff_paid', id: r.id, reason: free ? 'No fee (pro bono / covered by the retainer)' : how, free, note: m.querySelector('#pdNote').value.trim(), email: m.querySelector('#pdMail').checked });
-        toast(res.rebooked ? 'Booked again at the same time' : 'Confirmed as paid'); window.dispatchEvent(new Event('crm-changed')); bookings();
+        toast(res.rebooked ? 'Booked again at the same time' : 'Confirmed as paid'); window.dispatchEvent(new Event('crm-changed')); refresh();
       } }],
     });
   }
@@ -132,7 +250,7 @@ export async function render(el, _p, { setTitle } = {}) {
   }
   async function save(r, status, m) {
     const { error } = await db.from('pending_bookings').update({ status, cancelled_at: new Date().toISOString(), cancel_reason: m.querySelector('#why').value.trim() || null }).eq('id', r.id);
-    if (error) throw error; toast('Saved'); bookings();
+    if (error) throw error; toast('Saved'); refresh();
   }
 
   // Promo codes are the same ones as in Business Settings → Pricing (one list): % or $ off, for chosen services.

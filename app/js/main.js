@@ -87,6 +87,35 @@ const NAV = [
   { path: '/activity-log', label: 'Staff Activity', icon: 'pulse', show: () => can('staff.manage') },
 ];
 
+// One line under each page title (house style), by menu path.
+const SUBTITLE = {
+  '/': 'Your practice at a glance: what needs you, money and cases.', '/overview': 'Clients, cases, money and team in one view.',
+  '/today': 'Everything that needs you today, most urgent first.', '/board': 'Every active case by stage. Drag a card to move it.',
+  '/health': 'How the practice is doing, with the numbers behind it.', '/guide': 'How each part of the Practice Hub works.',
+  '/updates': 'What is new in the Practice Hub.', '/assistant': 'Ask questions and draft work with AI.', '/intake': 'Turn documents into a client file with AI.',
+  '/email': 'Your mailboxes, conversations and sent mail.', '/calendar': 'Appointments, consultations and deadlines.',
+  '/web-bookings': 'Manage consultations, appointments and client bookings.', '/chat': 'Talk with your team.', '/worktime': 'Hours worked and time sheets.',
+  '/goals': 'Targets, results and progress for the team.', '/pd': 'Your learning, courses and CPD hours.', '/meetings': 'Team meetings, agendas and minutes.',
+  '/my-documents': 'Documents shared with you and waiting for your signature.', '/my-invoices': 'Your invoices to the practice.',
+  '/ircc': 'Client IRCC accounts and application tracking.', '/forms': 'Fill IRCC forms from the client file.', '/deadlines': 'IRCC letters, medicals, biometrics and other due dates.',
+  '/contacts': 'Manage clients, track immigration cases, documents and deadlines.', '/companies': 'Employers and organisations you work with.',
+  '/deals': 'Opportunities and expected fees.', '/pipeline': 'Leads by stage, from first contact to retained.', '/activities': 'Calls, meetings and notes across all clients.',
+  '/calls': 'Every call in and out, with follow-ups.', '/flags': 'Clients and cases flagged for attention.', '/cases': 'Every immigration case, its stage and next step.',
+  '/letters': 'Submission and cover letters.', '/documents': 'Client documents, organised by file.', '/checklists': 'Document checklists for each case.',
+  '/portal': 'Messages and uploads from the client portal.', '/assessments': 'Eligibility assessments from the website.', '/pathways': 'Pathway assessments and recommendations.',
+  '/tasks': 'Tasks and reminders for you and the team.', '/crm-reports': 'Leads, clients and cases in numbers.', '/weekly': 'The week in review.',
+  '/accounting': 'Money in, money out and what is owed.', '/invoices': 'Invoices, quotes and payments from clients.', '/client-receipts': 'Payments to confirm and receipts to send.',
+  '/expenses': 'Business expenses and bills to pay.', '/receipts': 'Expense receipts to file.', '/banking': 'Bank accounts, statements and matching.',
+  '/billing': 'Completed work that is ready to invoice.', '/trust': 'Client funds held in trust.', '/reports': 'Profit and loss, balance sheet and tax reports.',
+  '/coa': 'The accounts used in your books.', '/journal': 'Every entry in your books.', '/items': 'Services and fees you offer.', '/payroll': 'Pay runs, pay stubs and remittances.',
+  '/contractor-invoices': 'Invoices from contractors to review and pay.', '/newsletter': 'Newsletters to clients and subscribers.', '/agreements': 'Retainer and service agreements.',
+  '/esign': 'Send documents for signature and track them.', '/marketing': 'Videos, posts and campaigns.', '/marketing-files': 'Logos, images and videos for marketing.',
+  '/scripts': 'Video scripts for review and approval.', '/resources': 'Laws, regulations and research links.', '/file-prep': 'Prepare files to fit IRCC upload limits.',
+  '/team': 'Staff, roles and what each person can see.', '/staff-agreements': 'Agreements with staff and contractors.', '/settings': 'Business details, pricing and preferences.',
+  '/business-files': 'Licences, insurance and other business records.', '/audit': 'Who changed what, and when.', '/activity-log': 'What the team has been working on.',
+  '/account': 'Your profile, photo and sign-in.',
+};
+
 // Pages the marketing role sees (everything else is hidden and redirected to Marketing).
 const MARKETING_PAGES = new Set(['/marketing', '/marketing-files', '/assistant', '/updates', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents', '/scripts', '/pd', '/my-invoices']);
 const marketingAllowed = (p) => MARKETING_PAGES.has(p) || [...MARKETING_PAGES].some((x) => p.startsWith(x + '/'));
@@ -391,23 +420,34 @@ function setupBell() {
 async function setupNewMenu() {
   const btn = document.getElementById('plusNew');
   const fin = await import('./fin.js'), crm = await import('./crm.js');
-  const groups = [
-    ['Clients', [[can('crm.edit'), 'Client', () => (location.hash = '#/contacts?new=1')], [can('crm.edit'), 'Appointment', () => crm.editAppointment()], [can('crm.edit'), 'Document expiry date', () => crm.editKeyDate()], [can('crm.edit'), 'Deal', () => crm.editDeal()],
-      [can('crm.edit'), 'Case', () => crm.editCase()], [canDraftAgreements(), 'Agreement', async () => (await import('./views/agreements.js')).newAgreement()], [can('crm.edit'), 'Log activity', () => crm.logActivity()], [can('intake.view'), 'Assessment', () => (location.hash = '#/assessments/new')],
-      [can('pathway.edit'), 'Pathway assessment', async () => (await import('./views/pathways.js')).startPathway()]]],
-    ['Money in', [[can('finance.manage'), 'Invoice', () => fin.newInvoice()], [can('finance.manage'), 'Receive payment', () => fin.receivePayment()],
-      [can('finance.manage'), 'Retainer into trust', () => fin.trustTxn('deposit')]]],
-    ['Money out', [[can('finance.manage'), 'Expense', () => fin.newExpense()], [can('finance.manage'), 'Bill', () => fin.newBill()]]],
-    ['Other', [[can('finance.manage'), 'Bank transfer', () => fin.newTransfer()], [can('finance.manage'), 'Journal entry', () => fin.newJournal()]]],
-  ].map(([g, items]) => [g, items.filter((x) => x[0])]).filter(([, items]) => items.length);
-  if (!groups.length) { btn.remove(); return; }
+  const owner = state.profile?.role === 'owner', fm = can('finance.manage'), ce = can('crm.edit');
+  // section: [title, icon, tone, [[allowed, label, line, icon, action]]]
+  const sections = [
+    ['Clients & cases', 'users', 'blue', [[ce, 'New client', 'Add a new client to your CRM', 'user', () => (location.hash = '#/contacts?new=1')],
+      [ce, 'New case', 'Open a new immigration case', 'folder', () => crm.editCase()], [ce, 'New deal', 'Track a new opportunity', 'handshake', () => crm.editDeal()]]],
+    ['Appointments & communications', 'calendar', 'blue', [[ce, 'New appointment', 'Book a consultation or meeting', 'calendar', () => crm.editAppointment()],
+      [isStaff(), 'Send email', 'Compose and send an email', 'mail', () => (location.hash = '#/email')], [ce, 'Log activity', 'Record a call, meeting or client update', 'pulse', () => crm.logActivity()]]],
+    ['Documents & other', 'folder', 'purple', [[can('documents.view'), 'Upload document', 'Add files to a client or case', 'upload', () => (location.hash = '#/documents')],
+      [canDraftAgreements(), 'Generate agreement', 'Create and send an agreement', 'pen', async () => (await import('./views/agreements.js')).newAgreement()],
+      [ce, 'Document expiry', 'Set a document expiry reminder', 'bell', () => crm.editKeyDate()]]],
+    ['Assessment & intake', 'clipboard', 'green', [[can('intake.view'), 'New assessment', 'Create an eligibility assessment', 'clipboard', () => (location.hash = '#/assessments/new')],
+      [can('pathway.edit'), 'Pathway assessment', 'Evaluate immigration pathways', 'route', async () => (await import('./views/pathways.js')).startPathway()],
+      [owner, 'Client intake', 'Start a client file from documents (AI)', 'note', () => (location.hash = '#/intake')]]],
+    ['Financial', 'coins', 'amber', [[fm, 'New invoice', 'Create an invoice for a client', 'file', () => fin.newInvoice()], [fm, 'Receive payment', 'Record a client payment', 'wallet', () => fin.receivePayment()],
+      [fm, 'Retainer into trust', 'Deposit client funds to trust', 'lock', () => fin.trustTxn('deposit')], [fm, 'Expense', 'Add a business expense', 'briefcase', () => fin.newExpense()]]],
+    ['Books', 'bank', 'purple', [[fm, 'Bill', 'Record a bill to pay', 'note', () => fin.newBill()], [fm, 'Bank transfer', 'Record a bank transfer', 'bank', () => fin.newTransfer()],
+      [fm, 'Journal entry', 'Add an accounting journal entry', 'book', () => fin.newJournal()]]],
+  ].map(([t, ic, tone, items]) => [t, ic, tone, items.filter((x) => x[0])]).filter(([, , , items]) => items.length);
+  if (!sections.length) { btn.remove(); return; }
   btn.onclick = (e) => {
     e.stopPropagation();
     const old = document.querySelector('.newmenu'); if (old) return old.remove();
-    const d = document.createElement('div'); d.className = 'dropdown newmenu';
-    d.innerHTML = groups.map(([g, items]) => `<div class="nm-group"><small>${g}</small>${items.map(([, l], i) => `<button data-g="${g}" data-i="${i}">${l}</button>`).join('')}</div>`).join('');
+    const d = document.createElement('div'); d.className = 'dropdown newmenu nm2';
+    d.innerHTML = `<div class="nm2-h"><span class="nm2-x">${icon('plus')}</span><b>Create new</b><small>Quick actions to add new records to your practice</small></div>
+      <div class="nm2-g">${sections.map(([t, ic, tone, items], si) => `<div class="nm2-s t-${tone}"><h4>${icon(ic)}${esc(t)}</h4>
+        ${items.map(([, l, line, iic], i) => `<button data-s="${si}" data-i="${i}"><span class="nm2-i">${icon(iic)}</span><span><b>${esc(l)}</b><small>${esc(line)}</small></span></button>`).join('')}</div>`).join('')}</div>`;
     btn.parentElement.appendChild(d);
-    d.onclick = (ev) => { const t = ev.target.closest('[data-g]'); if (!t) return; d.remove(); groups.find(([g]) => g === t.dataset.g)[1][+t.dataset.i][2](); };
+    d.onclick = (ev) => { ev.stopPropagation(); const t = ev.target.closest('[data-s]'); if (!t) return; d.remove(); sections[+t.dataset.s][3][+t.dataset.i][4](); };
     setTimeout(() => document.addEventListener('click', () => d.remove(), { once: true }));
   };
 }
@@ -526,7 +566,8 @@ async function route() {
   const [m, mod, title] = match;
   { // Page title with the page's own menu icon (e.g. Contacts → people), in gold.
     const nav = NAV.filter((n) => n.path && n.path !== '/' && (path === n.path || path.startsWith(n.path + '/'))).sort((x, y) => y.path.length - x.path.length)[0];
-    document.getElementById('pageTitle').innerHTML = nav ? `<span class="pt-title">${icon(nav.icon)}<span>${esc(title)}</span></span>` : esc(title);
+    const sub = SUBTITLE[nav?.path] || (path === '/' ? SUBTITLE['/'] : SUBTITLE[path]) || '';
+    document.getElementById('pageTitle').innerHTML = nav ? `<span class="pt-title">${icon(nav.icon)}<span class="pt-txt"><span>${esc(title)}</span>${sub ? `<small class="pt-sub">${esc(sub)}</small>` : ''}</span></span>` : esc(title);
   }
   document.querySelector('.topbar').classList.toggle('tb-home', path === '/overview');
   document.querySelector('.main').classList.toggle('home', path === '/overview');
@@ -541,7 +582,7 @@ async function route() {
   view.replaceChildren(host);
   try {
     const page = await import(`./views/${mod}.js`);
-    await page.render(host, m.slice(1), { setTitle: (t, html) => { if (seq === routeSeq) document.getElementById('pageTitle')[html ? 'innerHTML' : 'textContent'] = t; } });
+    await page.render(host, m.slice(1), { setTitle: (t, html) => { if (seq !== routeSeq) return; const pt = document.getElementById('pageTitle'), keep = !html && pt.querySelector('.pt-txt > span'); if (keep) keep.textContent = t; else pt[html ? 'innerHTML' : 'textContent'] = t; } });
   } catch (e) {
     if (await healStaleModules(e)) return;
     host.innerHTML = `<div class="alert err">Something went wrong loading this page: ${esc(e.message)}</div>`;
