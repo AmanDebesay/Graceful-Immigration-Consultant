@@ -242,14 +242,16 @@ async function boot() {
 function buildShell() {
   const app = document.getElementById('app');
   const p = state.profile;
-  app.innerHTML = `<div class="layout">
+  // Pro look by default; the classic navy & gold look can be chosen in the profile menu.
+  const classic = localStorage.getItem('gi-look') === 'classic';
+  app.innerHTML = `<div class="layout${classic ? '' : ' pro'}">
     <aside class="sidebar" id="sidebar">
       <a class="sb-brand" href="#/"><img src="../public/img/logo-emblem.png" alt=""><b>GRACEFUL</b><span>Immigration Consultant Inc.</span></a>
       <nav class="sb-nav" id="sbNav"></nav>
       <div class="sb-foot"><a class="sb-help" href="#/guide">${icon('book')}<span><b>Need help?</b><small>How the dashboard works</small></span>${icon('arrowr')}</a>
         <a class="sb-site" href="../public/index.html" target="_blank" rel="noopener">View website ↗</a></div>
     </aside>
-    <div class="main themed">
+    <div class="main${classic ? ' themed' : ''}">
       <header class="topbar">
         <button class="menu-btn btn btn-ghost btn-sm" id="menuBtn" aria-label="Menu">${icon('menu')}</button>
         <h1 id="pageTitle">Dashboard</h1>
@@ -274,9 +276,11 @@ function buildShell() {
     const d = document.createElement('div'); d.className = 'dropdown';
     d.innerHTML = `<a href="#/account">${icon('user')} My profile &amp; photo</a><a href="#/guide">${icon('book')} How it works</a><a href="#/resources">${icon('book')} Resources</a>
       <button id="thm">${icon(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon')} ${document.documentElement.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
+      <button id="look">${icon('layers')} ${localStorage.getItem('gi-look') === 'classic' ? 'New look' : 'Classic look (navy & gold)'}</button>
       <button id="inst">${icon('monitor')} Install the app</button><button id="psh">${icon('bell')} Phone notifications…</button><button id="lo">${icon('logout')} Sign out</button>`;
     e.currentTarget.appendChild(d);
     d.querySelector('#thm').onclick = () => window.dispatchEvent(new Event('toggle-theme'));
+    d.querySelector('#look').onclick = () => { if (localStorage.getItem('gi-look') === 'classic') localStorage.removeItem('gi-look'); else localStorage.setItem('gi-look', 'classic'); location.reload(); };
     import('./pwa.js').then(async (w) => {
       if (w.installed()) d.querySelector('#inst').remove(); else d.querySelector('#inst').onclick = () => w.install();
       const on = await w.pushOn(); const b = d.querySelector('#psh'); if (b) { b.innerHTML = `${icon('bell')} ${on ? 'Turn off notifications here' : 'Turn on phone notifications'}`; b.onclick = () => w.togglePush(); }
