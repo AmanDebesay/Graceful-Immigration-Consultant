@@ -254,19 +254,22 @@ export function kpis(items) {
 export const pctChange = (now, before) => (before ? Math.round(((now - before) / before) * 100) : null);
 
 // House style: "Showing 1-10 of 42 bookings" with numbered pages. Calls draw(pageRows) on every page change.
-export function pager(host, rows, draw, { per = 10, noun = 'items' } = {}) {
+export function pager(host, rows, draw, { per = 10, noun = 'items', sizes = null, key = '' } = {}) {
   let page = 1;
-  const pages = Math.max(1, Math.ceil(rows.length / per));
+  if (sizes && key) per = Number(localStorage.getItem(`gi-pg-${key}`)) || per;
+  let pages = Math.max(1, Math.ceil(rows.length / per));
   const go = (n) => {
     page = Math.min(pages, Math.max(1, n));
     draw(rows.slice((page - 1) * per, page * per));
     const from = rows.length ? (page - 1) * per + 1 : 0, to = Math.min(rows.length, page * per);
     const nums = [];
     for (let i = 1; i <= pages; i++) if (i === 1 || i === pages || Math.abs(i - page) <= 2) nums.push(i); else if (nums[nums.length - 1] !== '…') nums.push('…');
-    host.innerHTML = `<span>Showing ${from}–${to} of ${rows.length} ${esc(noun)}</span>${pages > 1 ? `<div class="pg-n"><button data-pg="${page - 1}" ${page === 1 ? 'disabled' : ''} aria-label="Previous page">«</button>${nums.map((n) => n === '…' ? '<i>…</i>' : `<button data-pg="${n}" class="${n === page ? 'on' : ''}">${n}</button>`).join('')}<button data-pg="${page + 1}" ${page === pages ? 'disabled' : ''} aria-label="Next page">»</button></div>` : ''}`;
+    const sz = sizes ? `<label class="pg-sz">Rows per page <select data-sz>${sizes.map((x) => `<option ${x === per ? 'selected' : ''}>${x}</option>`).join('')}</select></label>` : '';
+    host.innerHTML = `<span>Showing ${from}–${to} of ${rows.length} ${esc(noun)}</span><div class="pg-r">${sz}${pages > 1 ? `<div class="pg-n"><button data-pg="${page - 1}" ${page === 1 ? 'disabled' : ''} aria-label="Previous page">«</button>${nums.map((n) => n === '…' ? '<i>…</i>' : `<button data-pg="${n}" class="${n === page ? 'on' : ''}">${n}</button>`).join('')}<button data-pg="${page + 1}" ${page === pages ? 'disabled' : ''} aria-label="Next page">»</button></div>` : ''}</div>`;
+    host.querySelector('[data-sz]')?.addEventListener('change', (e) => { per = Number(e.target.value); if (key) localStorage.setItem(`gi-pg-${key}`, per); pages = Math.max(1, Math.ceil(rows.length / per)); go(1); });
   };
   host.classList.add('pg');
   host.onclick = (e) => { const b = e.target.closest('[data-pg]'); if (b && !b.disabled) go(+b.dataset.pg); };
   go(1);
-  return { go };
+  return { go, get per() { return per; } };
 }

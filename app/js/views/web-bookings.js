@@ -39,7 +39,10 @@ const WB_CSS = `<style id="wbCss">
 .wb-info .alert{margin-top:8px}
 .wb-t th,.wb-t td{padding-left:10px;padding-right:10px}.wb-t td:nth-child(3){min-width:190px}
 .wb-t .btn-ga{white-space:nowrap;padding:6px 10px;font-size:12.5px}
-.wb-t th:last-child,.wb-t td:last-child{position:sticky;right:0;background:#fff;box-shadow:-8px 0 10px -8px rgba(15,27,51,.18);width:64px}
+.wb-t th:last-child,.wb-t td:last-child{position:sticky;right:0;background:#fff;box-shadow:-8px 0 10px -8px rgba(15,27,51,.18)}
+.wb-ab{display:flex;gap:6px;justify-content:flex-start;align-items:center}.wb-ab .act{width:34px;height:34px;color:#1F56D0}.wb-ab .act.dots{color:#344054}.wb-ab .act.on{background:#EAF1FF;border-color:#1F56D0}
+.wb-menu .red,.wb-menu .red svg{color:#B42318}.wb-menu .grn,.wb-menu .grn svg{color:#067647}.wb-menu hr{border:0;border-top:1px solid #EEF1F5;margin:4px 2px}
+.wb-dl{display:grid;grid-template-columns:150px 1fr;gap:8px 14px;margin:0}.wb-dl dt{color:#5B6678;font-weight:600}.wb-dl dd{margin:0;color:#101828}
 .wb-t thead th:last-child{background:inherit;background-color:#F8FAFC}
 </style>`;
 
@@ -114,12 +117,12 @@ export async function render(el, _p, { setTitle } = {}) {
       body.querySelectorAll('[data-kp]').forEach((t) => t.classList.toggle('on', !!t.dataset.kp && (t.dataset.kp === `pay:${pay}` || t.dataset.kp === `st:${st}`)));
       const tab = body.querySelector('#wtab');
       if (!rows.length) { tab.innerHTML = `<div class="empty">${icon('calendar')}<div>No website bookings ${inM.length ? 'match these filters' : month ? 'with an appointment in this month' : 'yet'}.</div></div>`; body.querySelector('#wpg').innerHTML = ''; return; }
-      tab.innerHTML = `<table class="t wb-t"><thead><tr><th style="width:40px"><input type="checkbox" id="wall" aria-label="Select all"></th><th class="srt" data-s="dt">Date &amp; time</th><th class="srt" data-s="cl">Client</th><th>Service</th><th>Status</th><th>Payment</th><th class="srt" data-s="am" style="text-align:right">Amount</th><th>Agreement</th><th style="text-align:center">Actions</th></tr></thead><tbody id="wtb"></tbody></table>`;
+      tab.innerHTML = `<table class="t wb-t"><thead><tr><th style="width:40px"><input type="checkbox" id="wall" aria-label="Select all"></th><th class="srt" data-s="dt">Date &amp; time</th><th class="srt" data-s="cl">Client</th><th>Service</th><th>Status</th><th>Payment</th><th class="srt" data-s="am" style="text-align:right">Amount</th><th>Agreement</th><th>Actions</th></tr></thead><tbody id="wtb"></tbody></table>`;
       tab.querySelectorAll('[data-s]').forEach((h) => (h.onclick = () => { sort = [h.dataset.s, sort[0] === h.dataset.s ? -sort[1] : (h.dataset.s === 'cl' ? 1 : -1)]; list(); }));
       tab.querySelector('#wall').onchange = (e) => { rows.forEach((r) => (e.target.checked ? sel.add(r.id) : sel.delete(r.id))); pager.go(cur); selBar(); };
       let cur = 1;
       const pager = pagerOf(body.querySelector('#wpg'), rows, (page) => {
-        cur = Math.floor(rows.indexOf(page[0]) / 10) + 1;
+        cur = Math.floor(rows.indexOf(page[0]) / (Number(localStorage.getItem('gi-pg-wb')) || 10)) + 1;
         tab.querySelector('#wtb').innerHTML = page.map((r) => { const d = r.details || {}, [pn, pi] = program(d);
           return `<tr><td><input type="checkbox" data-ck="${r.id}" ${sel.has(r.id) ? 'checked' : ''} aria-label="Select"></td>
           <td class="dt"><div class="dtc">${icon('calendar')}<div><b>${esc(at(d))}</b><small>${d.serviceId === 'cal-30' ? '30-minute' : d.serviceId === 'cal-60' ? '1-hour' : ''} consultation${d.inCanada === false ? ' · outside Canada' : ''}</small></div></div></td>
@@ -129,14 +132,15 @@ export async function render(el, _p, { setTitle } = {}) {
           <td>${pill(PAY[payOf(r)])}${d.paid_outside ? `<small>${esc(d.paid_outside)}</small>` : ''}</td>
           <td style="text-align:right"><b>${money(total(d))}</b>${r.promo_code ? `<small>${esc(r.promo_code)} −${money(r.discount)}</small>` : ''}</td>
           <td>${agrCell(r, agrOf.get(r.id))}</td>
-          <td style="text-align:center"><button class="act" data-act="${r.id}" aria-label="Actions">${icon('dots')}</button></td></tr>`; }).join('');
+          <td>${quick(r)}</td></tr>`; }).join('');
         tab.querySelectorAll('[data-ck]').forEach((c) => (c.onchange = () => { c.checked ? sel.add(c.dataset.ck) : sel.delete(c.dataset.ck); selBar(); }));
         tab.querySelectorAll('[data-ga]').forEach((b) => (b.onclick = async () => {
           b.disabled = true; b.textContent = 'Generating…';
           try { await generate(all.find((x) => x.id === b.dataset.ga)); } catch (e) { fail(e); b.disabled = false; b.textContent = 'Generate agreement'; }
         }));
         tab.querySelectorAll('[data-act]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); rowMenu(b, all.find((x) => x.id === b.dataset.act), agrOf.get(b.dataset.act)); }));
-      }, { noun: 'bookings' });
+        tab.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => view(all.find((x) => x.id === b.dataset.view), agrOf.get(b.dataset.view))));
+      }, { noun: 'bookings', sizes: [10, 25, 50, 100], key: 'wb' });
       const selBar = () => {
         const bar = body.querySelector('#wsel');
         bar.innerHTML = sel.size ? `<div class="wb-sel"><span>${sel.size} selected</span><div class="grow"></div><button class="btn btn-sm" id="wsx">${icon('download')} Export selected</button><button class="btn btn-sm" id="wsc">Clear</button></div>` : '';
@@ -154,24 +158,66 @@ export async function render(el, _p, { setTitle } = {}) {
   }
   const refresh = () => { all = null; bookings(); };
 
+  // Quick buttons in the Actions column: the booking, email, call (when a phone is given) and the ⋯ menu.
+  function quick(r) {
+    const d = r.details || {}, tel = String(d.phone || '').replace(/[^\d+]/g, '');
+    return `<div class="wb-ab"><button class="act" data-view="${r.id}" title="View booking" aria-label="View booking">${icon('calendar')}</button>
+      ${d.email ? `<a class="act" href="mailto:${esc(d.email)}" title="Email ${esc(d.name || 'the client')}" aria-label="Email">${icon('mail')}</a>` : ''}
+      ${tel ? `<a class="act" href="tel:${esc(tel)}" title="Call ${esc(d.phone)}" aria-label="Call">${icon('phone')}</a>` : ''}
+      <button class="act dots" data-act="${r.id}" aria-label="More actions" title="More actions">${icon('dots')}</button></div>`;
+  }
+  // The day of the booking in the Outlook calendar (the meeting is there; moving it there updates the client's invitation).
+  const outlookDay = (d) => { const t = new Date(Number(d.start)); const [y, m, dd] = t.toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' }).split('-').map(Number);
+    return `https://outlook.office.com/calendar/view/day/${y}/${m}/${dd}`; };
+
   function rowMenu(btn, r, x = {}) {
     document.querySelector('.wb-menu')?.remove();
-    const d = r.details || {}, items = [];
-    if (x.cid) items.push(`<a href="#/contacts/${x.cid}">${icon('user')} Open client file</a>`);
-    if (x.a) items.push(`<a href="#/agreements/${x.a.id}">${icon('file')} Open agreement ${esc(x.a.number || '')}</a>`);
-    if (can('crm.edit') && ['awaiting_payment', 'cancelled_unpaid'].includes(r.status) && d.start > Date.now()) items.push(`<button data-do="pd">${icon('check')} ${r.status === 'cancelled_unpaid' ? 'Paid already: rebook' : 'Paid already (e-Transfer, cash…)'}</button>`);
-    if (manage && ['paid', 'paid_after_cancel', 'free', 'awaiting_payment'].includes(r.status)) items.push(`<button data-do="mk">${icon('x')} Cancelled or refunded…</button>`);
-    if (d.email) items.push(`<a href="mailto:${esc(d.email)}">${icon('mail')} Email the client</a>`);
-    if (!items.length) items.push('<button disabled style="color:#667085">Nothing to do for this booking</button>');
+    document.querySelectorAll('.wb-ab .act.on').forEach((b) => b.classList.remove('on'));
+    const d = r.details || {}, items = [], live = !['cancelled', 'cancelled_unpaid', 'refunded'].includes(r.status);
+    items.push(`<button data-do="vw">${icon('eye')} View booking</button>`);
+    if (x.link && live && Number(d.start) > Date.now() - 36e5) items.push(`<a href="${esc(x.link)}" target="_blank" rel="noopener">${icon('video')} Join Teams meeting</a>`);
+    if (d.start) items.push(`<a href="${outlookDay(d)}" target="_blank" rel="noopener" title="The meeting is in the Outlook calendar. Moving it there sends the client the updated invitation.">${icon('calendar')} ${live && Number(d.start) > Date.now() ? 'Reschedule in Outlook' : 'Open the day in Outlook'}</a>`);
+    if (can('crm.edit') && ['awaiting_payment', 'cancelled_unpaid'].includes(r.status) && d.start > Date.now()) items.push(`<button data-do="pd" class="grn">${icon('check')} ${r.status === 'cancelled_unpaid' ? 'Paid already: rebook' : 'Mark as paid (e-Transfer, cash…)'}</button>`);
+    if (manage && ['paid', 'paid_after_cancel', 'free', 'awaiting_payment'].includes(r.status)) items.push(`<button data-do="mk" class="red">${icon('x')} Cancel booking or refund…</button>`);
+    items.push('<hr>');
+    if (d.email) items.push(`<a href="mailto:${esc(d.email)}">${icon('mail')} Send email</a>`);
+    if (x.a) items.push(`<a href="#/agreements/${x.a.id}">${icon('file')} ${x.a.status === 'signed' ? 'Open signed agreement' : 'Send agreement'} ${esc(x.a.number || '')}</a>`);
+    else if (canDraftAgreements() && ['paid', 'free', 'paid_after_cancel'].includes(r.status)) items.push(`<button data-do="ga">${icon('file')} Send agreement</button>`);
+    if (x.cid) items.push(`<a href="#/contacts/${x.cid}">${icon('user')} View client</a>`);
     const m = document.createElement('div'); m.className = 'wb-menu'; m.innerHTML = items.join('');
-    document.body.appendChild(m);
+    document.body.appendChild(m); btn.classList.add('on');
     const rc = btn.getBoundingClientRect();
-    m.style.position = 'fixed'; m.style.right = `${Math.max(8, innerWidth - rc.right)}px`;
+    m.style.right = `${Math.max(8, innerWidth - rc.right)}px`;
     const h = m.offsetHeight;
     m.style.top = `${rc.bottom + 6 + h > innerHeight ? Math.max(8, rc.top - 6 - h) : rc.bottom + 6}px`;
-    addEventListener('scroll', () => m.remove(), { once: true, capture: true });
-    m.onclick = (e) => { const b = e.target.closest('[data-do]'); m.remove(); if (!b) return; if (b.dataset.do === 'pd') paidAlready(r); else mark(r); };
-    setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }));
+    const close = () => { m.remove(); btn.classList.remove('on'); };
+    addEventListener('scroll', close, { once: true, capture: true });
+    m.onclick = async (e) => { const b = e.target.closest('[data-do]'); close(); if (!b) return;
+      const k = b.dataset.do;
+      if (k === 'pd') paidAlready(r); else if (k === 'mk') mark(r); else if (k === 'vw') view(r, x);
+      else if (k === 'ga') { try { await generate(r); } catch (err) { fail(err); } } };
+    setTimeout(() => document.addEventListener('click', close, { once: true }));
+  }
+  // Everything about one booking, in one window.
+  function view(r, x = {}) {
+    const d = r.details || {}, [pn] = program(d);
+    const row = (k, v) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : '');
+    modal({
+      title: `${d.name || 'Booking'}: ${at(d)}`,
+      body: `<dl class="wb-dl">${row('When', `${esc(at(d))} <small style="color:var(--muted)">(Alberta time)</small>`)}
+        ${row('Consultation', d.serviceId === 'cal-30' ? '30 minutes' : d.serviceId === 'cal-60' ? '1 hour' : '')}
+        ${row('About', esc(pn))}${row('Client said', d.notes ? esc(d.notes) : '<span style="color:var(--muted)">No note</span>')}
+        ${row('Email', d.email ? `<a href="mailto:${esc(d.email)}">${esc(d.email)}</a>` : '')}${row('Phone', d.phone ? `<a href="tel:${esc(String(d.phone).replace(/[^\d+]/g, ''))}">${esc(d.phone)}</a>` : '')}
+        ${row('Location', d.inCanada === false ? 'Outside Canada (no GST)' : 'In Canada')}
+        ${row('Status', pill(STAGE[stage(r)]))}${row('Payment', `${pill(PAY[payOf(r)])}${d.paid_outside ? ` ${esc(d.paid_outside)}` : ''}`)}
+        ${row('Amount', `${money(total(d))}${r.promo_code ? ` <small style="color:var(--muted)">(promo ${esc(r.promo_code)}, −${money(r.discount)})</small>` : ''}`)}
+        ${r.status === 'awaiting_payment' && r.pay_deadline ? row('Pay by', esc(fmtDateTime(r.pay_deadline))) : ''}
+        ${r.cancel_reason ? row('Cancel note', esc(r.cancel_reason)) : ''}
+        ${row('Agreement', x.a ? `<a href="#/agreements/${x.a.id}">${esc(x.a.number || 'Open')}</a> · ${esc(x.a.status)}` : 'None yet')}
+        ${row('Teams meeting', x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">Join link</a>` : '')}
+        ${row('Booked', r.created_at ? esc(fmtDateTime(r.created_at)) : '')}</dl>`,
+      actions: [...(x.cid ? [{ label: 'View client', onClick: () => { location.hash = `#/contacts/${x.cid}`; } }] : []), { label: 'Close', cls: 'btn-primary' }],
+    });
   }
   function exportRows(rows) {
     if (!rows.length) return toast('Nothing to export', true);
@@ -191,10 +237,13 @@ export async function render(el, _p, { setTitle } = {}) {
     const byEmail = new Map((cs || []).map((c) => [String(c.email).toLowerCase(), c.id]));
     const ids = [...new Set((cs || []).map((c) => c.id))];
     const { data: ags } = ids.length ? await db.from('agreements').select('id, number, status, contact_id, data').in('contact_id', ids).eq('type', 'consultation').neq('status', 'void').order('created_at', { ascending: false }) : { data: [] };
+    const apIds = [...new Set(rows.map((r) => r.appointment_id).filter(Boolean))];
+    const { data: aps } = apIds.length ? await db.from('appointments').select('id, meeting_link').in('id', apIds) : { data: [] };
+    const linkOf = new Map((aps || []).map((x) => [x.id, x.meeting_link]));
     for (const r of rows) {
       const cid = byEmail.get(String(r.details?.email || '').toLowerCase());
       const a = (ags || []).find((g) => g.contact_id === cid && g.data?.consult_date === dayOf(r.details)) || null;
-      out.set(r.id, { cid, a });
+      out.set(r.id, { cid, a, link: linkOf.get(r.appointment_id) || null });
     }
     return out;
   }
