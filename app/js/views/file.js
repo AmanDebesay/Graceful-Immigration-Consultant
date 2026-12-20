@@ -205,21 +205,21 @@ export function wireDeadlines(body, dls, again) {
     const patch = { done: cb.checked, done_at: cb.checked ? new Date().toISOString() : null };
     if (cb.checked && d?.kind === 'ircc_letter') patch.response_sent = await confirmBox('Response sent?', 'Was the response sent to IRCC? (Saved on the deadline for the record.)', 'Yes, sent');
     const { error } = await db.from('deadlines').update(patch).eq('id', cb.dataset.dldone);
-    if (error) return fail(error); toast(cb.checked ? 'Deadline done' : 'Reopened'); window.dispatchEvent(new Event('refresh-counts')); again();
+    if (error) return fail(error); toast(cb.checked ? 'Deadline done' : 'Reopened'); window.dispatchEvent(new Event('refresh-counts')); window.dispatchEvent(new Event('deadlines-changed')); again();
   }));
   body.querySelectorAll('[data-dldel]').forEach((b) => (b.onclick = async () => {
     if (!(await confirmBox('Delete deadline', 'Delete this deadline?', 'Delete', true))) return;
-    const { error } = await db.from('deadlines').delete().eq('id', b.dataset.dldel); if (error) return fail(error); again();
+    const { error } = await db.from('deadlines').delete().eq('id', b.dataset.dldel); if (error) return fail(error); window.dispatchEvent(new Event('deadlines-changed')); again();
   }));
 }
 
-export async function deadlineModal({ contactId = null, cases = [], done }) {
+export async function deadlineModal({ contactId = null, cases = [], kind = 'internal', done }) {
   const contacts = contactId ? null : (await db.from('contacts').select('id, full_name').order('full_name').limit(1000)).data;
   modal({
     title: 'Add deadline',
     body: `${contacts ? `<div class="field"><label>Client</label><select class="input" id="dc">${contactsSelect(contacts, null, 'Choose…')}</select></div>` : ''}
       <div class="field"><label>Deadline</label><input class="input" id="dt" placeholder="e.g. Medical exam results valid until"></div>
-      <div class="row-2"><div class="field"><label>Type</label><select class="input" id="dk">${Object.entries(DL_KIND).map(([k, l]) => `<option value="${k}" ${k === 'internal' ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="row-2"><div class="field"><label>Type</label><select class="input" id="dk">${Object.entries(DL_KIND).map(([k, l]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         <div class="field"><label>Due date</label><input class="input" type="date" id="dd"></div></div>
       <div class="row-2"><div class="field"><label>Owner</label><select class="input" id="do">${Object.entries(DL_OWNER).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div>
         <div class="field"><label>Assigned to</label><select class="input" id="da">${staffOptions(state.profile.id)}</select></div></div>
@@ -232,7 +232,7 @@ export async function deadlineModal({ contactId = null, cases = [], done }) {
       if (!cid) throw new Error('Choose a client.'); if (!v('#dt').trim()) throw new Error('Describe the deadline.'); if (!v('#dd')) throw new Error('Pick the due date.');
       const { error } = await db.from('deadlines').insert({ contact_id: cid, title: v('#dt').trim(), kind: v('#dk'), due_on: v('#dd'), owner: v('#do'), assigned_to: v('#da') || state.profile.id,
         case_id: v('#dcase') || null, source: v('#ds').trim() || null, created_by: state.profile.id });
-      if (error) throw error; toast('Deadline added'); window.dispatchEvent(new Event('refresh-counts')); done?.();
+      if (error) throw error; toast('Deadline added'); window.dispatchEvent(new Event('refresh-counts')); window.dispatchEvent(new Event('deadlines-changed')); done?.();
     } }],
   });
 }

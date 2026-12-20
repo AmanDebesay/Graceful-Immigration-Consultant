@@ -307,6 +307,7 @@ function buildShell() {
   setupNewMenu();
   setupBell();
   setupChatAlerts();
+  if (isStaff()) import('./deadline-flag.js').then((m) => m.startDeadlineReminder()).catch(() => {});
   if (isStaff()) import('./presence.js').then((p) => p.startPresence()).catch(() => {});
   refreshCounts();
   import('./views/meetings.js').then((m) => setTimeout(m.checkNewAgendas, 1500)).catch(() => {});

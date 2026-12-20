@@ -53,6 +53,7 @@ export async function render(el, [id], { setTitle }) {
         <div class="cxh-id"><h2>${esc(c.full_name)}</h2>
           <small><span id="heroSvc"></span>${[(STAGES.find(([k]) => k === c.stage) || [, c.stage])[1], c.citizenship && esc(c.citizenship), c.job_title && esc(c.job_title), c.companies && `<a href="#/companies/${c.companies.id}">${esc(c.companies.name)}</a>`, 'client since ' + fmtDate(c.created_at)].filter(Boolean).join(' · ')}</small>
           <div class="cx-pills">${c.priority ? triageBadge(c.priority) : ''}${c.last_activity_at ? `<span class="cx-pill">${icon('clock')} Last contact ${timeAgo(c.last_activity_at)}</span>` : ''}</div></div>
+        <div class="cxh-dl" id="heroDl"></div>
         <div class="cxh-act">${c.email && edit ? `<button class="cxh-b gold" data-hero="email">${icon('mail')} Email</button>` : ''}${c.phone ? `<a class="cxh-b" href="tel:${esc(c.phone)}">${icon('phone')} Call</a>` : ''}${edit ? `<button class="cxh-b" data-hero="note">${icon('note')} Add note</button>` : ''}</div>
       </section>
       <div class="grid" style="gap:16px">
@@ -263,6 +264,12 @@ export async function render(el, [id], { setTitle }) {
     if (k === 'note') { const t = el.querySelector('#cnText'); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.focus({ preventScroll: true }); } }
     if (k === 'billing' && tabs.querySelector('[data-k="billing"]')) { tab = 'billing'; sessionStorage.setItem('gi_contact_tab', tab); fitTabs(tabs.querySelector('[data-more]').classList.contains('on')); showTab(); tabs.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
   });
+  // Deadline flag in the header: the nearest open deadline on this file, and a button to add one
+  import('../deadline-flag.js').then((m) => m.heroFlag(el.querySelector('#heroDl'), c, { edit: can('crm.edit'), openTab: (stay) => {
+    if (stay && tab !== 'deadlines') return;
+    tab = 'deadlines'; sessionStorage.setItem('gi_contact_tab', tab); fitTabs(tabs.querySelector('[data-more]').classList.contains('on')); showTab();
+    if (!stay) tabs.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } })).catch(() => {});
   const rerender = () => render(el, [id], { setTitle });
   window.addEventListener('crm-changed', rerender, { once: true });
   window.addEventListener('books-changed', rerender, { once: true });
