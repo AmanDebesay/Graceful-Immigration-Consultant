@@ -1,6 +1,7 @@
 // Command bar (Ctrl+K, or "/" when not typing): jump to any page, client, case, invoice or agreement, or run an action
 // ("new invoice Maria", "IMM 5476 Ahmed", "call John", "dark mode"). Arrow keys to move, Enter to run, Esc to close.
 import { db, can, canDraftAgreements, esc, icon, fail } from './core.js';
+import { searchContacts } from './contact-search.js';
 
 const CSS = `<style>
 .ck-ov{position:fixed;inset:0;z-index:300;background:rgba(7,27,58,.55);backdrop-filter:blur(3px);display:flex;justify-content:center;align-items:flex-start;padding-top:12vh;animation:ckIn .15s ease}
@@ -100,14 +101,14 @@ function show() {
     if (term.length < 2 || !can('crm.view')) return;
     const w = `%${term}%`;
     const [con, cas, inv, agr] = await Promise.all([
-      db.from('contacts').select('id, full_name, email, phone').or(`full_name.ilike.${w},email.ilike.${w},phone.ilike.${w}`).limit(6),
+      searchContacts(db.from('contacts').select('id, file_no, full_name, email, phone'), term).limit(6),
       act ? { data: [] } : db.from('cases').select('id, case_number, title, contacts(full_name)').or(`case_number.ilike.${w},title.ilike.${w}`).limit(4),
       act || !can('finance.view') ? { data: [] } : db.from('invoices').select('id, number, contacts(full_name)').ilike('number', w).limit(3),
       act ? { data: [] } : db.from('agreements').select('id, number, title').or(`number.ilike.${w},title.ilike.${w}`).limit(3)]);
     if (my !== seq) return;
     const found = [];
     (con.data || []).forEach((c) => found.push(act ? { group: `${act[1]} for…`, label: c.full_name, icon: act[2], hint: c.phone || c.email, run: () => act[3](c) }
-      : { group: 'Clients', label: c.full_name, icon: 'user', hint: c.phone || c.email, run: () => (location.hash = `#/contacts/${c.id}`) }));
+      : { group: 'Clients', label: c.full_name, icon: 'user', hint: [c.file_no, c.phone || c.email].filter(Boolean).join(' · '), run: () => (location.hash = `#/contacts/${c.id}`) }));
     (cas.data || []).forEach((k) => found.push({ group: 'Cases', label: `${k.case_number} · ${k.title || ''}`, icon: 'folder', hint: k.contacts?.full_name, run: () => (location.hash = `#/cases/${k.id}`) }));
     (inv.data || []).forEach((i) => found.push({ group: 'Invoices', label: i.number, icon: 'dollar', hint: i.contacts?.full_name, run: () => (location.hash = `#/invoices/${i.id}`) }));
     (agr.data || []).forEach((a) => found.push({ group: 'Agreements', label: a.number, icon: 'pen', hint: a.title, run: () => (location.hash = `#/agreements/${a.id}`) }));

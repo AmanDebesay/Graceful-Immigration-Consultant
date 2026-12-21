@@ -1,6 +1,7 @@
 import { db, state, can, esc, icon, placeMenu, STAGES, stageBadge, staffName, staffOptions, timeAgo, modal, toast, clientAvatar, confirmBox, fmtDate } from '../core.js';
 import { clearFinCache, downloadCsv } from '../fin.js';
 import { PLANS } from '../journey.js';
+import { searchContacts } from '../contact-search.js';
 
 // Clients & Cases: the client list. Figures at the top, sections (Active, Service completed…), filters, and a table with
 // each client's program, stage, priority, owner, next deadline and last update. Rows can be selected for bulk actions.
@@ -45,7 +46,7 @@ const CSS = `<style id="ctCss">
 .ct-tbl input[type=checkbox]{width:16px;height:16px;accent-color:var(--navy,#0E2A55);cursor:pointer}
 .ct-nm{display:flex;align-items:center;gap:11px;min-width:0}.ct-nm .avatar{width:38px;height:38px;font-size:13px}
 .ct-nm b{display:block;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:210px}
-.ct-nm span{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:210px}
+.ct-nm span{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:210px}.ct-nm .ct-fno{display:inline;font-weight:700;color:#0B2A5C;letter-spacing:.02em}
 .ct-join{display:inline-flex!important;gap:4px;align-items:center;margin-top:3px;font-size:11px!important;color:#5925DC!important;background:#F4F3FF;border-radius:999px;padding:1px 8px;width:max-content}.ct-join svg{width:11px;height:11px}
 .ct-pg{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}.ct-pg svg{width:17px;height:17px;color:#6172F3}
 .ct-pr{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;white-space:nowrap}
@@ -96,7 +97,7 @@ export async function render(el) {
     <div class="ct-kpis" id="kpis"></div>
     <div class="ct-bar"><div class="ct-tabs" id="sec"></div><div class="grow"></div>
       <button class="btn" id="csv">${icon('upload')} Export</button>${edit ? `<button class="btn" id="imp">${icon('file')} Import</button>` : ''}</div>
-    <div class="ct-f"><div class="s">${icon('search')}<input class="input" id="q" placeholder="Search name, email or phone…" autocomplete="off"></div>
+    <div class="ct-f"><div class="s">${icon('search')}<input class="input" id="q" placeholder="Search name, file no., email or phone…" autocomplete="off"></div>
       <select class="input" id="fProg"><option value="all">All programs</option></select>
       <select class="input" id="stage"><option value="all">All stages</option>${STAGES.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select>
       <select class="input" id="fPrio"><option value="all">All priority</option><option value="RED">High</option><option value="AMBER">Medium</option><option value="GREEN">Normal</option><option value="none">Not set</option></select>
@@ -135,7 +136,7 @@ export async function render(el) {
     else if (section === 'active') query = query.not('stage', 'in', '(completed,abandoned,closed_lost)');
     else if (section !== 'all') query = query.eq('stage', section);
     drawSections();
-    if (q) { const like = `%${q.replace(/[%_,()]/g, '')}%`; query = query.or(`full_name.ilike.${like},email.ilike.${like},phone.ilike.${like}`); }
+    if (q) query = searchContacts(query, q);
     const box = el.querySelector('#list');
     const { data, error } = await query;
     if (error) { box.innerHTML = `<div class="alert err" style="margin:14px">${esc(error.message)}</div>`; return; }
@@ -174,7 +175,7 @@ export async function render(el) {
       ${th('prio', 'alert', 'Priority', 'hs')}${th('', 'user', 'Case owner', 'hm')}${th('deadline', 'calendar', 'Next deadline')}${th('updated', 'clock', 'Last update', 'hs')}<th style="width:46px"></th></tr></thead><tbody>
       ${list.map((c, i) => { const d = c._dl, cls = !d ? '' : d.due_on < today ? 'over' : d.due_on <= wk ? 'soon' : '';
         return `<tr data-id="${c.id}" class="${sel.has(c.id) ? 'sel' : ''}"><td class="ct-rn">${i + 1}</td><td><input type="checkbox" data-sel="${c.id}" ${sel.has(c.id) ? 'checked' : ''} aria-label="Select"></td>
-        <td><div class="ct-nm">${clientAvatar(c, 'avatar')}<div style="min-width:0"><b>${esc(c.full_name)}</b><span>${esc(c.email || '')}</span>${joined.filter((j) => j.file_of === c.id).map((j) => `<span class="ct-join">${icon('users')} ${esc(j.full_name)}${j.file_role ? ` · ${esc(j.file_role)}` : ''}</span>`).join('')}</div></div></td>
+        <td><div class="ct-nm">${clientAvatar(c, 'avatar')}<div style="min-width:0"><b>${esc(c.full_name)}</b><span><span class="ct-fno">${esc(c.file_no || '')}</span>${c.email ? ` · ${esc(c.email)}` : ''}</span>${joined.filter((j) => j.file_of === c.id).map((j) => `<span class="ct-join">${icon('users')} ${esc(j.full_name)}${j.file_role ? ` · ${esc(j.file_role)}` : ''}</span>`).join('')}</div></div></td>
         <td class="hs hx" style="white-space:nowrap">${esc(c.phone || '—')}</td>
         <td class="hm"><span class="ct-pg">${c._prog[1] ? icon(c._prog[1]) : ''}${esc(c._prog[0])}</span></td>
         <td>${stageBadge(c.stage)}</td>
@@ -218,8 +219,8 @@ export async function render(el) {
   }
 
   function exportRows(list) {
-    const H = ['Name', 'Email', 'Phone', 'Program / service', 'Stage', 'Priority', 'Case owner', 'Next deadline', 'Citizenship', 'Language', 'Source', 'Created'];
-    downloadCsv('clients.csv', [H, ...list.map((r) => [r.full_name, r.email || '', r.phone || '', r._prog?.[0] || '', (STAGES.find(([kk]) => kk === r.stage) || [, r.stage])[1], PRIO[r.priority]?.[0] || '',
+    const H = ['File no.', 'Name', 'Email', 'Phone', 'Program / service', 'Stage', 'Priority', 'Case owner', 'Next deadline', 'Citizenship', 'Language', 'Source', 'Created'];
+    downloadCsv('clients.csv', [H, ...list.map((r) => [r.file_no || '', r.full_name, r.email || '', r.phone || '', r._prog?.[0] || '', (STAGES.find(([kk]) => kk === r.stage) || [, r.stage])[1], PRIO[r.priority]?.[0] || '',
       r.assigned_to ? staffName(r.assigned_to) : '', r._dl ? `${r._dl.due_on} ${r._dl.title}` : '', r.citizenship || '', r.language || '', r.source || '', String(r.created_at).slice(0, 10)])]);
   }
 
@@ -288,13 +289,14 @@ export async function render(el) {
         // Conflict check (CICC Code): is this person, their email or phone already in the dashboard, as a client, payer, co-signer or flagged person?
         let t;
         const check = () => { clearTimeout(t); t = setTimeout(async () => {
-          const name = m.querySelector('#n').value.trim(), email = m.querySelector('#e').value.trim(), phone = m.querySelector('#p').value.replace(/\D/g, '').slice(-10);
-          const parts = name.split(/\s+/).filter((x) => x.length > 2), ors = [...parts.map((x) => `full_name.ilike.%${x.replace(/[%_,()]/g, '')}%`), ...(email ? [`email.ilike.${email.replace(/[%_,()]/g, '')}`] : []), ...(phone.length >= 7 ? [`phone.ilike.%${phone.slice(-7)}%`] : [])];
+          const name = m.querySelector('#n').value.trim(), email = m.querySelector('#e').value.trim(), phone = m.querySelector('#p').value.replace(/\D/g, '').slice(-9);
+          const parts = name.split(/\s+/).filter((x) => x.length > 2), ors = [...parts.map((x) => `full_name.ilike.%${x.replace(/[%_,()]/g, '')}%`), ...(email ? [`email.ilike.${email.replace(/[%_,()]/g, '')}`] : []), ...(phone.length >= 7 ? [`phone_key.like.%${phone}%`] : [])];
           if (!ors.length) { m.querySelector('#cc').innerHTML = ''; m.dataset.cc = ''; return; }
-          const [{ data: cs }, { data: signers }, fl] = await Promise.all([db.from('contacts').select('id, full_name, email, phone, stage').or(ors.join(',')).limit(8),
+          const [{ data: cs }, { data: signers }, fl] = await Promise.all([db.from('contacts').select('id, file_no, full_name, email, phone, phone_key, stage').or(ors.join(',')).limit(8),
             name.length > 3 ? db.from('agreement_signers').select('name, agreements(number, contact_id)').ilike('name', `%${parts[parts.length - 1] || name}%`).limit(5) : { data: [] },
             import('../flags.js').then(async (f) => f.matchFlags(await f.loadFlags(), { name, phone, email })).catch(() => [])]);
-          const hits = [...(cs || []).map((c) => `<a href="#/contacts/${c.id}" target="_blank">${esc(c.full_name)}</a> <small>(client · ${esc(c.email || c.phone || c.stage)})</small>`),
+          const last = (parts[parts.length - 1] || '').toLowerCase(), same = (c) => phone.length >= 7 && c.phone_key && c.phone_key.endsWith(phone.slice(-7)) && last && c.full_name.toLowerCase().includes(last);
+          const hits = [...(cs || []).sort((a, b) => same(b) - same(a)).map((c) => `${same(c) ? '<b style="color:#B42318">Same phone and last name:</b> ' : ''}<a href="#/contacts/${c.id}" target="_blank">${esc(c.full_name)}</a> <small>(${esc(c.file_no || 'client')} · ${esc(c.email || c.phone || c.stage)})</small>`),
             ...(signers || []).map((x) => `${esc(x.name)} <small>(co-signer on ${esc(x.agreements?.number || 'an agreement')})</small>`), ...(fl || []).map((f) => `<b style="color:#B42318">⚑ ${esc(f.name)}</b> <small>(flagged)</small>`)];
           m.dataset.cc = hits.length ? hits.map((h) => h.replace(/<[^>]+>/g, '')).join('; ') : 'none';
           m.querySelector('#cc').innerHTML = hits.length ? `<div class="alert info" style="margin:-4px 0 10px"><b>Conflict check:</b> already in the dashboard: ${hits.join(' · ')}. Make sure acting for this person is not a conflict of interest.</div>`

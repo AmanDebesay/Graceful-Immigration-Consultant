@@ -50,7 +50,7 @@ export async function render(el, [id], { setTitle }) {
     <div id="fstages"></div>
     <div class="detail" id="cxDetail">
       <section class="cx-hero" aria-label="Client">${clientAvatar(c, 'cx-av')}
-        <div class="cxh-id"><h2>${esc(c.full_name)}</h2>
+        <div class="cxh-id">${c.file_no ? `<button class="cxh-fno" id="fileNo" title="Our client file number. Click to copy">${icon('hash')} File ${esc(c.file_no)}</button>` : ''}<h2>${esc(c.full_name)}</h2>
           <small><span id="heroSvc"></span>${[(STAGES.find(([k]) => k === c.stage) || [, c.stage])[1], c.citizenship && esc(c.citizenship), c.job_title && esc(c.job_title), c.companies && `<a href="#/companies/${c.companies.id}">${esc(c.companies.name)}</a>`, 'client since ' + fmtDate(c.created_at)].filter(Boolean).join(' · ')}</small>
           <div class="cx-pills">${c.priority ? triageBadge(c.priority) : ''}${c.last_activity_at ? `<span class="cx-pill">${icon('clock')} Last contact ${timeAgo(c.last_activity_at)}</span>` : ''}</div></div>
         <div class="cxh-dl" id="heroDl"></div>
@@ -257,6 +257,7 @@ export async function render(el, [id], { setTitle }) {
     const b = e.target.closest('[data-k]'); if (b) { tab = b.dataset.k; sessionStorage.setItem('gi_contact_tab', tab); showTab(); }
   };
   el.querySelector('#allDetails')?.addEventListener('click', (e) => { e.preventDefault(); tab = 'known'; sessionStorage.setItem('gi_contact_tab', tab); fitTabs(tabs.querySelector('[data-more]').classList.contains('on')); showTab(); });
+  el.querySelector('#fileNo')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(c.file_no); toast(`Copied ${c.file_no}`); } catch { toast(c.file_no); } });
   el.querySelector('#cxDetail').addEventListener('click', (e) => {
     const k = e.target.closest('[data-hero]')?.dataset.hero; if (!k) return;
     e.preventDefault();
