@@ -277,8 +277,22 @@ function buildShell() {
   // Pro look by default; the classic navy & gold look can be chosen in the profile menu.
   const classic = localStorage.getItem('gi-look') === 'classic';
   const pal = (localStorage.getItem('gi-pal') || '').replace(/[^a-z]/g, '');
-  app.innerHTML = `<div class="layout${classic ? '' : ' pro'}"${pal ? ` data-pal="${pal}"` : ''}>
-    <aside class="sidebar" id="sidebar">
+  // The menu can be dragged wider or narrower (saved on this computer); double-click the edge to reset.
+  queueMicrotask(() => {
+    const h = document.getElementById('sbResize'), lay = document.querySelector('.layout');
+    if (!h || !lay) return;
+    h.onpointerdown = (e) => {
+      e.preventDefault(); h.setPointerCapture(e.pointerId); document.body.classList.add('sb-dragging');
+      const move = (ev) => { const w = Math.min(420, Math.max(200, Math.round(ev.clientX))); lay.style.setProperty('--sbw', `${w}px`); };
+      const up = () => { h.removeEventListener('pointermove', move); document.body.classList.remove('sb-dragging');
+        const w = parseInt(lay.style.getPropertyValue('--sbw'), 10); if (w) localStorage.setItem('gi-sbw', w); };
+      h.addEventListener('pointermove', move); h.addEventListener('pointerup', up, { once: true }); h.addEventListener('pointercancel', up, { once: true });
+    };
+    h.ondblclick = () => { lay.style.removeProperty('--sbw'); localStorage.removeItem('gi-sbw'); };
+  });
+  const sbw = Math.min(420, Math.max(200, Number(localStorage.getItem('gi-sbw')) || 0)) || null;
+  app.innerHTML = `<div class="layout${classic ? '' : ' pro'}"${pal ? ` data-pal="${pal}"` : ''}${sbw ? ` style="--sbw:${sbw}px"` : ''}>
+    <aside class="sidebar" id="sidebar"><div class="sb-resize" id="sbResize" role="separator" aria-orientation="vertical" aria-label="Drag to resize the menu" title="Drag to make the menu wider or narrower · double-click to reset"></div>
       <a class="sb-brand" href="#/"><img src="../public/img/logo-emblem.png" alt=""><b>GRACEFUL</b><span>Immigration Consultant Inc.</span><em class="sb-lic" title="Regulated Canadian Immigration Consultant, licensed to appear before the Immigration and Refugee Board">RCIC-IRB</em></a>
       <nav class="sb-nav" id="sbNav"></nav>
       <div class="sb-foot"><a class="sb-help" href="#/guide">${icon('book')}<span><b>Need help?</b><small>How the dashboard works</small></span>${icon('arrowr')}</a>
