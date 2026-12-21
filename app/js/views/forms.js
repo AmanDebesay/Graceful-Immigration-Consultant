@@ -4,7 +4,7 @@ import { db, can, esc, icon, fmtDateTime, modal, toast, fail, rpc, callFn } from
 
 export const formName = (code) => code.replace(/^(IMM|CIT)(\d)/, '$1 $2');
 // Forms the hub fills from the client file (review page, then IRCC's official PDF is filled and saved to OneDrive)
-export const AUTO_FILL = new Set(['IMM5476', 'IMM5670', 'IMM5406', 'IMM5669']);
+export const AUTO_FILL = new Set(['IMM5476', 'IMM5670', 'IMM5406', 'IMM5669', 'IMM5532']);
 const recent = (d) => d && Date.now() - new Date(d).getTime() < 45 * 864e5;
 
 export function formCard(f, compact = false) {

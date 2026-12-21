@@ -27,6 +27,7 @@ export async function render(el, [id], { setTitle }) {
       ${can('documents.upload') ? `<button class="btn" id="f5476" title="Fill IRCC's Use of a Representative form from this file">${icon('file')} IMM 5476</button>` : ''}
       ${can('documents.upload') && /refugee|g5|group of five|5670|private sponsor/i.test(`${c.application_type || ''} ${c.title || ''}`) ? `<button class="btn" id="f5670" title="Fill IRCC's G5 Sponsorship Undertaking and Settlement Plan from this file">${icon('file')} IMM 5670</button>` : ''}
       ${can('documents.upload') ? `<button class="btn" id="f5406" title="Fill IRCC's Additional Family Information from the client file and questionnaire">${icon('file')} IMM 5406</button><button class="btn" id="f5669" title="Fill IRCC's Schedule A (Background/Declaration) from the client file">${icon('file')} IMM 5669</button>` : ''}
+      ${can('documents.upload') && /spous|partner|common.?law|conjugal|5532|1344/i.test(`${c.application_type || ''} ${c.title || ''}`) ? `<button class="btn" id="f5532" title="Fill IRCC's Relationship Information and Sponsorship Evaluation">${icon('file')} IMM 5532</button>` : ''}
       ${can('letters.edit') ? `<button class="btn" id="letter">${icon('note')} Submission letter</button>` : ''}
       ${canDraftAgreements() ? `<button class="btn" id="agr">${icon('file')} Retainer agreement</button>` : ''}
       ${can('finance.manage') ? `<button class="btn" id="inv">${icon('dollar')} Invoice this case</button>` : ''}
@@ -117,6 +118,7 @@ export async function render(el, [id], { setTitle }) {
   if (el.querySelector('#docs')) import('../files.js').then(({ documentsPanel }) => documentsPanel(el.querySelector('#docs'), { contactId: c.contact_id, caseId: id }));
   el.querySelector('#startCl')?.addEventListener('click', () => startChecklist({ id, case_number: c.case_number, title: c.title, application_type: c.application_type, contacts: c.contacts }));
   el.querySelector('#f5476')?.addEventListener('click', async () => (await import('./ircc-fill.js')).startImm5476(c.contact_id, id));
+  el.querySelector('#f5532')?.addEventListener('click', async () => (await import('./ircc-fill.js')).startForm(c.contact_id, id, 'IMM5532'));
   el.querySelector('#f5669')?.addEventListener('click', async () => (await import('./ircc-fill.js')).startForm(c.contact_id, id, 'IMM5669'));
   el.querySelector('#f5406')?.addEventListener('click', async () => (await import('./ircc-fill.js')).startForm(c.contact_id, id, 'IMM5406'));
   el.querySelector('#f5670')?.addEventListener('click', async () => (await import('./ircc-fill.js')).startForm(c.contact_id, id, 'IMM5670'));

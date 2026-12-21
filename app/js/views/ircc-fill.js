@@ -21,6 +21,7 @@ const fileName = (v) => `${['IMM5476', v.a_given, v.a_family].map((x) => String(
 export async function render(el, [id], { setTitle } = {}) {
   const { data: d, error } = await db.from('ircc_form_drafts').select('*, contacts(id, full_name), cases(id, case_number)').eq('id', id).single();
   if (error) { el.innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
+  if (d.code === 'IMM5532') return (await import('./imm5532-fill.js')).render5532(el, d, { setTitle, reload: () => render(el, [id], { setTitle }) });
   if (d.code === 'IMM5669') return (await import('./imm5669-fill.js')).render5669(el, d, { setTitle, reload: () => render(el, [id], { setTitle }) });
   if (d.code === 'IMM5406') return (await import('./imm5406-fill.js')).render5406(el, d, { setTitle, reload: () => render(el, [id], { setTitle }) });
   if (d.code === 'IMM5670') return (await import('./imm5670-fill.js')).render5670(el, d, { setTitle, reload: () => render(el, [id], { setTitle }) });
@@ -79,7 +80,7 @@ export async function render(el, [id], { setTitle } = {}) {
   });
 }
 
-/** From a case or client page: open the form waiting for review, or prepare one (IMM 5476, IMM 5670, IMM 5406 or IMM 5669). */
+/** From a case or client page: open the form waiting for review, or prepare one (IMM 5476, IMM 5670, IMM 5406, IMM 5669 or IMM 5532). */
 export async function startForm(contactId, caseId = null, code = 'IMM5476') {
   try { const { data, error } = await db.rpc('ircc_form_draft', { p_contact: contactId, p_case: caseId, p_code: code }); if (error) throw error; location.hash = `#/ircc-fill/${data}`; }
   catch (e) { fail(e); }
