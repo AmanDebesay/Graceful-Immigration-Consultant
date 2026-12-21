@@ -3,7 +3,10 @@ import { db, state, esc, icon, toast, fail, modal, confirmBox, ROLE_LABEL, avata
 export async function render(el) {
   const p = state.profile;
   const { data: factors } = await db.auth.mfa.listFactors();
-  const totp = (factors?.totp || []).filter((f) => f.status === 'verified');
+  const ready = (factors?.all || []).filter((f) => f.status === 'verified');
+  const totp = ready.filter((f) => f.factor_type === 'totp'), phones = ready.filter((f) => f.factor_type === 'phone');
+  const staffMust = p.role !== 'client';   // staff always need at least one method
+  const last4 = (ph) => String(ph || '').replace(/\D/g, '').slice(-4);
 
   el.innerHTML = `<div class="grid g-2" style="max-width:1000px">
     <div class="card"><div class="card-h"><h3>Profile</h3><span class="badge plain b-navy">${ROLE_LABEL[p.role]}</span></div>
@@ -20,11 +23,13 @@ export async function render(el) {
         <div class="row" style="justify-content:flex-end"><button class="btn btn-primary" type="submit">Save profile</button></div>
       </form></div>
     <div class="grid">
-      <div class="card"><div class="card-h"><h3>Two-step verification</h3>${totp.length ? '<span class="badge b-GREEN">On</span>' : '<span class="badge b-AMBER">Off</span>'}</div>
-        <div class="card-b">${totp.length
-          ? `<p style="margin-bottom:14px">Your account asks for a code from your authenticator app each time you sign in. New phone? Set it up here first, then remove the app from the old phone. Lost your phone? Ask the owner to reset it on Team &amp; Access.</p><button class="btn" id="mfaOn">${icon('lock')} Move to a new phone</button> <button class="btn btn-danger" id="mfaOff">Turn off</button>`
-          : `<p style="margin-bottom:14px">Protect client data: require a 6-digit code from an app like Microsoft Authenticator or Google Authenticator when you sign in. Strongly recommended for everyone with access to client files.</p>
-             <button class="btn btn-gold" id="mfaOn">${icon('lock')} Turn on two-step verification</button>`}</div></div>
+      <div class="card"><div class="card-h"><h3>Two-step verification</h3>${ready.length ? '<span class="badge b-GREEN">On</span>' : '<span class="badge b-AMBER">Off</span>'}</div>
+        <div class="card-b"><p style="margin-bottom:12px">${ready.length ? 'Each sign-in asks for your password and a 6-digit code.' : 'Protect your account: each sign-in asks for your password and a 6-digit code.'}${staffMust ? ' Required for all staff.' : ''} Adding a second method is a good backup if you lose your phone.</p>
+          ${ready.map((f) => `<div class="row" style="gap:10px;padding:9px 0;border-top:1px solid var(--line)">${icon(f.factor_type === 'phone' ? 'phone' : 'lock')}<div style="flex:1"><b>${f.factor_type === 'phone' ? `Text message to ••• ${esc(last4(f.phone))}` : 'Authenticator app'}</b><br><small class="dk-muted">Added ${esc(new Date(f.created_at).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' }))}</small></div>
+            ${!staffMust || ready.length > 1 ? `<button class="btn btn-sm" data-unf="${f.id}">Remove</button>` : ''}</div>`).join('')}
+          <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn ${ready.length ? '' : 'btn-gold'}" id="mfaOn">${icon('lock')} ${totp.length ? 'Move app to a new phone' : 'Add authenticator app'}</button>
+            <button class="btn" id="smsOn">${icon('phone')} ${phones.length ? 'Change text number' : 'Add text-message codes'}</button></div>
+          ${staffMust ? '<small class="dk-muted" style="display:block;margin-top:10px">Lost your phone and have no backup method? Ask the owner to reset it on Team &amp; Access.</small>' : ''}</div></div>
       <div class="card"><div class="card-h"><h3>Password</h3></div><form class="card-b" id="pw">
         <div class="field"><label>New password</label><input class="input" type="password" id="p1" autocomplete="new-password"></div>
         <div class="field"><label>Confirm new password</label><input class="input" type="password" id="p2" autocomplete="new-password"></div>
@@ -101,30 +106,58 @@ export async function render(el) {
     if (error) return fail(error);
     e.target.reset(); toast('Password changed');
   };
-  el.querySelector('#mfaOff')?.addEventListener('click', async () => {
-    if (!(await confirmBox('Turn off two-step verification', 'Your account will only be protected by your password.', 'Turn off', true))) return;
-    for (const f of totp) { const { error } = await db.auth.mfa.unenroll({ factorId: f.id }); if (error) return fail(error); }
-    toast('Two-step verification turned off'); render(el);
-  });
+  el.querySelectorAll('[data-unf]').forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox('Remove this method', ready.length > 1 ? 'You will still sign in with your other method.' : 'Your account will only be protected by your password.', 'Remove', true))) return;
+    const { error } = await db.auth.mfa.unenroll({ factorId: b.dataset.unf }); if (error) return fail(error);
+    toast('Removed'); render(el);
+  }));
+  const clearUnfinished = async () => { for (const f of (factors?.all || []).filter((x) => x.status !== 'verified')) await db.auth.mfa.unenroll({ factorId: f.id }); };
   el.querySelector('#mfaOn')?.addEventListener('click', async () => {
-    // Remove abandoned, unverified enrolments first
-    for (const f of (factors?.all || []).filter((x) => x.status !== 'verified')) await db.auth.mfa.unenroll({ factorId: f.id });
-    const { data, error } = await db.auth.mfa.enroll({ factorType: 'totp', friendlyName: `Graceful ${Date.now()}` });
+    await clearUnfinished();
+    const { data, error } = await db.auth.mfa.enroll({ factorType: 'totp', friendlyName: `Authenticator ${Date.now()}` });
     if (error) return fail(error);
     modal({
-      title: 'Set up two-step verification',
+      title: 'Set up your authenticator app',
       body: `<ol style="margin-left:18px;line-height:1.7"><li>Open your authenticator app and add an account.</li><li>Scan this QR code (or enter the key below).</li><li>Type the 6-digit code it shows.</li></ol>
         <div class="qr"><img src="${esc(data.totp.qr_code)}" alt="QR code" style="width:180px;height:180px"></div>
         <p style="font-size:12px;color:var(--muted);text-align:center;word-break:break-all">Key: ${esc(data.totp.secret)}</p>
         <div class="field" style="margin-top:12px"><label>6-digit code</label><input class="input otp" id="code" inputmode="numeric" maxlength="6"></div>`,
       actions: [{ label: 'Cancel', onClick: async () => { await db.auth.mfa.unenroll({ factorId: data.id }); } },
-        { label: 'Verify & turn on', cls: 'btn-primary', onClick: async (m) => {
+        { label: 'Verify & save', cls: 'btn-primary', onClick: async (m) => {
           const { data: ch, error: e1 } = await db.auth.mfa.challenge({ factorId: data.id }); if (e1) throw e1;
           const { error: e2 } = await db.auth.mfa.verify({ factorId: data.id, challengeId: ch.id, code: m.querySelector('#code').value.trim() });
           if (e2) throw new Error('That code is not correct. Try the newest code.');
-          // The new phone works, so the old one is removed
-          for (const f of totp) await db.auth.mfa.unenroll({ factorId: f.id });
-          toast(totp.length ? 'Your new phone is set up' : 'Two-step verification is on'); render(el);
+          for (const f of totp) await db.auth.mfa.unenroll({ factorId: f.id });   // the new phone works, so the old app entry goes
+          toast(totp.length ? 'Your new phone is set up' : 'Authenticator app added'); render(el);
+        } }],
+    });
+  });
+  el.querySelector('#smsOn')?.addEventListener('click', async () => {
+    await clearUnfinished();
+    let fid = null, cid = null;
+    modal({
+      title: 'Text-message codes',
+      body: `<div class="field"><label>Mobile number</label><div class="row" style="gap:8px"><input class="input" id="tn" type="tel" placeholder="+1 403 555 0123" value="${esc(p.phone || '')}"><button class="btn" type="button" id="tsend">Text me a code</button></div></div>
+        <div class="field"><label>6-digit code</label><input class="input otp" id="code" inputmode="numeric" maxlength="6" disabled></div>
+        <small class="dk-muted">Text codes are easier, but an authenticator app is safer (texts can be redirected by phone-number fraud).</small>`,
+      onOpen: (m) => { m.querySelector('#tsend').onclick = async () => {
+        let num = m.querySelector('#tn').value.replace(/[^\d+]/g, ''); if (!num.startsWith('+')) num = (num.length === 10 ? '+1' : '+') + num;
+        try {
+          if (fid) await db.auth.mfa.unenroll({ factorId: fid });
+          const { data, error } = await db.auth.mfa.enroll({ factorType: 'phone', phone: num, friendlyName: `Phone ${Date.now()}` });
+          if (error) throw new Error(/disabled|not enabled|not supported|unsupported/i.test(error.message) ? 'Text-message codes are not switched on for this office yet. Use an authenticator app for now.' : error.message);
+          fid = data.id;
+          const { data: ch, error: e1 } = await db.auth.mfa.challenge({ factorId: fid }); if (e1) throw e1;
+          cid = ch.id; m.querySelector('#code').disabled = false; m.querySelector('#code').focus(); toast('Code sent');
+        } catch (e) { fail(e); }
+      }; },
+      actions: [{ label: 'Cancel', onClick: async () => { if (fid) await db.auth.mfa.unenroll({ factorId: fid }); } },
+        { label: 'Verify & save', cls: 'btn-primary', onClick: async (m) => {
+          if (!fid || !cid) throw new Error('Text yourself a code first.');
+          const { error } = await db.auth.mfa.verify({ factorId: fid, challengeId: cid, code: m.querySelector('#code').value.trim() });
+          if (error) throw new Error('That code is not correct or has expired.');
+          for (const f of phones) await db.auth.mfa.unenroll({ factorId: f.id });
+          toast('Text-message codes are on'); render(el);
         } }],
     });
   });

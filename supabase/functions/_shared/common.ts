@@ -45,10 +45,11 @@ export async function callerProfile(req: Request, admin: SupabaseClient) {
   if (!token || !token.includes(".")) return null;
   const { data, error } = await admin.auth.getUser(token);
   if (error || !data.user) return null;
-  // Accounts that turned on two-step verification must have passed the code check in this session.
-  if ((data.user.factors ?? []).some((f) => f.status === "verified") && jwtClaims(token).aal !== "aal2") return null;
   const { data: profile } = await admin.from("profiles").select("id, email, full_name, role, active").eq("id", data.user.id).single();
   if (!profile || !profile.active) return null;
+  // Two-step verification: staff always need a session that passed the code check (aal2); clients only if they turned it on.
+  const aal2 = jwtClaims(token).aal === "aal2";
+  if (!aal2 && (profile.role !== "client" || (data.user.factors ?? []).some((f) => f.status === "verified"))) return null;
   // Staff access only for company email addresses (checked against the auth email, not the profile copy).
   if (profile.role !== "client" && !isCompanyEmail(data.user.email)) return null;
   return profile as { id: string; email: string; full_name: string; role: string; active: boolean };

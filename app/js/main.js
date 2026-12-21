@@ -1,6 +1,6 @@
 // App bootstrap: session → profile & permissions → shell → hash router.
 import { db, state, can, canDraftAgreements, isStaff, esc, icon, avatarHtml, fmtDate, ROLE_LABEL, loadStaff, fail, toast } from './core.js';
-import { showLogin, showSetPassword, showLinkError, showMfaChallenge } from './auth.js';
+import { showLogin, showSetPassword, showLinkError, showMfaChallenge, showMfaSetup } from './auth.js';
 import { loadFlags, matchFlags, REASON_LABEL } from './flags.js';
 performance.setResourceTimingBufferSize?.(2000);
 try { if (localStorage.getItem('gi_theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch { /* storage off */ }
@@ -237,12 +237,13 @@ async function boot() {
   const kind = sessionStorage.getItem('gi_auth_kind');
   if (kind === 'invite' || kind === 'recovery') return showSetPassword(kind);
 
-  // Two-step verification when enrolled
+  // Two-step verification: the code step whenever a method is set up (authenticator app or text message).
   const { data: aal } = await db.auth.mfa.getAuthenticatorAssuranceLevel();
-  if (aal && aal.nextLevel === 'aal2' && aal.currentLevel !== 'aal2') {
+  const verified = aal?.currentLevel === 'aal2';
+  if (!verified) {
     const { data: f } = await db.auth.mfa.listFactors();
-    const totp = f?.totp?.find((x) => x.status === 'verified');
-    if (totp) return showMfaChallenge(totp.id);
+    const ready = (f?.all || []).filter((x) => x.status === 'verified');
+    if (ready.length) return showMfaChallenge(ready);
   }
 
   state.user = session.user;
@@ -253,6 +254,8 @@ async function boot() {
     await db.auth.signOut();
     return showLogin('Staff access requires a company email address (@gracefulimmigration.ca). Ask the administrator to invite you with your company email.');
   }
+  // Staff must set up two-step verification before anything opens (the database also refuses data without it).
+  if (profile.role !== 'client' && !verified) return showMfaSetup();
   state.profile = profile;
   const { data: perms } = await db.rpc('my_permissions');
   state.perms = new Set(perms || []);
