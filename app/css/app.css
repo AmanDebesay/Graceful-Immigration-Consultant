@@ -1935,8 +1935,8 @@ html[data-theme="dark"] body{background:#050E1F}
 .pro .topbar h1{flex:1 1 auto;overflow:hidden}.pro .topbar .search{flex:0 1 auto;width:min(340px,26vw);min-width:200px}
 @media (max-width:1250px){.pro .topbar .search{width:200px}}
 .pro .topbar h1 .pt-title{display:flex;max-width:100%}.pro .pt-txt{overflow:hidden;flex:1 1 auto}
-/* wide screens: use the space (page stopped at 1500px) */
-.pro .content{max-width:1760px}
+/* wide screens: pages fill the whole width beside the menu */
+.pro .content{max-width:none}
 /* pager: rows per page */
 .pg-r{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.pg-sz{display:inline-flex;gap:8px;align-items:center;color:#344054;font-weight:600}.pg-sz select{height:36px;border:1px solid #D5DBE5;border-radius:10px;padding:0 8px;font:inherit;background:#fff}
 /* Default look: soft cool grey-blue background, white cards, deep navy navigation, gold accents */
