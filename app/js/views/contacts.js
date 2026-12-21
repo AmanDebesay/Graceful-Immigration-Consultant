@@ -170,10 +170,10 @@ export async function render(el) {
     if (!list.length) { box.innerHTML = `<div class="ct-empty">${icon('users')}<div>No clients match these filters.</div></div>`; drawBulk(); return; }
     const th = (kk, ic, l, cls = '') => `<th class="${cls}${kk && sortBy === kk ? ' sorted' : ''}" ${kk ? `data-sort="${kk}"` : ''}><span class="th">${ic ? icon(ic) : ''}${l}${kk ? `<span class="ar">${sortBy === kk ? (dir > 0 ? '▲' : '▼') : '↕'}</span>` : ''}</span></th>`;
     const allOn = list.every((r) => sel.has(r.id));
-    box.innerHTML = `<table><thead><tr><th style="width:38px"><input type="checkbox" id="selAll" ${allOn ? 'checked' : ''} aria-label="Select all"></th>${th('name', '', 'Client name')}${th('', 'phone', 'Contact', 'hs hx')}${th('program', 'layers', 'Program / service', 'hm')}${th('stage', 'flag', 'Case stage')}
+    box.innerHTML = `<table><thead><tr><th class="ct-rn" aria-label="Row">#</th><th style="width:38px"><input type="checkbox" id="selAll" ${allOn ? 'checked' : ''} aria-label="Select all"></th>${th('name', '', 'Client name')}${th('', 'phone', 'Contact', 'hs hx')}${th('program', 'layers', 'Program / service', 'hm')}${th('stage', 'flag', 'Case stage')}
       ${th('prio', 'alert', 'Priority', 'hs')}${th('', 'user', 'Case owner', 'hm')}${th('deadline', 'calendar', 'Next deadline')}${th('updated', 'clock', 'Last update', 'hs')}<th style="width:46px"></th></tr></thead><tbody>
-      ${list.map((c) => { const d = c._dl, cls = !d ? '' : d.due_on < today ? 'over' : d.due_on <= wk ? 'soon' : '';
-        return `<tr data-id="${c.id}" class="${sel.has(c.id) ? 'sel' : ''}"><td><input type="checkbox" data-sel="${c.id}" ${sel.has(c.id) ? 'checked' : ''} aria-label="Select"></td>
+      ${list.map((c, i) => { const d = c._dl, cls = !d ? '' : d.due_on < today ? 'over' : d.due_on <= wk ? 'soon' : '';
+        return `<tr data-id="${c.id}" class="${sel.has(c.id) ? 'sel' : ''}"><td class="ct-rn">${i + 1}</td><td><input type="checkbox" data-sel="${c.id}" ${sel.has(c.id) ? 'checked' : ''} aria-label="Select"></td>
         <td><div class="ct-nm">${clientAvatar(c, 'avatar')}<div style="min-width:0"><b>${esc(c.full_name)}</b><span>${esc(c.email || '')}</span>${joined.filter((j) => j.file_of === c.id).map((j) => `<span class="ct-join">${icon('users')} ${esc(j.full_name)}${j.file_role ? ` · ${esc(j.file_role)}` : ''}</span>`).join('')}</div></div></td>
         <td class="hs hx" style="white-space:nowrap">${esc(c.phone || '—')}</td>
         <td class="hm"><span class="ct-pg">${c._prog[1] ? icon(c._prog[1]) : ''}${esc(c._prog[0])}</span></td>
@@ -188,6 +188,7 @@ export async function render(el) {
     box.querySelector('#selAll').onclick = (e) => { list.forEach((r) => (e.target.checked ? sel.add(r.id) : sel.delete(r.id))); draw(); };
     box.querySelectorAll('[data-sel]').forEach((cb) => (cb.onclick = (e) => { e.stopPropagation(); if (cb.checked) sel.add(cb.dataset.sel); else sel.delete(cb.dataset.sel); cb.closest('tr').classList.toggle('sel', cb.checked); drawBulk(); }));
     box.querySelectorAll('tr[data-id]').forEach((tr) => (tr.onclick = (e) => { if (e.target.closest('input,button,a')) return; location.hash = `#/contacts/${tr.dataset.id}`; }));
+    box.onscroll = () => document.querySelector('.dropdown')?.remove();
     box.querySelectorAll('[data-more]').forEach((b) => (b.onclick = (e) => {
       e.stopPropagation(); document.querySelector('.dropdown')?.remove();
       const c = rows.find((x) => x.id === b.dataset.more), d = document.createElement('div'); d.className = 'dropdown';
@@ -195,7 +196,7 @@ export async function render(el) {
       const r = b.getBoundingClientRect(); Object.assign(d.style, { position: 'fixed', top: `${r.bottom + 6}px`, left: `${Math.max(8, r.right - 190)}px`, right: 'auto', zIndex: 50 });
       document.body.appendChild(d);
       d.onclick = (ev) => { const a = ev.target.closest('[data-a]')?.dataset.a; d.remove();
-        if (a === 'open') location.hash = `#/contacts/${c.id}`; if (a === 'mail') location.href = `mailto:${c.email}`; if (a === 'call') location.href = `tel:${c.phone}`; };
+        if (a === 'open') location.hash = `#/contacts/${c.id}`; if (a === 'mail') import('../crm.js').then((x) => x.composeEmail({ contact: c })); if (a === 'call') location.href = `tel:${c.phone}`; };
       setTimeout(() => document.addEventListener('click', () => d.remove(), { once: true }));
     }));
     drawBulk();

@@ -2027,3 +2027,22 @@ html[data-theme="dark"] body{background:#050E1F}
 .nf-info{display:flex;gap:10px;align-items:center;background:#EEF3FA;border-radius:10px;padding:10px 14px;font-size:13.5px;color:#344054;margin-top:4px}
 .nf-info svg{width:18px;height:18px;flex:none;color:#0B2A5C}
 .nf label small.nf-opt{display:inline;font-size:13px}.nf-file #afN{font-weight:400}.nf label.nf-hi{font-weight:500;color:#1C2333;margin-bottom:12px}
+
+/* ── Contacts table as a spreadsheet: grid lines, row numbers, shaded sticky header, striped rows ── */
+.pro .ct-tbl{border:1px solid #CFD8E6!important;border-radius:12px!important;box-shadow:0 1px 2px rgba(16,24,40,.05),0 8px 20px -14px rgba(16,24,40,.25)!important}
+.pro .ct-tbl table{border-collapse:separate;border-spacing:0}
+.pro .ct-tbl th{position:sticky;top:0;z-index:2;background:linear-gradient(180deg,#F4F7FB,#E8EDF5)!important;color:#0B2A5C!important;font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:.045em;
+  padding:10px 12px;border-bottom:2px solid #B9C5D8!important;border-right:1px solid #D5DDE9}
+.pro .ct-tbl th svg{color:#5B6B85}.pro .ct-tbl th.sorted{background:linear-gradient(180deg,#FFF6DF,#F8E9C4)!important}.pro .ct-tbl th.sorted .ar{color:#B7791F}
+.pro .ct-tbl td{padding:9px 12px;border-bottom:1px solid #E3E8F0!important;border-right:1px solid #ECF0F5}
+.pro .ct-tbl th:last-child,.pro .ct-tbl td:last-child{border-right:0}
+.pro .ct-tbl tbody tr:nth-child(even){background:#F8FAFD}
+.pro .ct-tbl tbody tr:hover{background:#FFF8E6!important}.pro .ct-tbl tbody tr:hover td.ct-rn{background:#F6E3B4;color:#7A4E0B}
+.pro .ct-tbl tbody tr.sel{background:#EAF1FF!important}.pro .ct-tbl tbody tr.sel td.ct-rn{background:#0E2A5E;color:#fff}
+.pro .ct-tbl .ct-rn{width:44px;min-width:44px;text-align:center;padding:9px 4px;background:#EEF2F7;color:#667085;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;border-right:1px solid #D5DDE9!important}
+.pro .ct-tbl th.ct-rn{background:linear-gradient(180deg,#E8EDF5,#DCE3EE)!important;color:#5B6B85!important}
+.pro .ct-tbl td:nth-child(3) b{color:#0B2A5C}
+.pro .ct-tbl tbody tr:last-child td{border-bottom:0!important}
+.pro .ct-tbl .ct-foot{border-top:1px solid #CFD8E6;background:#F4F7FB!important;font-size:12.5px;color:#475467}
+.pro .ct-tbl.compact td{padding:6px 12px}.pro .ct-tbl.compact td.ct-rn{padding:6px 4px}
+.pro .ct-tbl>.table-wrap{max-height:calc(100vh - 230px);min-height:240px;overflow:auto}
