@@ -1956,3 +1956,5 @@ html[data-theme="dark"] body{background:#050E1F}
 .pro .main.home .dk-kpi-ico,.pro .main.home .dk-kpi-ico.navy,.pro .main.home .dk-kpi-ico.gold{width:52px;height:52px;border-radius:50%;background:#fff;color:var(--tc);box-shadow:0 0 0 6px color-mix(in srgb,var(--tc) 11%,transparent),0 4px 10px -4px rgba(17,26,44,.18);margin:6px}
 .pro .main.home .dk-kpi-body small{color:#1F2937;font-weight:700;font-size:13.5px}.pro .main.home .dk-kpi-body b{color:#0F1B33;font-family:inherit;font-weight:800;font-size:30px}
 .pro .main.home .dk-kpi .kpi-sub{color:#475467}.pro .main.home .dk-kpi .kpi-delta{color:#067647}.pro .main.home .dk-kpi .kpi-delta.neg{color:#B42318}
+/* Overview flag: stays inside its own space beside the tiles (was pulled up over the Open Today bar) */
+.pro .dk-flagcell{align-items:center;justify-content:center;min-height:0;overflow:hidden}.pro .dk-flag{width:128px;max-height:120px;margin:0}
