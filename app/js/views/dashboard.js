@@ -73,7 +73,8 @@ export async function render(el, _params, ctx) {
   const trend = (d, label, fallback) => d === null ? `<span class="kpi-sub">${fallback}</span>`
     : `<span class="kpi-delta ${d < 0 ? 'neg' : ''}">${icon(d < 0 ? 'down' : 'up')}${Math.abs(d)}%</span><span class="kpi-sub">${label}</span>`;
   const H3 = (ico, t) => `<h3><span class="dk-hi">${icon(ico)}</span>${t}</h3>`;
-  const kpi = (label, value, ico, tone, sub, href) => `<a class="dk-kpi" href="${href}"><span class="dk-kpi-ico ${tone}">${icon(ico)}</span>
+  const PT = { 'Total Clients': 't-blue', 'Active Cases': 't-purple', 'Cases Approved': 't-green', 'Pending Cases': 't-amber' };
+  const kpi = (label, value, ico, tone, sub, href) => `<a class="dk-kpi ${PT[label] || 't-blue'}" href="${href}"><span class="dk-kpi-ico ${tone}">${icon(ico)}</span>
     <span class="dk-kpi-body"><small>${label}</small><b>${value}</b><span class="dk-kpi-foot">${sub}</span></span></a>`;
 
   // ── Case types (donut) ──
