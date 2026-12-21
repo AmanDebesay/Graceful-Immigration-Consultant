@@ -2,7 +2,7 @@
 // Prepared automatically when a client is retained (or with "IMM 5476" on a case), from the client profile, the case and
 // the representative details. The RCIC checks and edits every answer here, then Approve fills IRCC's official PDF and
 // saves it in the client's OneDrive (Forms & submissions) as IMM5476_Given_Family.pdf. Signing happens in Adobe.
-import { db, can, esc, icon, fmtDateTime, toast, fail, callFn, confirmBox, staffName } from '../core.js';
+import { db, can, esc, icon, fmtDateTime, toast, fail, callFn, confirmBox, staffName, modal } from '../core.js';
 
 const ACTIONS = [['1', 'Appointing a representative'], ['2', 'Updating the contact information of an appointed representative']];
 const A = [
@@ -63,6 +63,7 @@ export async function render(el, [id], { setTitle } = {}) {
     read();
     const miss = [['a_family', 'the applicant’s family name'], ['r_family', 'your family name'], ['r_cicc', 'your CICC number']].filter(([k]) => !v[k]).map(([, l]) => l);
     if (miss.length) return fail(new Error(`Please add ${miss.join(', ')}.`));
+    if (!(await checkRequired({ id }, v))) return;
     if (!(await confirmBox('Approve IMM 5476', `Fill IRCC's official IMM 5476 with these answers and save it in ${d.contacts?.full_name || 'the client'}'s OneDrive as ${fileName(v)}?`, 'Approve & create'))) return;
     b.disabled = true; b.innerHTML = 'Filling IRCC’s form…';
     try { await save(); const r = await callFn('files', { action: 'fill_ircc_form', draft_id: id, values: v }); toast(`Saved as ${r.name}`); render(el, [id], { setTitle }); }
@@ -79,6 +80,23 @@ export async function render(el, [id], { setTitle } = {}) {
     const w = window.open('about:blank', '_blank');
     try { const r = await callFn('files', { action: 'open', id: d.document_id }); if (w) w.location = r.web_url || r.url; } catch (err) { w?.close(); fail(err); }
   });
+}
+
+/** Before approving: fill IRCC's form on the server (nothing saved) and list the answers it requires that are still
+ * blank. → true to go on filling, false to go back and fix them. */
+export async function checkRequired(d, v) {
+  toast('Checking the answers against IRCC’s form…');
+  let r;
+  try { r = await callFn('files', { action: 'check_ircc_form', draft_id: d.id, values: v }); }
+  catch (err) { return confirmBox('Could not check the form', `${err.message || err} Fill the form anyway? Use Validate in Adobe before submitting.`, 'Fill anyway'); }
+  const miss = r?.missing || [];
+  if (!miss.length) { if (r?.required) toast(`All ${r.required} answers IRCC’s form requires are filled`); return true; }
+  const groups = miss.reduce((a, m) => { (a[m.section || 'Form'] = a[m.section || 'Form'] || []).push(m.label); return a; }, {});
+  return new Promise((resolve) => modal({ title: `${miss.length} required answer${miss.length > 1 ? 's are' : ' is'} still blank`, icon: 'alert', wide: true,
+    body: `<p style="margin-top:0">IRCC’s form marks these as required. Add them here, or they will have to be completed in Adobe before submitting. IRCC returns incomplete applications.</p>
+      <div style="max-height:50vh;overflow:auto">${Object.entries(groups).map(([s, l]) => `<p style="margin:10px 0 4px"><b>${esc(s)}</b></p><ul style="margin:0;padding-left:20px">${l.map((x) => `<li style="margin:2px 0">${esc(x)}</li>`).join('')}</ul>`).join('')}</div>
+      <p class="dk-muted" style="font-size:12.5px">Answers that are required only after another answer (for example “if yes, give details”) are checked by Adobe’s Validate.</p>`,
+    actions: [{ label: 'Fill anyway', onClick: () => resolve(true) }, { label: 'Go back and fix', cls: 'btn-primary', onClick: () => resolve(false) }] }));
 }
 
 /** From a case or client page: open the form waiting for review, or prepare one (IMM 5476, IMM 5670, IMM 5406, IMM 5669, IMM 5532 or IMM 1344). */

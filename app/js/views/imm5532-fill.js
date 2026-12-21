@@ -160,6 +160,7 @@ export async function render5532(el, d, { setTitle, reload } = {}) {
     if (!v.sponsor.family || !v.pa.family) return fail(new Error('Add the sponsor’s and the spouse or partner’s family names.'));
     const left = 21 - Object.values(v.yn).filter(Boolean).length;
     if (left && !(await confirmBox('Some questions are not answered', `${left} yes/no question(s) are still blank. They can be answered in Adobe, but IRCC returns incomplete forms. Fill the form anyway?`, 'Fill anyway'))) return;
+    if (!(await (await import('./ircc-fill.js')).checkRequired(d, v))) return;
     if (!(await confirmBox('Approve IMM 5532', `Fill IRCC's official IMM 5532 with these answers and save it in ${d.contacts?.full_name || 'the client'}'s OneDrive as ${fileName(v)}?`, 'Approve & create'))) return;
     b.disabled = true; b.innerHTML = 'Filling IRCC’s form…';
     try { await save(); const r = await callFn('files', { action: 'fill_ircc_form', draft_id: d.id, values: v }); toast(`Saved as ${r.name}`); reload?.(); }

@@ -196,6 +196,7 @@ export async function render1344(el, d, { setTitle, reload } = {}) {
     if (bad.length && !(await confirmBox('The sponsor may not be eligible', `The answer to question ${bad.map((q) => q.slice(1)).join(', ')} means the sponsor is not eligible (IRCC says not to submit). Fill the form anyway?`, 'Fill anyway'))) return;
     const n = left();
     if (n && !(await confirmBox('Some questions are not answered', `${n} eligibility question(s) are still blank. They can be answered in Adobe, but IRCC returns incomplete forms. Fill the form anyway?`, 'Fill anyway'))) return;
+    if (!(await (await import('./ircc-fill.js')).checkRequired(d, v))) return;
     if (!(await confirmBox('Approve IMM 1344', `Fill IRCC's official IMM 1344 with these answers and save it in ${d.contacts?.full_name || 'the client'}'s OneDrive as ${fileName(v)}?`, 'Approve & create'))) return;
     b.disabled = true; b.innerHTML = 'Filling IRCC’s form…';
     try { await save(); const r = await callFn('files', { action: 'fill_ircc_form', draft_id: d.id, values: v }); toast(`Saved as ${r.name}`); reload?.(); }

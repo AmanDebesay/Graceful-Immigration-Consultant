@@ -203,6 +203,24 @@ function makeReader(b, s, idx, key) {
 
 /** Reads the form's data. → { xml, edition } */
 export async function readXfa(bytes) { const st = await open(bytes); return { xml: st.xml, edition: st.edition }; }
+/** Reads the form's template (its fields, captions and which answers are required) as XML text, or null. */
+export async function readTemplate(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), s = toStr(b);
+  const idx = await readIndex(b, s), tr = idx.trailer;
+  const encRef = ref(tr, 'Encrypt'), ids = noStrings(tr).match(/\/ID\s*\[\s*<([0-9a-fA-F\s]*)>/);
+  const key = encRef ? await fileKey(await makeReader(b, s, idx, null).obj(encRef[0]), hexBytes(ids ? ids[1] : '')) : null;
+  const R = makeReader(b, s, idx, key);
+  const root = await R.obj(ref(tr, 'Root')[0]);
+  let acro = ref(root, 'AcroForm') ? await R.obj(ref(root, 'AcroForm')[0]) : (root.match(/\/AcroForm\s*(<<[\s\S]*)/) || [])[1];
+  if (!acro) return null;
+  acro = acro.trim().startsWith('<<') ? dictAt(acro.trim(), 0).text : acro;
+  const xr = ref(acro, 'XFA'), arr = xr ? await R.obj(xr[0]) : (noStrings(acro).match(/\/XFA\s*(\[[^\]]*\])/) || [])[1];
+  if (!arr) return null;
+  for (const m of noStrings(arr).matchAll(/(\d+)\s+(\d+)\s+R/g)) {
+    try { const xml = new TextDecoder('utf-8').decode((await R.stream(+m[1])).data); if (/<template[^>]*xfa-template/.test(xml)) return xml; } catch { /* not a stream we can read */ }
+  }
+  return null;
+}
 
 async function open(bytes) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), s = toStr(b);

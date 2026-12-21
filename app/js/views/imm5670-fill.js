@@ -247,6 +247,7 @@ export async function render5670(el, d, { setTitle, reload } = {}) {
     if (miss.length) return fail(new Error(`Please add ${miss.join(' and ')}.`));
     const nm = v.members.filter((m) => m.family).length, t = totals(v);
     const warn = [nm < 5 ? `only ${nm} group member${nm === 1 ? '' : 's'} (IRCC needs at least 5)` : '', t.balance < 0 ? 'a negative balance in section E' : ''].filter(Boolean);
+    if (!(await (await import('./ircc-fill.js')).checkRequired(d, v))) return;
     if (!(await confirmBox('Approve IMM 5670', `${warn.length ? `Note: ${warn.join(' and ')}. ` : ''}Fill IRCC's official IMM 5670 with these answers and save it in ${d.contacts?.full_name || 'the client'}'s OneDrive as ${fileName(v)}?`, 'Approve & create'))) return;
     b.disabled = true; b.innerHTML = 'Filling IRCC’s form…';
     try { await save(); const r = await callFn('files', { action: 'fill_ircc_form', draft_id: d.id, values: v }); toast(`Saved as ${r.name}`); reload?.(); }

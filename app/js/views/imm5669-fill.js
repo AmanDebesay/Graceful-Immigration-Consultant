@@ -173,6 +173,7 @@ export async function render5669(el, d, { setTitle, reload } = {}) {
     const open = Q.filter(([q]) => !v.bg[q]).map(([q]) => q);
     if (open.length) return fail(new Error(`Answer every background question (6 ${open.join(', ')}).`));
     if (Q.some(([q]) => v.bg[q] === 'yes') && !String(v.bg_details || '').trim()) return fail(new Error('A background answer is Yes: add the details.'));
+    if (!(await (await import('./ircc-fill.js')).checkRequired(d, v))) return;
     if (!(await confirmBox('Approve IMM 5669', `Fill IRCC's official IMM 5669 with these answers and save it in ${d.contacts?.full_name || 'the client'}'s OneDrive as ${fileName(v)}?`, 'Approve & create'))) return;
     b.disabled = true; b.innerHTML = 'Filling IRCC’s form…';
     try { await save(); const r = await callFn('files', { action: 'fill_ircc_form', draft_id: d.id, values: v }); toast(`Saved as ${r.name}`); reload?.(); }

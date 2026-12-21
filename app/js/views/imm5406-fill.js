@@ -133,6 +133,7 @@ export async function render5406(el, d, { setTitle, reload } = {}) {
     if (miss.length) return fail(new Error(`Please add ${miss.join(' and ')}.`));
     const noRel = [...v.children, ...v.siblings].some((p) => (p.family || p.given) && !p.rel);
     if (noRel) return fail(new Error('Choose the relationship for every child, brother and sister.'));
+    if (!(await (await import('./ircc-fill.js')).checkRequired(d, v))) return;
     if (!(await confirmBox('Approve IMM 5406', `Fill IRCC's official IMM 5406 with these answers and save it in ${d.contacts?.full_name || 'the client'}'s OneDrive as ${fileName(v)}?`, 'Approve & create'))) return;
     b.disabled = true; b.innerHTML = 'Filling IRCC’s form…';
     try { await save(); const r = await callFn('files', { action: 'fill_ircc_form', draft_id: d.id, values: v }); toast(`Saved as ${r.name}`); reload?.(); }

@@ -9,12 +9,14 @@
 //   delete          → move to the OneDrive recycle bin and remove from the list
 //   save_agreement  → save a signed agreement's signed copy to "01 Agreements"
 //   save_ircc_form  → copy IRCC's current official PDF of a form into the client's "03 Forms & submissions"
+//   check_ircc_form → fill a prepared form in memory (nothing saved) and list the answers IRCC's form requires that are blank
 //   fill_ircc_form  → approve a prepared form (IMM 5476): fill IRCC's official PDF with the reviewed answers and save it
 //                     there under its IRCC-style name (IMM5476_Given_Family.pdf)
 import { adminClient, callerProfile, corsHeaders, hasPerm, json } from "../_shared/common.ts";
 import { graphConfigured } from "../_shared/m365.ts";
 import { cleanName, clientFolder, deleteItem, driveConfig, getItem, replaceSession, rootFolder, saveAgreementToDrive, SUBFOLDER, updateItem, uploadSession, uploadSessionReplace } from "../_shared/drive.ts";
-import { fillXfa } from "../_shared/xfa.js";
+import { fillXfa, readTemplate } from "../_shared/xfa.js";
+import { missingRequired } from "../_shared/xfa-check.js";
 import * as IMM5476 from "../_shared/forms/imm5476.js";
 import * as IMM5670 from "../_shared/forms/imm5670.js";
 import * as IMM5406 from "../_shared/forms/imm5406.js";
@@ -24,6 +26,15 @@ import * as IMM1344 from "../_shared/forms/imm1344.js";
 import { DOMParser, XMLSerializer } from "npm:@xmldom/xmldom@0.8.10";
 
 const FILLABLE: Record<string, any> = { IMM5476, IMM5670, IMM5406, IMM5669, IMM5532, IMM1344 };
+// The reviewed answers: a form with its own clean/check (nested answers), or short plain strings only (IMM 5476)
+function reviewed(mod: any, body: any, dr: any): { v: Record<string, any>; error?: string } {
+  if (mod.clean) { const v = mod.clean(body.values ?? dr.values ?? {}); const why = mod.check?.(v); return why ? { v, error: why } : { v }; }
+  const v: Record<string, any> = {};
+  for (const [k, x] of Object.entries(body.values ?? dr.values ?? {})) if (/^[a-z_]{2,20}$/.test(k) && x != null) v[k] = String(x).trim().slice(0, 200);
+  if (!v.a_family || !v.r_family || !v.r_cicc) return { v, error: "The applicant's family name, your name and your CICC number are required." };
+  if (v.a_dob && !/^\d{4}-\d{2}-\d{2}$/.test(v.a_dob)) return { v, error: "Write the date of birth as YYYY-MM-DD." };
+  return { v };
+}
 // IRCC's current official PDF of a form (from the forms library, canada.ca only)
 async function officialPdf(admin: any, code: string) {
   const { data: form } = await admin.from("ircc_forms").select("code, title, edition, pdf_url").eq("code", code).maybeSingle();
@@ -126,22 +137,26 @@ Deno.serve(async (req) => {
         await admin.from("audit_log").insert({ actor_id: caller.id, action: "ircc_form_saved", entity: "contact", entity_id: contactId, details: { code: form.code, edition: form.edition } });
         return json(req, data);
       }
+      case "check_ircc_form": {
+        // Fill the form in memory (nothing is saved) and list the answers IRCC's form requires that are still blank
+        if (!(await canUpload())) return json(req, { error: "You don't have permission to save client documents." }, 403);
+        const { data: dr } = await admin.from("ircc_form_drafts").select("*").eq("id", String(body.draft_id ?? "")).maybeSingle();
+        if (!dr) return json(req, { error: "This form was not found." }, 404);
+        const mod = FILLABLE[dr.code]; if (!mod) return json(req, { error: "This form can't be filled automatically yet." }, 400);
+        const { v, error: bad } = reviewed(mod, body, dr); if (bad) return json(req, { error: bad }, 400);
+        const { bytes } = await officialPdf(admin, dr.code);
+        const tpl = await readTemplate(bytes);
+        let res: any = { required: 0, missing: [] };
+        await fillXfa(bytes, (doc: any) => { mod.fill(doc, v); res = missingRequired(tpl, doc, { DOMParser, XMLSerializer }); }, { DOMParser, XMLSerializer });
+        return json(req, { required: res.required, missing: res.missing.slice(0, 200) });
+      }
       case "fill_ircc_form": {
         if (!(await canUpload())) return json(req, { error: "You don't have permission to save client documents." }, 403);
         const { data: dr } = await admin.from("ircc_form_drafts").select("*").eq("id", String(body.draft_id ?? "")).maybeSingle();
         if (!dr) return json(req, { error: "This form was not found." }, 404);
         if (dr.status === "approved") return json(req, { error: "This form is already approved and saved." }, 400);
         const mod = FILLABLE[dr.code]; if (!mod) return json(req, { error: "This form can't be filled automatically yet." }, 400);
-        // The reviewed answers: a form with its own clean/check (nested answers), or short plain strings only
-        let v: Record<string, any> = {};
-        if (mod.clean) {
-          v = mod.clean(body.values ?? dr.values ?? {});
-          const why = mod.check?.(v); if (why) return json(req, { error: why }, 400);
-        } else {
-          for (const [k, x] of Object.entries(body.values ?? dr.values ?? {})) if (/^[a-z_]{2,20}$/.test(k) && x != null) v[k] = String(x).trim().slice(0, 200);
-          if (!v.a_family || !v.r_family || !v.r_cicc) return json(req, { error: "The applicant's family name, your name and your CICC number are required." }, 400);
-          if (v.a_dob && !/^\d{4}-\d{2}-\d{2}$/.test(v.a_dob)) return json(req, { error: "Write the date of birth as YYYY-MM-DD." }, 400);
-        }
+        const { v, error: bad } = reviewed(mod, body, dr); if (bad) return json(req, { error: bad }, 400);
         const { form, bytes } = await officialPdf(admin, dr.code);
         const filled = await fillXfa(bytes, (doc: any) => mod.fill(doc, v), { DOMParser, XMLSerializer });
         const name = mod.fileName(v);
