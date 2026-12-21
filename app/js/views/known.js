@@ -72,6 +72,7 @@ export async function knownPanel(body, c, opts = {}) {
       ${box('knMon', 'coins', fin ? 'Money, deadlines &amp; documents' : 'Deadlines &amp; documents', `${fin ? row('Total billed', money(billed)) + row('Balance owing', money(owing), owing > 0) + row('Held in the client account', money(trust)) : ''}
         <div class="kn-sub">Open deadlines</div>${dls.length ? dls.map((x) => row(fmtDate(x.due_on), `${esc(x.title)} <small class="dk-muted">(${x.owner === 'client' ? 'client acts' : x.owner === 'ircc' ? 'waiting for IRCC' : 'we act'})</small>`)).join('') : '<p class="dk-muted" style="margin:0">None.</p>'}
         ${can('documents.view') ? `<div class="kn-sub">Documents</div>${Object.keys(docCount).length ? Object.entries(docCount).map(([k, n]) => row(esc(CAT[k] || k), n)).join('') : '<p class="dk-muted" style="margin:0">None yet.</p>'}` : ''}`, false)}
+      <div class="kn-box kn-wide" id="knQst"><div class="kn-h"><h4>${icon('clipboard')} Client questionnaire</h4>${edit ? `<button class="btn btn-sm btn-primary" data-qsend>${icon('send')} Send questionnaire</button>` : ''}</div><div id="knQstB"><p class="dk-muted" style="margin:0">Loading…</p></div></div>
       <div class="kn-box kn-wide"><div class="kn-h"><h4>${icon('note')} Notes &amp; history <small class="dk-muted" style="font-weight:400">${feed.length} entr${feed.length === 1 ? 'y' : 'ies'} · pinned first</small></h4></div>
         ${edit ? `<textarea class="input" id="knNote" rows="3" placeholder="Add what we know: facts, advice given, what the client told you…"></textarea>
           <div class="row" style="justify-content:space-between;margin:8px 0 12px"><label class="check" style="margin:0"><input type="checkbox" id="knPin"><span>Pin it to the top</span></label><button class="btn btn-primary btn-sm" id="knSave">Save note</button></div>` : ''}
@@ -80,6 +81,10 @@ export async function knownPanel(body, c, opts = {}) {
     </div>`;
 
   const $ = (s) => body.querySelector(s);
+  import('../questionnaires.js').then(async ({ questionnaireBox }) => {
+    const qb = await questionnaireBox(c, again); if (!body.isConnected) return;
+    $('#knQstB').innerHTML = qb.html; qb.wire($('#knQst'));
+  }).catch(() => { const x = $('#knQstB'); if (x) x.innerHTML = '<p class="dk-muted" style="margin:0">Could not load questionnaires.</p>'; });
   const draw = () => {
     const words = $('#knQ').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const list = feed.filter((x) => words.every((w) => `${x.title} ${x.text}`.toLowerCase().includes(w)));

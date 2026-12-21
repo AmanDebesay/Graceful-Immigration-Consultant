@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your Information — Graceful Immigration Consultant</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="img/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap">
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:'Inter',system-ui,Arial,sans-serif;background:#EDF1F7;color:#1C2333;font-size:15px;line-height:1.55;min-height:100vh}
+    header{background:#fff;border-bottom:1px solid #E7E9F0;padding:14px 20px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:5}
+    header img{width:44px}header b{font-family:'Playfair Display',Georgia,serif;font-size:20px;color:#0B2A5C;display:block;line-height:1}header span{font-size:12px;color:#667085}
+    .prog{margin-left:auto;font-size:12.5px;color:#475467;text-align:right}.bar{width:140px;height:6px;background:#EEF0F5;border-radius:9px;margin-top:4px;overflow:hidden}.bar i{display:block;height:100%;background:#D19A2E;width:0;transition:width .3s}
+    main{max-width:760px;margin:0 auto;padding:24px 14px 120px}
+    .card{background:#fff;border:1px solid #E1E6EF;border-radius:16px;box-shadow:0 6px 20px rgba(16,24,40,.05);padding:22px 20px;margin-bottom:16px}
+    h1{font-family:'Playfair Display',Georgia,serif;color:#0B2A5C;font-size:26px;margin-bottom:6px}
+    h2{font-family:'Playfair Display',Georgia,serif;color:#0B2A5C;font-size:20px;margin-bottom:2px}
+    .muted{color:#667085;font-size:14px}
+    .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 14px;margin-top:10px}.grid .wide{grid-column:1/-1}
+    .lbl{display:block;font-size:13px;font-weight:600;color:#344054;margin:10px 0 5px}.lbl em{color:#B42318;font-style:normal}
+    .in{width:100%;min-width:0;max-width:100%;padding:11px 12px;border:1px solid #D0D5DD;border-radius:10px;font:inherit;font-size:16px;background:#fff}
+    textarea.in{min-height:90px;resize:vertical}
+    .in:focus{outline:2px solid #D19A2E;outline-offset:1px;border-color:#D19A2E}
+    .item{border:1px solid #E7E9F0;border-radius:12px;padding:6px 14px 14px;margin-top:12px;background:#FAFBFD;position:relative}
+    .item .n{font-size:12px;font-weight:700;color:#667085;text-transform:uppercase;letter-spacing:.04em;margin-top:8px}
+    .rm{position:absolute;top:8px;right:10px;border:0;background:none;color:#B42318;font:inherit;font-size:13px;cursor:pointer}
+    .add{margin-top:12px;border:1px dashed #98A2B3;background:#fff;color:#0B2A5C;border-radius:10px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer;width:100%}
+    .foot{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #E1E6EF;padding:12px 14px;z-index:5}
+    .foot div{max-width:760px;margin:0 auto;display:flex;gap:10px;align-items:center}
+    .foot small{color:#667085;font-size:12.5px;margin-right:auto}
+    .btn{padding:13px 20px;border-radius:12px;border:0;font:inherit;font-weight:700;font-size:15px;cursor:pointer;background:linear-gradient(180deg,#EDBE55,#D19A2E);color:#1B1405}
+    .btn.ghost{background:#fff;border:1px solid #D0D5DD;color:#0B2A5C}
+    .btn:disabled{opacity:.6;cursor:wait}
+    .banner{border-radius:12px;padding:14px 16px;margin-bottom:16px;font-size:14px}
+    .banner.ok{background:#ECFDF3;color:#067647}.banner.err{background:#FEF3F2;color:#B42318}.banner.info{background:#EFF8FF;color:#1849A9}
+    .loading{text-align:center;padding:60px;color:#667085}
+    .bad{border-color:#F04438!important}
+    @media (max-width:600px){.grid{grid-template-columns:minmax(0,1fr)}.prog{display:none}.foot small{display:none}.btn{flex:1}}
+  </style>
+</head>
+<body>
+<header><img src="img/logo-emblem.png" alt=""><div><b>Graceful</b><span>Immigration Consultant Inc. · Private questionnaire</span></div>
+  <div class="prog" id="prog" hidden><span id="progT"></span><div class="bar"><i id="progB"></i></div></div></header>
+<main id="main"><div class="loading">Loading your questionnaire…</div></main>
+<div class="foot" id="foot" hidden><div><small id="saved">Your answers are saved when you press Save.</small>
+  <button class="btn ghost" id="save">Save &amp; finish later</button><button class="btn" id="submit">Send to our office</button></div></div>
+<script type="module">
+  import { SECTIONS, sectionByKey } from './js/qfields.js?v=1';
+  const FN = 'https://bmzhcprthrocbqluxpwa.supabase.co/functions/v1/questionnaire';
+  const KEY = 'sb_publishable_ZcaXkELPK820lTD41ffw2Q_iMTta3uT';
+  // The secret is kept out of the address bar (and history) once read; this tab remembers it for a refresh.
+  const token = new URLSearchParams(location.search).get('t') || sessionStorage.getItem('gi_q') || '';
+  if (token) sessionStorage.setItem('gi_q', token);
+  history.replaceState(null, '', location.pathname);
+  const main = document.getElementById('main'), foot = document.getElementById('foot');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const call = (body) => fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: KEY, Authorization: 'Bearer ' + KEY }, body: JSON.stringify({ token, ...body }) })
+    .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Something went wrong. Please try again.'); return j; });
+  const msg = (cls, html) => `<div class="banner ${cls}">${html}</div>`;
+  let sections = [], dirty = false;
+
+  const input = (f, name, v) => {
+    const id = 'f_' + name.replace(/\W/g, '_');
+    const lbl = `<label class="lbl" for="${id}">${esc(f.label)}${f.req ? ' <em>*</em>' : ''}</label>`;
+    if (f.type === 'select') return lbl + `<select class="in" id="${id}" name="${esc(name)}"><option value="">Choose…</option>${f.options.map((o) => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    if (f.type === 'textarea') return lbl + `<textarea class="in" id="${id}" name="${esc(name)}">${esc(v)}</textarea>`;
+    return lbl + `<input class="in" id="${id}" name="${esc(name)}" type="${f.type || 'text'}" value="${esc(v)}" ${f.type === 'month' ? 'placeholder="YYYY-MM"' : ''} autocomplete="off">`;
+  };
+  const item = (s, row, i) => `<div class="item" data-i><div class="n">${esc(s.title)} ${i + 1}</div><button type="button" class="rm" data-rm>Remove</button>
+    <div class="grid">${s.fields.map((f) => `<div>${input(f, `${s.key}[${i}].${f.k}`, row[f.k])}</div>`).join('')}</div></div>`;
+
+  function render(first, answers) {
+    main.innerHTML = `<div class="card"><h1>Hello${first ? ' ' + esc(first) : ''},</h1>
+        <p class="muted">Please fill in the sections below for your immigration file. Fields marked <b style="color:#B42318">*</b> are needed. If you don't know something, leave it empty and we will ask you.
+        You can press <b>Save &amp; finish later</b> and come back with the same link from your email.</p></div>
+      ${sections.map((key) => { const s = sectionByKey(key); if (!s) return ''; const a = answers[key] || (s.list ? [] : {});
+        return `<div class="card" data-sec="${s.key}"><h2>${esc(s.title)}</h2>${s.intro ? `<p class="muted">${esc(s.intro)}</p>` : ''}
+          ${s.list ? `<div data-items>${(a.length ? a : [{}]).map((r, i) => item(s, r, i)).join('')}</div><button type="button" class="add" data-add="${s.key}">+ Add another</button>`
+            : `<div class="grid">${s.fields.map((f) => `<div class="${f.type === 'textarea' || f.label.length > 60 ? 'wide' : ''}">${input(f, `${s.key}.${f.k}`, a[f.k])}</div>`).join('')}</div>`}</div>`; }).join('')}
+      <div class="card"><p class="muted">By sending, you confirm the information is true and complete to the best of your knowledge. It goes only to Graceful Immigration Consultant Inc. and is used for your file.</p></div>`;
+    foot.hidden = false; document.getElementById('prog').hidden = false; progress();
+  }
+
+  function collect() {
+    const out = {};
+    for (const key of sections) {
+      const s = sectionByKey(key), card = main.querySelector(`[data-sec="${key}"]`); if (!s || !card) continue;
+      if (s.list) out[key] = [...card.querySelectorAll('[data-i]')].map((el, i) => Object.fromEntries(s.fields.map((f) => [f.k, (el.querySelector(`[name="${key}[${i}].${f.k}"]`)?.value || '').trim()]))).filter((r) => Object.values(r).some(Boolean));
+      else out[key] = Object.fromEntries(s.fields.map((f) => [f.k, (card.querySelector(`[name="${key}.${f.k}"]`)?.value || '').trim()]));
+    }
+    return out;
+  }
+  function renumber(card, s) {
+    const rows = collect()[s.key] || [];
+    const box = card.querySelector('[data-items]');
+    box.innerHTML = (rows.length ? rows : [{}]).map((r, i) => item(s, r, i)).join('');
+  }
+  function progress() {
+    const req = [...main.querySelectorAll('[name]')].filter((x) => x.closest('div')?.querySelector('em'));
+    const all = [...main.querySelectorAll('[name]')], done = all.filter((x) => x.value.trim()).length;
+    const pct = all.length ? Math.round(done / all.length * 100) : 0;
+    document.getElementById('progT').textContent = `${pct}% filled`; document.getElementById('progB').style.width = pct + '%';
+    return req;
+  }
+
+  main.addEventListener('input', () => { dirty = true; progress(); document.getElementById('saved').textContent = 'Not saved yet.'; });
+  main.addEventListener('click', (e) => {
+    const add = e.target.closest('[data-add]');
+    if (add) { const s = sectionByKey(add.dataset.add), box = add.previousElementSibling, n = box.querySelectorAll('[data-i]').length; if (n >= 40) return; box.insertAdjacentHTML('beforeend', item(s, {}, n)); box.lastElementChild.querySelector('.in')?.focus(); dirty = true; return; }
+    const rm = e.target.closest('[data-rm]');
+    if (rm) { const card = rm.closest('[data-sec]'), s = sectionByKey(card.dataset.sec); rm.closest('[data-i]').remove(); renumber(card, s); dirty = true; progress(); }
+  });
+  window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+  async function save(submit) {
+    const bs = [...foot.querySelectorAll('button')]; bs.forEach((b) => (b.disabled = true));
+    try {
+      if (submit) {
+        main.querySelectorAll('.bad').forEach((x) => x.classList.remove('bad'));
+        const empty = progress().filter((x) => !x.value.trim());
+        if (empty.length) { empty.forEach((x) => x.classList.add('bad')); empty[0].scrollIntoView({ behavior: 'smooth', block: 'center' }); empty[0].focus(); throw new Error('Please fill in the fields marked with a red border (or type “unknown”).'); }
+        if (!confirm('Send your answers to our office now? You will not be able to change them here afterwards.')) return;
+      }
+      await call({ action: submit ? 'submit' : 'save', answers: collect() });
+      dirty = false;
+      if (submit) { foot.hidden = true; document.getElementById('prog').hidden = true; main.innerHTML = `<div class="card">${msg('ok', '<b>Thank you! Your answers were sent to our office.</b>')}<p class="muted">We will review them and contact you if we need anything else. You can close this page.</p></div>`; scrollTo(0, 0); }
+      else document.getElementById('saved').textContent = `Saved at ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Use the same link to continue.`;
+    } catch (err) { alert(err.message); }
+    finally { bs.forEach((b) => (b.disabled = false)); }
+  }
+  document.getElementById('save').onclick = () => save(false);
+  document.getElementById('submit').onclick = () => save(true);
+
+  if (!token) main.innerHTML = `<div class="card">${msg('err', 'This link is not complete. Please open the link from your email again.')}</div>`;
+  else call({ action: 'get' }).then((r) => {
+    if (r.submitted) { main.innerHTML = `<div class="card">${msg('ok', '<b>Your answers were already sent to our office. Thank you!</b>')}<p class="muted">If something changed, please email us or call (403) 915-4230.</p></div>`; return; }
+    sections = r.sections || []; render(r.first, r.answers || {});
+  }).catch((e) => { main.innerHTML = `<div class="card">${msg('err', esc(e.message))}<p class="muted">Questions? Call (403) 915-4230.</p></div>`; });
+</script>
+</body>
+</html>

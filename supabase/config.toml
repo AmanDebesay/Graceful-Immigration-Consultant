@@ -500,3 +500,6 @@ verify_jwt = false
 
 [functions.tracker]
 verify_jwt = false
+
+[functions.questionnaire]
+verify_jwt = false
