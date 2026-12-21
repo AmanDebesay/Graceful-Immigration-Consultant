@@ -469,20 +469,42 @@ async function setupNewMenu() {
   };
 }
 
+// Side menu: each group (Overview, IRCC, CRM…) opens and closes with + / −, drawn as a tree; closed groups are
+// remembered on this computer. The group holding the open page always shows, and a closed group shows its counts.
+const navClosed = () => { try { return new Set(JSON.parse(localStorage.getItem('gi-sbc') || '[]')); } catch { return new Set(); } };
 function renderNav() {
-  const cur = location.hash.replace(/^#/, '') || '/';
-  let html = '', pendingGroup = null;
+  const cur = location.hash.replace(/^#/, '') || '/', closed = navClosed();
+  const groups = []; let g = null;
   for (const n of NAV) {
-    if (n.group) { pendingGroup = n.group; continue; }
+    if (n.group) { g = { name: n.group, items: [] }; groups.push(g); continue; }
     if (!n.show() || (isMarketingOnly() && !MARKETING_PAGES.has(n.path))) continue;
-    if (pendingGroup) { html += `<div class="sb-group">${pendingGroup}</div>`; pendingGroup = null; }
-    const active = n.path === '/' ? cur === '/' : cur.startsWith(n.path);
-    const c = n.count && counts[n.count] ? `<span class="count${n.red ? ' red' : ''}">${counts[n.count]}</span>` : '';
-    const soon = n.soon ? '<span class="count" style="background:rgba(255,255,255,.15);color:#fff">Soon</span>' : '';
-    html += `<a class="sb-link${active ? ' active' : ''}" href="#${n.path}">${icon(n.icon)}<span>${n.label}</span>${c}${soon}</a>`;
+    if (!g) { g = { name: '', items: [] }; groups.push(g); }
+    g.items.push(n);
+  }
+  let html = '';
+  for (const grp of groups.filter((x) => x.items.length)) {
+    let hasActive = false, total = 0, red = false;
+    const links = grp.items.map((n) => {
+      const active = n.path === '/' ? cur === '/' : cur.startsWith(n.path); if (active) hasActive = true;
+      const k = n.count && counts[n.count] ? counts[n.count] : 0; if (k) { total += Number(k) || 0; red = red || !!n.red; }
+      const c = k ? `<span class="count${n.red ? ' red' : ''}">${k}</span>` : '';
+      const soon = n.soon ? '<span class="count" style="background:rgba(255,255,255,.15);color:#fff">Soon</span>' : '';
+      return `<a class="sb-link${active ? ' active' : ''}" href="#${n.path}">${icon(n.icon)}<span>${n.label}</span>${c}${soon}</a>`;
+    }).join('');
+    if (!grp.name) { html += links; continue; }
+    const shut = closed.has(grp.name) && !hasActive;
+    html += `<div class="sb-sec${shut ? ' shut' : ''}" data-g="${esc(grp.name)}">
+      <button type="button" class="sb-group sb-tog" aria-expanded="${!shut}" title="${shut ? 'Show' : 'Hide'} ${esc(grp.name)}"><span>${esc(grp.name)}</span>${shut && total ? `<span class="count${red ? ' red' : ''}">${total}</span>` : ''}<i aria-hidden="true">${shut ? '+' : '−'}</i></button>
+      <div class="sb-items">${links}</div></div>`;
   }
   const nav = document.getElementById('sbNav');
   nav.innerHTML = html;
+  nav.onclick = (e) => {
+    const t = e.target.closest('.sb-tog'); if (!t) return;
+    const sec = t.closest('.sb-sec'), name = sec.dataset.g, set = navClosed();
+    if (set.has(name)) set.delete(name); else set.add(name);
+    localStorage.setItem('gi-sbc', JSON.stringify([...set])); renderNav();
+  };
   nav.onmouseover = (e) => {
     const a = e.target.closest('a.sb-link'); if (!a || a.dataset.pre) return; a.dataset.pre = '1';
     const path = a.getAttribute('href').slice(1), r = ROUTES.find(([re]) => re.test(path)); if (r) import(`./views/${r[1]}.js`).catch(() => {});
