@@ -111,13 +111,22 @@ export async function thread(mailbox: string, conversationId: string) {
   return await Promise.all(list.map((m) => full(mailbox, m)));
 }
 
-// Up to 20 requests per Graph batch; returns how many failed.
+// Graph batches run their requests side by side, and Microsoft allows 4 at a time per mailbox: so 4 per batch,
+// and any that come back "busy" (429) are sent again after a short wait. Returns how many failed.
 async function batch(reqs: { method: string; url: string; body?: unknown }[]) {
   let failed = 0;
-  for (let i = 0; i < reqs.length; i += 20) {
-    const r = await graph("/$batch", { method: "POST", body: JSON.stringify({ requests: reqs.slice(i, i + 20).map((q, j) => ({ id: String(i + j), method: q.method, url: q.url,
-      ...(q.body ? { body: q.body, headers: { "Content-Type": "application/json" } } : {}) })) }) });
-    failed += ((r?.responses ?? []) as any[]).filter((x) => x.status >= 400).length;
+  const one = (q: { method: string; url: string; body?: unknown }, id: string) => ({ id, method: q.method, url: q.url, ...(q.body ? { body: q.body, headers: { "Content-Type": "application/json" } } : {}) });
+  for (let i = 0; i < reqs.length; i += 4) {
+    let todo = reqs.slice(i, i + 4).map((q, j) => ({ q, id: String(i + j) }));
+    for (let attempt = 0; todo.length && attempt < 4; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+      const r = await graph("/$batch", { method: "POST", body: JSON.stringify({ requests: todo.map((t) => one(t.q, t.id)) }) });
+      const res = (r?.responses ?? []) as any[];
+      const busy = new Set(res.filter((x) => x.status === 429 || x.status === 503).map((x) => x.id));
+      failed += res.filter((x) => x.status >= 400 && !busy.has(x.id)).length;
+      todo = todo.filter((t) => busy.has(t.id));
+    }
+    failed += todo.length;
   }
   return failed;
 }

@@ -25,10 +25,29 @@ export async function graphToken(): Promise<string> {
   return cached.token;
 }
 
+// Microsoft lets an app make only 4 requests at a time to one mailbox ("MailboxConcurrency"). Each function keeps to
+// 3 at once, and a "busy" answer (429/503, or the concurrency message) is retried after the wait Microsoft asks for.
+const MAX_AT_ONCE = 3;
+let running = 0;
+const waiting: (() => void)[] = [];
+const slot = () => running < MAX_AT_ONCE ? (running++, Promise.resolve()) : new Promise<void>((ok) => waiting.push(() => { running++; ok(); }));
+const free = () => { running--; waiting.shift()?.(); };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 export async function graph(path: string, init: RequestInit = {}) {
-  const res = await fetch(`https://graph.microsoft.com/v1.0${path}`, {
-    ...init, headers: { Authorization: `Bearer ${await graphToken()}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
-  });
+  let res: Response;
+  for (let attempt = 0; ; attempt++) {
+    await slot();
+    try {
+      res = await fetch(`https://graph.microsoft.com/v1.0${path}`, {
+        ...init, headers: { Authorization: `Bearer ${await graphToken()}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+      });
+    } finally { free(); }
+    const busy = res.status === 429 || res.status === 503 || (res.status >= 500 && /MailboxConcurrency/i.test(await res.clone().text().catch(() => "")));
+    if (!busy || attempt >= 3) break;
+    const after = Number(res.headers.get("Retry-After")) || 0;
+    await sleep(Math.min(8000, after ? after * 1000 : 400 * 2 ** attempt + Math.random() * 300));
+  }
   if (!res.ok) {
     let msg = `${res.status}`;
     try { const e = await res.json(); msg = e.error?.message || msg; } catch { /* no body */ }

@@ -14,9 +14,15 @@ export const cleanName = (s: string) =>
   String(s ?? "").replace(/["*:<>?/\\|#%~&{}]/g, " ").replace(/\s+/g, " ").trim().replace(/[. ]+$/, "").slice(0, 120);
 
 async function g(path: string, init: RequestInit & { raw?: boolean } = {}, allow404 = false) {
-  const res = await fetch(`https://graph.microsoft.com/v1.0${path}`, {
-    ...init, headers: { Authorization: `Bearer ${await graphToken()}`, ...(init.raw ? {} : { "Content-Type": "application/json" }), ...(init.headers ?? {}) },
-  });
+  let res: Response;
+  // A "busy" answer from Microsoft (429/503) is retried after the wait it asks for.
+  for (let attempt = 0; ; attempt++) {
+    res = await fetch(`https://graph.microsoft.com/v1.0${path}`, {
+      ...init, headers: { Authorization: `Bearer ${await graphToken()}`, ...(init.raw ? {} : { "Content-Type": "application/json" }), ...(init.headers ?? {}) },
+    });
+    if (!(res.status === 429 || res.status === 503) || attempt >= 3 || (init.body && typeof init.body !== "string")) break;
+    await new Promise((r) => setTimeout(r, Math.min(8000, (Number(res.headers.get("Retry-After")) || 0) * 1000 || 500 * 2 ** attempt)));
+  }
   if (allow404 && res.status === 404) return null;
   if (!res.ok) {
     let msg = `${res.status}`;
