@@ -82,6 +82,7 @@ const NAV = [
   { path: '/team', label: 'Team & Access', icon: 'shield', show: () => can('staff.manage') },
   { path: '/staff-agreements', label: 'Staff Agreements', icon: 'file', show: () => can('staff.manage') },
   { path: '/settings', label: 'Business Settings', icon: 'settings', show: () => can('settings.manage') },
+  { path: '/compliance', label: 'Compliance & CPD', icon: 'award', show: () => isStaff() },
   { path: '/business-files', label: 'Business Files', icon: 'folder', show: () => can('settings.manage'), count: 'bizdocs_due', red: true },
   { path: '/audit', label: 'Audit Log', icon: 'history', show: () => can('audit.view') },
   { path: '/activity-log', label: 'Staff Activity', icon: 'pulse', show: () => can('staff.manage') },
@@ -112,7 +113,7 @@ const SUBTITLE = {
   '/esign': 'Send documents for signature and track them.', '/marketing': 'Videos, posts and campaigns.', '/marketing-files': 'Logos, images and videos for marketing.',
   '/scripts': 'Video scripts for review and approval.', '/resources': 'Laws, regulations and research links.', '/file-prep': 'Prepare files to fit IRCC upload limits.',
   '/team': 'Staff, roles and what each person can see.', '/staff-agreements': 'Agreements with staff and contractors.', '/settings': 'Business details, pricing and preferences.',
-  '/business-files': 'Licences, insurance and other business records.', '/audit': 'Who changed what, and when.', '/activity-log': 'What the team has been working on.',
+  '/compliance': 'CPD hours and the yearly compliance pack for the College.', '/business-files': 'Licences, insurance and other business records.', '/audit': 'Who changed what, and when.', '/activity-log': 'What the team has been working on.',
   '/account': 'Your profile, photo and sign-in.',
 };
 
@@ -188,6 +189,7 @@ const ROUTES = [
   [/^\/forms$/, 'forms', 'IRCC Forms'],
   [/^\/weekly$/, 'weekly', 'Weekly Report'],
   [/^\/file-prep$/, 'file-prep', 'File Prep for Portal Upload Limits'],
+  [/^\/compliance$/, 'compliance', 'Compliance & CPD'],
   [/^\/business-files$/, 'business-files', 'Business Files'],
   [/^\/accounting$/, 'accounting', 'Accounting'],
   [/^\/invoices$/, 'invoices', 'Sales & Invoices'],

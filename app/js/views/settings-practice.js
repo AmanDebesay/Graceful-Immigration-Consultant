@@ -6,6 +6,8 @@ const RULES = [
   ['imm5744_valid_months', 'IMM 5744 (ATIP consent) valid for (months)', 'number', 'Sets the expiry date automatically when the signature date is entered. Confirm with IRCC.'],
   ['portal_mb', 'Online application portal file limit (MB)', 'number', 'Used by File Prep. Check the current IRCC limit.'],
   ['atip_mb', 'ATIP online request file limit (MB)', 'number', 'Used by File Prep.'],
+  ['cpd_hours', 'CPD hours required per CPD year', 'number', 'Used on Compliance & CPD. Confirm the current figure with the College.'],
+  ['cpd_year_start_month', 'CPD year starts in month (1–12)', 'number', '7 = July 1 to June 30.'],
   ['retention_years', 'Keep closed files for (years)', 'number', 'Default retention-until date when closing a file. Confirm the College’s period.'],
   ['reconciliation_day', 'Monthly reconciliation reminder on day', 'number', 'Day of the month the reminder email starts.'],
   ['status_check_days', 'Status check follow-up every (days)', 'number', '30 or 60 by program.'],
