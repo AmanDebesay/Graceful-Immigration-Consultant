@@ -86,18 +86,11 @@ export async function editDeal(deal = {}, { contactId } = {}) {
 
 // Form label with an icon (the navy-headed form style, .nf in app.css): L(icon, text, required, hint)
 const L = (ic, text, req, sub) => `<label>${icon(ic)}<span>${text}${req ? ' <em class="nf-req">*</em>' : ''}${sub ? `<small>${sub}</small>` : ''}</span></label>`;
-/** Turns a form window's header into the navy one: an icon tile, the title and a line under it. */
-export function richHead(m, ic, sub) {
-  const h = m.querySelector('.modal-h'), h3 = h?.querySelector('h3'); if (!h3 || h.querySelector('.nf-hd')) return;
-  const box = document.createElement('div'); box.className = 'nf-hd';
-  box.innerHTML = `<span class="nf-tile">${icon(ic)}${ic === 'folder' ? `<b>${icon('plus')}</b>` : ''}</span><div></div>`;
-  h3.replaceWith(box); box.lastChild.append(h3); if (sub) box.lastChild.insertAdjacentHTML('beforeend', `<p>${esc(sub)}</p>`);
-}
-
 export async function editCase(c = {}, { contactId } = {}) {
   const contacts = await contactsList();
   modal({
-    title: c.id ? `Edit Case ${c.case_number}` : 'Open a New Case',
+    title: c.id ? `Edit Case ${c.case_number}` : 'Open a New Case', icon: c.id ? 'briefcase' : 'folder',
+    sub: c.id ? 'Update the case details and IRCC numbers.' : 'Create a new immigration case and capture key details.',
     body: `<div class="nf">
       <div class="row-2"><div class="field">${L('users', 'Client', 1)}<select class="input" id="cl" ${c.id ? 'disabled' : ''}>${contactOptions(contacts, c.contact_id || contactId)}</select></div>
       <div class="field">${L('layers', 'Application type', 1)}<select class="input" id="ty">${APP_TYPES.map((t) => `<option ${t === c.application_type ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
@@ -154,7 +147,6 @@ export async function editCase(c = {}, { contactId } = {}) {
       $('#ctry').onchange = office; $('#vo').oninput = office; $('#cl').addEventListener('change', loadPerson);
       titles(); appNo(); uci(); loadPerson();
       // Look: navy header, priority colour dot, the assignee's photo or initials, a tick on the main button
-      richHead(m, c.id ? 'briefcase' : 'folder', c.id ? 'Update the case details and IRCC numbers.' : 'Create a new immigration case and capture key details.');
       const dot = () => { $('#prDot').style.background = { urgent: '#D92D20', high: '#F79009', normal: '#12B76A', low: '#98A2B3' }[$('#pr').value]; };
       const av = () => { const p = state.staff.find((x) => x.id === $('#as').value); $('#asAv').innerHTML = p ? avatarHtml(p, 'avatar nf-avi') : ''; $('#asAv').hidden = !p; };
       $('#pr').addEventListener('change', dot); $('#as').addEventListener('change', av); dot(); av();
@@ -210,53 +202,95 @@ export async function composeEmail({ contact = null, to = '', subject = '', body
   if (!commsStatus) commsStatus = await callFn('comms', { action: 'status' }).catch((e) => ({ error: e.message }));
   const st = commsStatus;
   const first = (contact?.full_name || '').split(' ')[0] || 'there';
+  const txt2html = (t) => esc(t).split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
+  const TB = [['block'], ['bold', 'Bold', 'bold'], ['italic', 'Italic', 'italic'], ['underline', 'Underline', 'underline'], ['|'], ['justifyLeft', 'Align left', 'alignl'], ['justifyCenter', 'Centre', 'alignc'], ['|'],
+    ['insertUnorderedList', 'Bullets', 'ul'], ['insertOrderedList', 'Numbered list', 'ol'], ['|'], ['link', 'Add a link', 'link'], ['table', 'Insert a table', 'table'], ['|'], ['undo', 'Undo', 'undo'], ['redo', 'Redo', 'redo']];
   modal({
-    title: contact ? `Email ${contact.full_name}` : 'New email', wide: true,
-    body: `${!st.email ? `<div class="alert info">Email isn't connected to Microsoft 365 yet, so it can't be sent from here. The owner can connect it in <b>Business Settings → Integrations</b>.</div>` : ''}
-      <div class="row-2"><div class="field"><label>From</label><select class="input" id="fr">
+    title: contact ? `Email ${contact.full_name}` : 'New Email', wide: true, icon: 'mail',
+    sub: contact ? 'Compose and send an email to your client.' : 'Compose and send an email from Outlook.',
+    body: `<div class="nf">${!st.email ? `<div class="alert info">Email isn't connected to Microsoft 365 yet, so it can't be sent from here. The owner can connect it in <b>Business Settings → Integrations</b>.</div>` : ''}
+      <div class="row-2"><div class="field">${L('userplus', 'From')}<select class="input" id="fr">
           <option value="me">${esc(state.profile.email)} (me)</option>${(st.mailboxes || []).filter((m) => m !== state.profile.email.toLowerCase()).map((m) => `<option value="shared">${esc(m)} (shared)</option>`).join('')}</select></div>
-        <div class="field"><label>Template</label><select class="input" id="tp">${EMAIL_TEMPLATES.map(([, l], i) => `<option value="${i}">${esc(i === 0 && body ? 'Message already prepared — keep it' : l)}</option>`).join('')}</select></div></div>
-      <div class="row-2"><div class="field"><label>To <small class="dk-muted">(one or more, separated by commas)</small></label><input class="input" id="to" value="${esc(to || contact?.email || '')}" placeholder="name@example.com, other@example.com">
-          <div id="toSug" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div><small id="toErr" style="display:none;color:#B42318;font-weight:600;margin-top:4px"></small></div>
-        <div class="field"><label>Cc (optional)</label><input class="input" id="cc" placeholder="Separate addresses with commas"></div></div>
-      <div class="row-2"><div class="field"><label>Bcc (optional)</label><input class="input" id="bcc"></div>
-        <div class="field"><label>Attachments (up to about 3 MB in total)</label><input class="input" type="file" id="af" multiple>
+        <div class="field">${L('layers', 'Template')}<select class="input" id="tp">${EMAIL_TEMPLATES.map(([, l], i) => `<option value="${i}">${esc(i === 0 && body ? 'Message already prepared — keep it' : l)}</option>`).join('')}</select></div></div>
+      <div class="row-2"><div class="field">${L('users', 'To', 1)}<input type="hidden" id="to" value="${esc(to || contact?.email || '')}">
+          <div class="input nf-chips" id="toBox"><span id="toChips"></span><input id="toIn" placeholder="Add an address…" autocomplete="off" aria-label="To"></div>
+          <div id="toSug" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div><small id="toErr" style="display:none;color:#B42318;font-weight:600;margin-top:4px"></small>
+          <small class="cg-hint">One or more: press Enter or a comma after each address.</small></div>
+        <div class="field">${L('userplus', 'Cc <small class="nf-opt">(optional)</small>')}<input class="input" id="cc" placeholder="Separate addresses with commas"></div></div>
+      <div class="row-2"><div class="field">${L('eyeoff', 'Bcc <small class="nf-opt">(optional)</small>')}<input class="input" id="bcc" placeholder="Separate addresses with commas"></div>
+        <div class="field">${L('clip', 'Attachments <small class="nf-opt">(up to 3 MB total)</small>')}<label class="input nf-file"><input type="file" id="af" multiple><span class="nf-fbtn">${icon('clip')} Choose files</span><span id="afN">No file chosen</span></label>
           <div id="pre">${preset.map((f, i) => `<div class="row" data-pre="${i}" style="gap:6px;margin-top:6px;font-size:13px">${icon('file')} <b>${esc(f.name)}</b> <span class="dk-muted">attached · ${Math.max(1, Math.round(f.contentBytes.length * 0.75 / 1024))} KB</span><button type="button" class="btn btn-ghost btn-sm" data-unpre="${i}" aria-label="Remove attachment">${icon('x')}</button></div>`).join('')}</div></div></div>
-      <div class="field"><label>Subject</label><input class="input" id="su" value="${esc(subject)}"></div>
-      <label class="row" style="gap:6px;margin:-4px 0 10px"><input type="checkbox" id="hi"> Mark as high importance</label>
-      <div class="field"><label>Message</label><textarea class="input" id="bo" rows="12">${esc(body)}</textarea>
-        <small class="dk-muted">${html ? 'Sent in the Graceful letter format with the details below your message. ' : ''}Your email signature (set in My profile) is added. The email is saved in Outlook Sent Items${contact ? ' and on this client\'s file' : ''}.</small></div>`,
+      <div class="field">${L('file', 'Subject', 1)}<input class="input" id="su" value="${esc(subject)}" placeholder="Enter the email subject…"></div>
+      <label class="nf-hi"><input type="checkbox" id="hi"> Mark as high importance <span>${icon('flag')}</span></label>
+      <div class="field">${L('pen', 'Message', 1)}<div class="nf-rte"><div class="nf-tb" id="tb">${TB.map(([c, t, ic]) => c === '|' ? '<i></i>' : c === 'block'
+          ? '<select id="blk" title="Text style"><option value="p">Paragraph</option><option value="h2">Heading</option><option value="h3">Small heading</option><option value="blockquote">Quote</option></select>'
+          : `<button type="button" data-c="${c}" title="${t}" aria-label="${t}">${icon(ic)}</button>`).join('')}</div>
+        <div class="nf-ed" id="bo" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="Message" data-ph="Type your message here…">${body ? txt2html(body) : ''}</div></div></div>
+      <div class="nf-info">${icon('info')}<span>${html ? 'Sent in the Graceful letter format with the details below your message. ' : ''}Your email signature (set in My profile) is added automatically. The email is saved in Outlook Sent Items${contact ? ' and on this client\'s file' : ''}.</span></div></div>`,
     onOpen: (m) => {
-      // Quick add: the client's own email (and the original address) when it is not in To yet.
-      const toEl = m.querySelector('#to'), sug = m.querySelector('#toSug');
+      const $ = (q) => m.querySelector(q);
+      // To: each address is a chip (× removes it); typing then Enter, comma or leaving the box adds it.
+      const toEl = $('#to'), toIn = $('#toIn'), sug = $('#toSug');
+      let list = addrs(toEl.value);
+      const sync = () => { toEl.value = [...list, ...addrs(toIn.value)].join(', '); };
+      const drawChips = () => {
+        $('#toChips').innerHTML = list.map((x, i) => `<span class="nf-chip ${EMAIL_OK.test(x) ? '' : 'bad'}">${esc(x)}<button type="button" data-rm="${i}" aria-label="Remove ${esc(x)}">×</button></span>`).join('');
+        sync(); drawSug();
+      };
+      const commit = () => { const add = addrs(toIn.value); if (!add.length) return; list = [...new Set([...list, ...add])]; toIn.value = ''; drawChips(); };
+      m.commitTo = commit;
       const sugs = [...new Set([contact?.email, to].map((x) => String(x || '').trim().toLowerCase()).filter(Boolean))];
-      const drawSug = () => {
+      function drawSug() {
         const cur = addrs(toEl.value);
         sug.innerHTML = sugs.filter((x) => !cur.includes(x)).map((x) => `<button type="button" class="btn btn-sm" data-add="${esc(x)}">${icon('plus')} ${esc(x)}${x === String(contact?.email || '').toLowerCase() ? ' (client)' : ''}</button>`).join('');
-        const bad = cur.filter((x) => !EMAIL_OK.test(x)), err = m.querySelector('#toErr');
+        const bad = cur.filter((x) => !EMAIL_OK.test(x)), err = $('#toErr');
         err.style.display = bad.length ? 'block' : 'none';
         err.textContent = bad.length ? badMsg(bad) : '';
-      };
-      sug.onclick = (e) => { const b = e.target.closest('[data-add]'); if (!b) return; toEl.value = [...addrs(toEl.value), b.dataset.add].join(', '); drawSug(); };
-      toEl.addEventListener('input', drawSug); drawSug();
+      }
+      toIn.addEventListener('keydown', (e) => {
+        if (['Enter', ',', ';', 'Tab'].includes(e.key) && toIn.value.trim()) { e.preventDefault(); commit(); }
+        else if (e.key === 'Backspace' && !toIn.value && list.length) { list.pop(); drawChips(); }
+      });
+      toIn.addEventListener('input', () => { if (/[,;\s]$/.test(toIn.value)) commit(); else { sync(); drawSug(); } });
+      toIn.addEventListener('blur', commit);
+      toIn.addEventListener('paste', () => setTimeout(commit));
+      $('#toBox').onclick = (e) => { const b = e.target.closest('[data-rm]'); if (b) { list.splice(+b.dataset.rm, 1); drawChips(); } toIn.focus(); };
+      sug.onclick = (e) => { const b = e.target.closest('[data-add]'); if (!b) return; list = [...new Set([...list, b.dataset.add])]; drawChips(); };
+      drawChips();
+      $('#af').onchange = () => { const f = [...$('#af').files]; $('#afN').textContent = f.length ? f.map((x) => x.name).join(', ') : 'No file chosen'; };
       m.querySelectorAll('[data-unpre]').forEach((b) => (b.onclick = () => { preset[+b.dataset.unpre] = null; b.closest('[data-pre]').remove(); }));
-      m.querySelector('#tp').onchange = (e) => {
+      // The message editor: a small toolbar over an editable box.
+      const ed = $('#bo');
+      $('#tb').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+      $('#tb').onclick = (e) => {
+        const b = e.target.closest('[data-c]'); if (!b) return; ed.focus();
+        const c = b.dataset.c;
+        if (c === 'link') { const u = prompt('Link address (https://…)'); if (u && /^(https?:|mailto:)/i.test(u.trim())) document.execCommand('createLink', false, u.trim()); return; }
+        if (c === 'table') { document.execCommand('insertHTML', false, '<table style="border-collapse:collapse;margin:6px 0">' + '<tr>' + '<td style="border:1px solid #C9D1DE;padding:6px 10px;min-width:90px">&nbsp;</td>'.repeat(3) + '</tr>'.repeat(1) + ('<tr>' + '<td style="border:1px solid #C9D1DE;padding:6px 10px">&nbsp;</td>'.repeat(3) + '</tr>').repeat(2) + '</table><p><br></p>'); return; }
+        document.execCommand(c, false, null);
+      };
+      $('#blk').onchange = (e) => { ed.focus(); document.execCommand('formatBlock', false, e.target.value); };
+      $('#tp').onchange = (e) => {
         // A prepared message (e.g. a signing link) is only replaced after the user confirms.
         if (body && +e.target.value && !confirm('Replace the prepared message (and any link in it) with this template?')) { e.target.value = '0'; return; }
         const [s, , b] = EMAIL_TEMPLATES[+e.target.value];
-        if (s) m.querySelector('#su').value = s;
-        if (b) m.querySelector('#bo').value = b.replace(/\{first\}/g, first);
+        if (s) $('#su').value = s;
+        if (b) ed.innerHTML = txt2html(b.replace(/\{first\}/g, first));
       };
+      const ok = m.querySelector('.modal-f .btn-gold'); if (ok) ok.innerHTML = `${icon('send')} Send email`;
     },
     actions: [{ label: 'Cancel' }, { label: 'Send email', cls: 'btn-gold', onClick: async (m) => {
       if (!st.email) throw new Error('Email is not connected to Microsoft 365 yet.');
+      m.commitTo?.();
       for (const k of ['to', 'cc', 'bcc']) {
         const all = addrs(m.querySelector(`#${k}`).value), bad = all.filter((x) => !EMAIL_OK.test(x));
         if (k === 'to' && !all.length) throw new Error('Add at least one address in To.');
-        if (bad.length) { m.querySelector(`#${k}`).focus(); throw new Error(`${k === 'to' ? 'To' : k === 'cc' ? 'Cc' : 'Bcc'}: ${badMsg(bad)}`); }
+        if (bad.length) { m.querySelector(k === 'to' ? '#toIn' : `#${k}`).focus(); throw new Error(`${k === 'to' ? 'To' : k === 'cc' ? 'Cc' : 'Bcc'}: ${badMsg(bad)}`); }
         if (all.length > 10) throw new Error(`${k.toUpperCase()}: up to 10 addresses.`);
       }
-      const text = m.querySelector('#bo').value;
+      const ed = m.querySelector('#bo'), text = ed.innerText.replace(/\n{3,}/g, '\n\n').trim();
+      if (!m.querySelector('#su').value.trim() && !confirm('There is no subject. Send anyway?')) return false;
+      if (!text) throw new Error('Write a message.');
       if (/\[[^\]]+\]/.test(text) && !confirm('The message still has [placeholders] in square brackets. Send anyway?')) return false;
       const files = [...m.querySelector('#af').files];
       const ready = preset.filter(Boolean);
@@ -267,9 +301,10 @@ export async function composeEmail({ contact = null, to = '', subject = '', body
         fr.readAsDataURL(f);
       })));
       const attachments = [...ready, ...added];
+      // Formatting from the editor is kept (the server strips anything active); letter-format emails wrap the plain text.
       const r = await callFn('comms', { action: 'send', contact_id: contact?.id || null, from: m.querySelector('#fr').value,
         to: m.querySelector('#to').value, cc: m.querySelector('#cc').value, bcc: m.querySelector('#bcc').value, subject: m.querySelector('#su').value, body: text,
-        html: html ? html(text) : undefined,
+        html: html ? html(text) : `<style>p{margin:0 0 12px}</style>${ed.innerHTML}`,
         attachments, importance: m.querySelector('#hi').checked ? 'high' : 'normal' });
       toast(`Email sent from ${r.from}`); changed(); onSent?.(r);
     } }],

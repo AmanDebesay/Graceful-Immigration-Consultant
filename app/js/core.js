@@ -151,6 +151,13 @@ const P = {
   trash: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
   external: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3"/>',
   arrowL: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
+  clip: '<path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+  eyeoff: '<path d="M9.9 4.2A10 10 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.5 8 10 8a10 10 0 0 0 5.4-1.6M2 2l20 20M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  bold: '<path d="M7 4h6a4 4 0 0 1 0 8H7zM7 12h7a4 4 0 0 1 0 8H7z"/>', italic: '<path d="M19 4h-9M14 20H5M15 4 9 20"/>', underline: '<path d="M6 4v6a6 6 0 0 0 12 0V4M4 21h16"/>',
+  alignl: '<path d="M3 6h18M3 12h12M3 18h16"/>', alignc: '<path d="M3 6h18M6 12h12M4 18h16"/>', ul: '<path d="M9 6h12M9 12h12M9 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  ol: '<path d="M10 6h11M10 12h11M10 18h11M4 4v4M3 8h2M3 12.5a1 1 0 0 1 2 0c0 1-2 1.5-2 2.5h2M3 17h2v3H3"/>', link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>', undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>', redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>',
   maple: '<path fill="currentColor" stroke="none" d="M12 1.5l1.9 3.8 1.9-1-.7 4.8 3.1-2.9 1 1.9 3.4-.5-1.4 3.8 1.9 1-5.3 3.8 1 1.9-5.8-1v7.2h-1.9v-7.2l-5.8 1 1-1.9L1.9 13l1.9-1-1.4-3.8 3.4.5 1-1.9 3.1 2.9-.7-4.8 1.9 1z"/>',
 };
 export const icon = (name, cls = 'i') => `<svg class="${cls} svg" viewBox="0 0 24 24" aria-hidden="true">${P[name] || ''}</svg>`;
@@ -175,10 +182,33 @@ export function toast(msg, isErr = false) {
 export const fail = (e) => { console.error(e); toast(e?.message || String(e), true); };
 
 // ── Modal ──
-export function modal({ title, body, actions = [], wide = false, onOpen }) {
+// Every window gets the navy header: an icon tile (chosen from the title unless given), the title and an optional line under it.
+const TITLE_ICONS = [[/email|mail|message|reply|forward/i, 'mail'], [/delete|remove|discard/i, 'trash'], [/case/i, 'folder'], [/invoice|receipt|payment|refund|pay\b|money|expense|deposit|trust/i, 'coins'],
+  [/appointment|meeting|booking|reschedule|calendar|consultation/i, 'calendar'], [/deadline|reminder/i, 'clock'], [/task/i, 'checksq'], [/agreement|sign/i, 'pen'], [/note/i, 'note'],
+  [/document|file|upload|letter|form/i, 'file'], [/client|contact|person|people|staff|user|team|profile/i, 'user'], [/questionnaire|checklist/i, 'clipboard'], [/deal|lead|pipeline/i, 'handshake'],
+  [/settings|integration/i, 'settings'], [/ai\b|assistant/i, 'sparkle'], [/report|summary/i, 'bars'], [/search|find/i, 'search'], [/security|two-step|password|code/i, 'shield']];
+// Field labels get a small icon by what they ask for (labels already carrying one are left alone).
+const LABEL_ICONS = [[/e-?mail|\bto\b|\bcc\b/i, 'mail'], [/phone|mobile/i, 'phone'], [/date|\bon$|\bdue|expir|starts|ends|deadline|birth/i, 'calendar'], [/time|length|minutes|hours/i, 'clock'],
+  [/amount|price|fee|value|total|cost|rate|balance|cad\b|\$/i, 'dollar'], [/address|city|province|country|where|postal|location/i, 'pin'], [/client|contact|payer|sponsor|applicant/i, 'users'],
+  [/assigned|owner|staff|who|name/i, 'user'], [/status|stage/i, 'pulse'], [/priority|importance/i, 'flag'], [/type|category|kind|service|template|program/i, 'layers'], [/note|message|description|details|comment|reason|body/i, 'note'],
+  [/title|subject|topic/i, 'file'], [/attach|upload|file|document|photo/i, 'clip'], [/link|url|website/i, 'link'], [/number|no\.|uci|id\b|code/i, 'hash'], [/language/i, 'globe'], [/account|bank/i, 'bank']];
+function dressModal(m, title, ic, sub) {
+  const h = m.querySelector('.modal-h'), h3 = h.querySelector('h3');
+  const pick = ic || (TITLE_ICONS.find(([re]) => re.test(title)) || [, 'edit'])[1];
+  const box = document.createElement('div'); box.className = 'nf-hd';
+  box.innerHTML = `<span class="nf-tile">${icon(pick)}${/^(open|new|add|create)\b/i.test(title) && pick === 'folder' ? `<b>${icon('plus')}</b>` : ''}</span><div></div>`;
+  h3.replaceWith(box); box.lastChild.append(h3); if (sub) box.lastChild.insertAdjacentHTML('beforeend', `<p>${esc(sub)}</p>`);
+  m.querySelectorAll('.modal-b .field > label:first-child').forEach((l) => {
+    if (l.querySelector('svg,input,select,textarea,button') || !l.textContent.trim()) return;
+    const k = (LABEL_ICONS.find(([re]) => re.test(l.textContent.replace(/\(.*?\)/g, ''))) || [])[1]; if (!k) return;
+    l.classList.add('nf-l'); l.innerHTML = `${icon(k)}<span>${l.innerHTML}</span>`;
+  });
+}
+
+export function modal({ title, body, actions = [], wide = false, onOpen, sub = '', icon: ic = '' }) {
   const ov = document.createElement('div');
   ov.className = 'overlay';
-  ov.innerHTML = `<div class="modal${wide ? ' wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+  ov.innerHTML = `<div class="modal nfm${wide ? ' wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <div class="modal-h"><h3>${esc(title)}</h3><button class="btn btn-ghost btn-sm" data-x aria-label="Close">${icon('x')}</button></div>
     <div class="modal-b">${body}</div>
     ${actions.length ? `<div class="modal-f">${actions.map((a, i) => `<button class="btn ${a.cls || ''}" data-a="${i}">${esc(a.label)}</button>`).join('')}</div>` : ''}
@@ -198,6 +228,7 @@ export function modal({ title, body, actions = [], wide = false, onOpen }) {
       finally { btn.disabled = false; }
     };
   });
+  try { dressModal(ov.querySelector('.modal'), title, ic, sub); } catch { /* the plain header still works */ }
   document.body.appendChild(ov);
   onOpen?.(ov.querySelector('.modal'));
   ov.querySelector('input,select,textarea')?.focus();
