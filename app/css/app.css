@@ -1349,7 +1349,7 @@ table.t{width:100%;border-collapse:collapse}
 .pf-st{font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap}
 .pf-st.achieved{background:#DCFAE6;color:#067647}.pf-st.on_track{background:#E0EAFF;color:#1F3FA8}.pf-st.behind{background:#FEF0C7;color:#93370D}.pf-st.at_risk,.pf-st.missed{background:#FEE4E2;color:#B42318}.pf-st.cancelled,.pf-st.upcoming{background:#F2F4F7;color:#475467}
 .pf-spark{width:100%;height:38px;display:block}
-.pf-gf{display:flex;gap:6px;flex-wrap:wrap;border-top:1px dashed #E4DAC6;padding-top:10px}
+.pf-gf{display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:space-between;border-top:1px dashed #E4DAC6;padding-top:10px}.pf-gfl,.pf-gfr{display:flex;gap:6px;align-items:center}.pf-gfr{margin-left:auto}.pf-gfl .btn{padding-left:9px;padding-right:9px}
 .pf-auto{font-size:11.5px;color:#067647;font-weight:600;display:inline-flex;gap:4px;align-items:center}.pf-auto svg{width:13px;height:13px}
 .pf-tpl{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.pf-tpl button{border:1px solid #E4DAC6;background:#fff;border-radius:99px;padding:5px 11px;font-size:12.5px;cursor:pointer;color:#0B2A5C}
 .pf-tpl button:hover,.pf-tpl button.on{border-color:#E2AE45;background:#FFF8E8}

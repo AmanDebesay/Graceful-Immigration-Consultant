@@ -138,7 +138,8 @@ function spark(ups) {
 const short = (n) => { const a = Math.abs(n); return a >= 1e6 ? `${+(n / 1e6).toFixed(a >= 1e7 ? 0 : 1)}M` : a >= 1e4 ? `${Math.round(n / 1e3)}k` : a >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : `${Math.round(n)}`; };
 const dShort = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
 function lineChart(pts, { target = null, unit = '', h = 150 } = {}) {
-  pts = pts.filter((p) => p.d && Number.isFinite(+p.v)).sort((a, b) => a.d.localeCompare(b.d));
+  // one point per day: the last number recorded that day (a typo corrected the same day must not show as a spike)
+  pts = Object.values(Object.fromEntries(pts.filter((p) => p.d && Number.isFinite(+p.v)).map((p) => [p.d, p]))).sort((a, b) => a.d.localeCompare(b.d));
   if (!pts.length) return '';
   const W = 340, L = 40, R = 46, T = 14, B = 22, iw = W - L - R, ih = h - T - B;
   const t = (d) => new Date(d + 'T12:00:00').getTime();
@@ -159,7 +160,7 @@ function lineChart(pts, { target = null, unit = '', h = 150 } = {}) {
     return esc(`${dShort(p.d)} · ${num(+p.v)}${u}${ch}${p.note ? ` — ${p.note}` : ''}`); };
   return `<div class="pf-chart"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${esc(`${pts.length} record${pts.length > 1 ? 's' : ''}, latest ${num(+last.v)}${u} on ${dShort(last.d)}`)}">
     ${ticks.map((v) => `<line x1="${L}" x2="${L + iw}" y1="${ys(v).toFixed(1)}" y2="${ys(v).toFixed(1)}" stroke="#EAECF0" stroke-width="1"/><text x="${L - 6}" y="${(ys(v) + 3.5).toFixed(1)}" text-anchor="end" class="pf-ax">${short(v)}</text>`).join('')}
-    ${showT ? `<line x1="${L}" x2="${L + iw}" y1="${ys(target).toFixed(1)}" y2="${ys(target).toFixed(1)}" stroke="#98A2B3" stroke-width="1.2" stroke-dasharray="4 4"/><text x="${L + iw + 4}" y="${(ys(target) + 3.5).toFixed(1)}" class="pf-ax">Target</text>` : ''}
+    ${showT ? `<line x1="${L}" x2="${L + iw}" y1="${ys(target).toFixed(1)}" y2="${ys(target).toFixed(1)}" stroke="#98A2B3" stroke-width="1.2" stroke-dasharray="4 4"/><text x="${L + 4}" y="${(ys(target) - 4).toFixed(1)}" class="pf-ax">Target ${short(target)}</text>` : ''}
     ${area ? `<path d="${area}" fill="rgba(184,134,31,.10)"/>` : ''}<path d="${path}" fill="none" stroke="#0B2A5C" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
     ${pts.map((p, i) => `<circle cx="${xs(p.d).toFixed(1)}" cy="${ys(+p.v).toFixed(1)}" r="4" fill="#0B2A5C" stroke="#fff" stroke-width="2"/>`).join('')}
     <text x="${Math.min(xs(last.d) + 7, W - 2).toFixed(1)}" y="${(ys(+last.v) + 4).toFixed(1)}" class="pf-lv" ${xs(last.d) + 7 > L + iw + 4 ? '' : ''}>${short(+last.v)}</text>
@@ -272,10 +273,11 @@ export async function render(el) {
       <div class="pf-facts">${facts}</div>
       ${goalChart(g, ups)}
       ${g.description ? `<div style="font-size:12.5px;color:#475467;white-space:pre-wrap">${esc(g.description)}</div>` : ''}
-      <div class="pf-gf"><button class="btn btn-sm dc-btn" data-dc title="Comments & questions">${icon('chat')}</button>${manual ? '' : `<span class="pf-auto">${icon('sparkle')} Counts itself · ${esc(SRC_SHORT[g.source])}</span>`}<div class="grow" style="flex:1"></div>
-        ${manual && (mine || boss) && g.status !== 'cancelled' ? `<button class="btn btn-sm btn-gold" data-up>${icon('trend')} Update progress</button>` : ''}
-        ${manual ? `<button class="btn btn-sm" data-hist>${icon('history')} History${ups.length ? ` (${ups.length})` : ''}</button>` : ''}
-        ${canEdit ? `<button class="btn btn-sm" data-edit>${icon('edit')}</button><button class="btn btn-sm btn-danger" data-del title="Delete">${icon('trash')}</button>` : ''}</div>
+      <div class="pf-gf"><span class="pf-gfl"><button class="btn btn-sm dc-btn" data-dc title="Comments & questions">${icon('chat')}</button>
+        ${canEdit ? `<button class="btn btn-sm" data-edit title="Edit">${icon('edit')}</button><button class="btn btn-sm btn-danger" data-del title="Delete">${icon('trash')}</button>` : ''}</span>
+        ${manual ? '' : `<span class="pf-auto">${icon('sparkle')} Counts itself · ${esc(SRC_SHORT[g.source])}</span>`}
+        <span class="pf-gfr">${manual && (mine || boss) && g.status !== 'cancelled' ? `<button class="btn btn-sm btn-gold" data-up>${icon('trend')} Update progress</button>` : ''}
+        ${manual ? `<button class="btn btn-sm" data-hist title="Every number recorded">${icon('history')} History${ups.length ? ` (${ups.length})` : ''}</button>` : ''}</span></div>
     </div></div>`;
   }
 
