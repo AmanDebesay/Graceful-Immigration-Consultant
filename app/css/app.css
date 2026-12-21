@@ -2046,3 +2046,26 @@ html[data-theme="dark"] body{background:#050E1F}
 .pro .ct-tbl .ct-foot{border-top:1px solid #CFD8E6;background:#F4F7FB!important;font-size:12.5px;color:#475467}
 .pro .ct-tbl.compact td{padding:6px 12px}.pro .ct-tbl.compact td.ct-rn{padding:6px 4px}
 .pro .ct-tbl>.table-wrap{max-height:calc(100vh - 230px);min-height:240px;overflow:auto}
+
+/* ── Pop-up menus placed by placeMenu(): always solid and on top ── */
+.fl-menu{z-index:1200!important;background:#fff!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;opacity:1!important;filter:none!important;
+  border:1px solid #D5DCE8!important;border-radius:12px!important;box-shadow:0 18px 44px rgba(16,24,40,.22),0 2px 6px rgba(16,24,40,.08)!important;min-width:210px;padding:6px!important;overflow:auto;
+  display:flex;flex-direction:column;animation:flIn .12s ease-out}
+.fl-menu a,.fl-menu button{display:flex!important;width:100%;gap:10px;align-items:center;padding:9px 11px;border-radius:8px;background:none;border:0;cursor:pointer;color:#1C2333!important;font:inherit;font-size:14px;text-align:left;text-decoration:none;white-space:nowrap}
+.fl-menu a:hover,.fl-menu button:hover{background:#EEF3FA!important;color:#0B2A5C!important}
+.fl-menu svg{width:16px;height:16px;flex:none;color:#5B6B85}
+.fl-menu small{display:block;padding:8px 11px 4px;margin-top:4px;border-top:1px solid #EEF1F5;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#98A2B3}
+@keyframes flIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+html[data-theme="dark"] .fl-menu{filter:invert(.9) hue-rotate(180deg)!important}
+/* Read Passport window */
+.pp-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:20px;margin-bottom:12px}
+.pp-drop{display:flex!important;align-items:center;justify-content:center;min-height:210px;border:2px dashed #C3CDDD;border-radius:14px;background:#F7F9FC;cursor:pointer;text-align:center;padding:12px;overflow:hidden}
+.pp-drop:hover{border-color:#D6A23A;background:#FFFBF2}.pp-drop input{position:absolute;width:1px;height:1px;opacity:0}
+.pp-drop span{display:flex;flex-direction:column;align-items:center;gap:6px;color:#0B2A5C;font-weight:400}.pp-drop span>svg{width:34px;height:34px;color:#D6A23A}
+.pp-drop small{color:#667085;font-size:12.5px;max-width:300px;line-height:1.45}.pp-drop img{max-width:100%;max-height:260px;border-radius:8px}
+.pp-mrz{font-family:"OCR B","Courier New",ui-monospace,monospace!important;font-size:13px!important;letter-spacing:.04em;white-space:pre;overflow-x:auto;line-height:1.7}
+.pp-stat{margin-top:8px;display:flex;gap:8px;align-items:flex-start;font-size:13px;color:#344054;background:#EEF3FA;border-radius:10px;padding:8px 12px}
+.pp-stat svg,.pp-ok svg{width:16px;height:16px;flex:none;margin-top:2px}.pp-stat.ok{background:#ECFDF3;color:#067647}.pp-stat.warn{background:#FFFAEB;color:#93370D}
+.pp-ok{display:flex;gap:8px;align-items:flex-start;font-size:13px;border-radius:10px;padding:9px 12px;margin-top:8px}.pp-ok.y{background:#ECFDF3;color:#067647}.pp-ok.n{background:#FEF3F2;color:#B42318}
+.pp-t{font-size:13.5px}.pp-t td,.pp-t th{padding:8px 10px}
+@media (max-width:760px){.pp-grid{grid-template-columns:1fr}}

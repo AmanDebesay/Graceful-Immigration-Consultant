@@ -41,7 +41,7 @@ async function sendQuestionnaire(c, again) {
   modal({ title: 'Send a questionnaire', wide: true,
     body: `<p class="dk-muted" style="margin-top:0">The client gets a private link by email (30 days, no account needed). They can save and come back. You review the answers before anything goes into the file.</p>
       <div class="field"><label>Sections to ask</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 14px">${SECTIONS.map((s) => `<label class="check" style="margin:0"><input type="checkbox" name="qs" value="${s.key}" ${missing(s) ? 'checked' : ''}><span>${esc(s.title)}</span></label>`).join('')}</div>
-        <small class="dk-muted">Ticked: what the file is still missing.${pf.passport_number ? '' : ' Tip: the Passport section can also be filled from a passport photo on the client file.'}</small></div>
+        <small class="dk-muted">Ticked: what the file is still missing.${pf.passport_number ? '' : ' Tip: the passport details can also be read from a photo with Read passport (Applicant information).'}</small></div>
       <div class="field"><label for="qTo">Client email</label><input class="input" id="qTo" type="email" value="${esc(c.email || '')}" placeholder="name@example.com"></div>
       <label class="check"><input type="checkbox" id="qSend" checked><span>Email the link to the client now</span></label>
       <small class="dk-muted">Sending a new link turns off any earlier unfinished one for this client. Questions are in English for now.</small>`,

@@ -81,6 +81,9 @@ export async function knownPanel(body, c, opts = {}) {
     </div>`;
 
   const $ = (s) => body.querySelector(s);
+  // Read passport: fills the applicant's passport details from a photo of the passport page (read on this computer)
+  if (edit) { const eb = $('#knApp [data-ed]'); eb?.insertAdjacentHTML('beforebegin', `<button class="btn btn-sm btn-ghost" id="knPass" style="margin-left:auto;margin-right:4px">${icon('idcard')} Read passport</button>`);
+    $('#knPass')?.addEventListener('click', () => import('../passport.js').then((x) => x.readPassport(c, again)).catch(fail)); }
   import('../questionnaires.js').then(async ({ questionnaireBox }) => {
     const qb = await questionnaireBox(c, again); if (!body.isConnected) return;
     $('#knQstB').innerHTML = qb.html; qb.wire($('#knQst'));

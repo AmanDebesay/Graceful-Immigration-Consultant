@@ -1,5 +1,5 @@
 // Pathway assessments: the RCIC's route assessment (Pathway map tool) for each client, saved to the client file.
-import { db, state, can, esc, icon, fmtDate, timeAgo, staffName, modal, fail, rpc, toast, kpis, pctChange, pager as pagerOf } from '../core.js';
+import { db, state, can, esc, icon, placeMenu, fmtDate, timeAgo, staffName, modal, fail, rpc, toast, kpis, pctChange, pager as pagerOf } from '../core.js';
 import { contactsList, contactOptions, clearFinCache } from '../fin.js';
 
 export const PA_BADGE = (s) => s === 'final' ? '<span class="badge b-GREEN">Final</span>' : '<span class="badge b-gold">Draft</span>';
@@ -248,7 +248,7 @@ export async function render(el) {
     const m = document.createElement('div'); m.className = 'pa-menu';
     m.innerHTML = `<a href="#/pathways/${p.id}">${icon('route')} Open assessment</a>${p.contact_id ? `<a href="#/contacts/${p.contact_id}">${icon('user')} Open client file</a>` : ''}${p.contacts?.email ? `<a href="mailto:${esc(p.contacts.email)}">${icon('mail')} Email the client</a>` : ''}
       ${canDeletePathway(p) ? `<button data-del>${icon('trash')} Delete</button>` : ''}`;
-    btn.parentElement.appendChild(m);
+    placeMenu(m, btn);
     m.onclick = async (e) => { e.stopPropagation(); const d = e.target.closest('[data-del]'); m.remove(); if (d && await deletePathway({ id: p.id, number: p.number, status: p.status, client: p.contacts?.full_name })) render(el); else if (e.target.closest('a')) location.hash = e.target.closest('a').getAttribute('href'); };
     setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }));
   }

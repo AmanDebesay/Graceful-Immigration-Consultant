@@ -181,6 +181,24 @@ export function toast(msg, isErr = false) {
 }
 export const fail = (e) => { console.error(e); toast(e?.message || String(e), true); };
 
+// ── Pop-up menus (⋯ and similar) ──
+/** Shows a menu on top of the whole page next to its button: solid white, never under other cards, turned upward near the
+ *  bottom of the screen and scrollable if long. Closes when the page scrolls or the window is resized. */
+export function placeMenu(m, btn, { align = 'right' } = {}) {
+  m.classList.add('fl-menu'); m.style.cssText = 'position:fixed;left:0;top:0;right:auto;bottom:auto;visibility:hidden';
+  document.body.appendChild(m);
+  const r = btn.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
+  m.style.maxHeight = `${Math.max(160, vh - 16)}px`;
+  const mw = m.offsetWidth, mh = Math.min(m.offsetHeight, vh - 16);
+  const left = Math.max(8, Math.min(align === 'left' ? r.left : r.right - mw, vw - mw - 8));
+  let top = r.bottom + 6;
+  if (top + mh > vh - 8) top = r.top - mh - 6 >= 8 ? r.top - mh - 6 : Math.max(8, vh - mh - 8);
+  Object.assign(m.style, { left: `${left}px`, top: `${top}px`, visibility: 'visible' });
+  const close = (e) => { if (e?.type === 'scroll' && m.contains(e.target)) return; m.remove(); removeEventListener('scroll', close, true); removeEventListener('resize', close); };
+  addEventListener('scroll', close, true); addEventListener('resize', close);
+  return m;
+}
+
 // ── Modal ──
 // Every window gets the navy header: an icon tile (chosen from the title unless given), the title and an optional line under it.
 const TITLE_ICONS = [[/email|mail|message|reply|forward/i, 'mail'], [/delete|remove|discard/i, 'trash'], [/case/i, 'folder'], [/invoice|receipt|payment|refund|pay\b|money|expense|deposit|trust/i, 'coins'],

@@ -1,4 +1,4 @@
-import { db, state, can, esc, icon, STAGES, stageBadge, staffName, staffOptions, timeAgo, modal, toast, clientAvatar, confirmBox, fmtDate } from '../core.js';
+import { db, state, can, esc, icon, placeMenu, STAGES, stageBadge, staffName, staffOptions, timeAgo, modal, toast, clientAvatar, confirmBox, fmtDate } from '../core.js';
 import { clearFinCache, downloadCsv } from '../fin.js';
 import { PLANS } from '../journey.js';
 
@@ -193,8 +193,7 @@ export async function render(el) {
       e.stopPropagation(); document.querySelector('.dropdown')?.remove();
       const c = rows.find((x) => x.id === b.dataset.more), d = document.createElement('div'); d.className = 'dropdown';
       d.innerHTML = `<button data-a="open">${icon('user')} Open client</button>${c.email ? `<button data-a="mail">${icon('mail')} Email</button>` : ''}${c.phone ? `<button data-a="call">${icon('phone')} Call</button>` : ''}`;
-      const r = b.getBoundingClientRect(); Object.assign(d.style, { position: 'fixed', top: `${r.bottom + 6}px`, left: `${Math.max(8, r.right - 190)}px`, right: 'auto', zIndex: 50 });
-      document.body.appendChild(d);
+      placeMenu(d, b);
       d.onclick = (ev) => { const a = ev.target.closest('[data-a]')?.dataset.a; d.remove();
         if (a === 'open') location.hash = `#/contacts/${c.id}`; if (a === 'mail') import('../crm.js').then((x) => x.composeEmail({ contact: c })); if (a === 'call') location.href = `tel:${c.phone}`; };
       setTimeout(() => document.addEventListener('click', () => d.remove(), { once: true }));

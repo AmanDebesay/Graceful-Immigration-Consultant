@@ -1,6 +1,6 @@
 // Lead pipeline: every person from first contact to retained client, as cards in columns by stage. Drag a card to move it.
 // Figures at the top (leads, consultations, prospects, converted, conversion rate), filters, export, and the closed columns on request.
-import { db, can, esc, icon, STAGES, staffName, timeAgo, toast, fail, clientAvatar, fmtDate, kpis, pctChange } from '../core.js';
+import { db, can, esc, icon, placeMenu, STAGES, staffName, timeAgo, toast, fail, clientAvatar, fmtDate, kpis, pctChange } from '../core.js';
 import { program } from './contacts.js';
 
 // stage key, title, note, icon, colour
@@ -144,7 +144,7 @@ export async function render(el) {
     const c = all.find((x) => x.id === btn.dataset.more), m = document.createElement('div'); m.className = 'lp-menu';
     m.innerHTML = `<a href="#/contacts/${c.id}">${icon('user')} Open client file</a>${c.email ? `<a href="mailto:${esc(c.email)}">${icon('mail')} Email</a>` : ''}${c.phone ? `<a href="tel:${esc(c.phone)}">${icon('phone')} Call</a>` : ''}
       ${editable ? `<small>Move to</small>${COLS.concat(CLOSED).filter(([k]) => k !== c.stage).map(([k, l]) => `<button data-mv="${k}">${icon('arrowr')} ${l}</button>`).join('')}` : ''}`;
-    btn.parentElement.appendChild(m);
+    placeMenu(m, btn);
     m.onclick = (e) => { e.stopPropagation(); const b = e.target.closest('[data-mv]'); if (b) { m.remove(); move(c, b.dataset.mv); } else if (e.target.closest('a')) m.remove(); };
     setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }));
   }

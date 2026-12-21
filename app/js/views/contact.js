@@ -1,5 +1,5 @@
 import { db, state, can, canDraftAgreements, esc, icon, STAGES, stageOptions, triageBadge, priorityBadge, staffName, staffOptions, fmtDate, fmtDateTime, timeAgo,
-  modal, confirmBox, toast, fail, today, SERVICE_LABEL, initials, rpc, callFn, clientAvatar } from '../core.js';
+  modal, confirmBox, toast, fail, today, SERVICE_LABEL, initials, rpc, callFn, clientAvatar, placeMenu } from '../core.js';
 import { money, invoiceBadge, markHeld, newInvoice, receivePayment, trustTxn } from '../fin.js';
 import { logActivity, editDeal, editCase, dealBadge, caseBadge, ACT_LABEL, ACT_ICON, composeEmail } from '../crm.js';
 
@@ -105,11 +105,11 @@ export async function render(el, [id], { setTitle }) {
   el.querySelector('#moreNew').onclick = (e) => {
     e.stopPropagation();
     const old = document.querySelector('.dropdown'); if (old) return old.remove();
-    const d = document.createElement('div'); d.className = 'dropdown'; d.style.left = '0'; d.style.right = 'auto';
+    const d = document.createElement('div'); d.className = 'dropdown';
     const items = [[can('crm.edit'), 'deal', 'trend', 'Deal'], [can('crm.edit'), 'case', 'briefcase', 'Case'], [canDraftAgreements(), 'agr', 'file', 'Agreement'], [can('finance.manage'), 'inv', 'file', 'Invoice'],
       [can('finance.manage'), 'pay', 'check', 'Payment received'], [can('finance.manage'), 'trust', 'lock', 'Retainer into trust'], [can('finance.manage'), 'quote', 'dollar', 'Quote'], [can('crm.edit'), 'corr', 'mail', 'IRCC letter / correspondence'], [can('crm.edit'), 'dl', 'clock', 'Deadline'], [can('esign.send'), 'esign', 'pen', 'Send a PDF for signature'], [true, 'task', 'checksq', 'Task']].filter((x) => x[0]);
     d.innerHTML = items.map(([, k, ic, l]) => `<button data-n="${k}">${icon(ic)} ${l}</button>`).join('');
-    e.currentTarget.parentElement.appendChild(d);
+    placeMenu(d, e.currentTarget, { align: 'left' });
     d.onclick = (ev) => {
       const k = ev.target.closest('[data-n]')?.dataset.n; d.remove();
       ({ agr: async () => (await import('./agreements.js')).newAgreement({ contactId: id }), deal: () => editDeal({}, { contactId: id }), case: () => editCase({}, { contactId: id }), inv: () => newInvoice(id), pay: () => receivePayment(id),

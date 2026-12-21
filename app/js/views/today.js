@@ -2,7 +2,7 @@
 // your tasks, agreements waiting, earned fees to move from trust, client updates ready to send (owner), new IRCC emails (owner)
 // and money checks (finance): client account short, e-Transfers waiting for a receipt, card money at Stripe and where its
 // payout goes, and bank accounts to reconcile for last month.
-import { db, state, can, esc, icon, fmtDate, timeAgo, toast, fail, callFn, modal, rpc } from '../core.js';
+import { db, state, can, esc, icon, placeMenu, fmtDate, timeAgo, toast, fail, callFn, modal, rpc } from '../core.js';
 
 const CSS = `<style>
 .td-head{color:#fff;margin-bottom:16px}.td-kick{display:inline-flex;gap:6px;align-items:center;color:#F2C462;font-weight:800;letter-spacing:.1em;font-size:12px;text-transform:uppercase}.td-kick svg{width:16px;height:16px}
@@ -103,9 +103,9 @@ export async function render(el) {
   const snooze = (b) => {
     document.querySelector('.td-later')?.remove();
     const id = b.dataset.later.split(':')[1];
-    const menu = document.createElement('div'); menu.className = 'dropdown td-later'; menu.style.cssText = 'position:absolute;right:0;top:100%;z-index:30';
+    const menu = document.createElement('div'); menu.className = 'dropdown td-later';
     menu.innerHTML = [[1, 'Tomorrow'], [3, 'In 3 days'], [7, 'Next week']].map(([n, l]) => `<button data-n="${n}">${l}</button>`).join('');
-    b.parentElement.style.position = 'relative'; b.parentElement.appendChild(menu);
+    placeMenu(menu, b);
     const off = (ev) => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('mousedown', off); } };
     setTimeout(() => document.addEventListener('mousedown', off));
     menu.onclick = async (ev) => {
