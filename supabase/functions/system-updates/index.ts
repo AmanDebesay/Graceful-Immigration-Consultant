@@ -43,24 +43,41 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { /* empty */ }
   if (body.action !== "draft") return json(req, { error: "Unknown action" }, 400);
 
-  // Already a draft waiting? Return it instead of writing another.
+  // The change notes since a date, newest first, stopping at a known commit (up to 500, a page of 100 at a time)
+  async function commitsSince(since: string, stopSha?: string | null) {
+    const out: { sha: string; date: string; note: string }[] = [];
+    for (let page = 1; page <= 5; page++) {
+      const r = await fetch(`https://api.github.com/repos/${REPO}/commits?since=${encodeURIComponent(since)}&per_page=100&page=${page}`, { headers: { "User-Agent": "Practice Hub", Accept: "application/vnd.github+json" } });
+      if (!r.ok) throw new Error("The change history could not be read right now. Try again later.");
+      const list = (await r.json()) as any[];
+      for (const c of list) {
+        if (stopSha && c.sha === stopSha) return out;
+        const note = String(c.commit?.message ?? "").split("\n\nCo-Authored-By")[0].replace(/\n+Co-Authored-By:.*$/s, "").trim();
+        if (note && !/^Merge /.test(note)) out.push({ sha: c.sha, date: c.commit?.author?.date ?? "", note: note.slice(0, 2000) });
+      }
+      if (list.length < 100) break;
+    }
+    return out;
+  }
+
+  // Already a draft waiting? Return it instead of writing another, with how many changes came after it was written.
   const { data: open } = await admin.from("system_updates").select("*").eq("status", "draft").order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (open && !body.force) return json(req, { draft: open });
+  if (open && !body.force) {
+    let newer = 0;
+    try { newer = (await commitsSince(open.created_at, open.to_sha)).length; } catch { /* the count is a hint only */ }
+    return json(req, { draft: open, newer });
+  }
   if (open) await admin.from("system_updates").delete().eq("id", open.id);   // "write it again": replace the waiting draft
 
   // What changed since the last update that was sent (or skipped)
   const { data: last } = await admin.from("system_updates").select("to_sha, created_at").neq("status", "draft").order("created_at", { ascending: false }).limit(1).maybeSingle();
   const since = last?.created_at ?? new Date(Date.now() - 7 * 864e5).toISOString();
-  const r = await fetch(`https://api.github.com/repos/${REPO}/commits?since=${encodeURIComponent(since)}&per_page=100`, { headers: { "User-Agent": "Practice Hub", Accept: "application/vnd.github+json" } });
-  if (!r.ok) return json(req, { error: "The change history could not be read right now. Try again later." }, 502);
-  const list = (await r.json()) as any[];
-  const changes: { sha: string; date: string; note: string }[] = [];
-  for (const c of list) {
-    if (c.sha === last?.to_sha) break;
-    const note = String(c.commit?.message ?? "").split("\n\nCo-Authored-By")[0].replace(/\n+Co-Authored-By:.*$/s, "").trim();
-    if (note && !/^Merge /.test(note)) changes.push({ sha: c.sha, date: c.commit?.author?.date ?? "", note: note.slice(0, 2000) });
-  }
+  let changes: { sha: string; date: string; note: string }[];
+  try { changes = await commitsSince(since, last?.to_sha); } catch (e) { return json(req, { error: (e as Error).message }, 502); }
   if (!changes.length) return json(req, { none: true });
+  // Keep the AI's reading to a sensible size when a lot has changed: newest first, each note shortened
+  let room = 90000;
+  const notes = changes.map((c) => `- (${c.date.slice(0, 10)}) ${c.note.slice(0, 900)}`).filter((t) => (room -= t.length + 2) > 0);
 
   if (!Deno.env.get("ANTHROPIC_API_KEY")) return json(req, { error: "The AI isn't set up yet." }, 503);
   const client = new Anthropic();
@@ -69,7 +86,7 @@ Deno.serve(async (req) => {
     msg = await client.beta.messages.create({
       model: MODEL, max_tokens: 6000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
       output_config: { effort: "medium", format: { type: "json_schema", schema } }, system: SYSTEM,
-      messages: [{ role: "user", content: `Change notes since the last update (newest first):\n\n${changes.map((c) => `- (${c.date.slice(0, 10)}) ${c.note}`).join("\n\n")}\n\nWrite the System update.` }],
+      messages: [{ role: "user", content: `Change notes since the last update (newest first${notes.length < changes.length ? `; the ${changes.length - notes.length} oldest are left out` : ""}):\n\n${notes.join("\n\n")}\n\nThere are many changes: pick the ones that matter most to the team (at most 8 sections) and group small ones under "Also new". Write the System update.` }],
     } as any);
   } catch (e) {
     console.error("Claude error", e);

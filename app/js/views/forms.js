@@ -3,18 +3,21 @@
 import { db, can, esc, icon, fmtDateTime, modal, toast, fail, rpc, callFn } from '../core.js';
 
 export const formName = (code) => code.replace(/^(IMM|CIT)(\d)/, '$1 $2');
+// Forms the hub fills from the client file (review page, then IRCC's official PDF is filled and saved to OneDrive)
+export const AUTO_FILL = new Set(['IMM5476', 'IMM5670', 'IMM5406', 'IMM5669']);
 const recent = (d) => d && Date.now() - new Date(d).getTime() < 45 * 864e5;
 
 export function formCard(f, compact = false) {
   return `<div class="fm-card${f.status === 'broken' ? ' fm-bad' : ''}">
-    <div class="fm-top"><span class="fm-code">${esc(formName(f.code))}</span>${f.edition ? `<span class="badge plain">Edition ${esc(f.edition)}</span>` : ''}${recent(f.changed_at) ? '<span class="badge b-RED">New version</span>' : ''}</div>
+    <div class="fm-top"><span class="fm-code">${esc(formName(f.code))}</span>${f.edition ? `<span class="badge plain">Edition ${esc(f.edition)}</span>` : ''}${recent(f.changed_at) ? '<span class="badge b-RED">New version</span>' : ''}${AUTO_FILL.has(f.code) ? `<span class="badge b-GREEN" title="Prepared from the client file; you review it, then IRCC's official form is filled">${icon('sparkle')} Fills itself</span>` : ''}</div>
     <b class="fm-title">${esc(f.title)}</b>
     ${!compact && f.notice ? `<div class="fm-note">${icon('alert')} ${esc(f.notice)}</div>` : ''}
     ${!compact && f.esign ? `<div class="fm-es">${icon('pen')} ${esc(f.esign)}</div>` : ''}
     ${f.status === 'broken' ? '<div class="fm-note">IRCC moved this page. Use the forms finder to locate it.</div>' : ''}
     <div class="fm-act">${f.pdf_url ? `<a class="btn btn-sm btn-primary" href="${esc(f.pdf_url)}" target="_blank" rel="noopener">${icon('file')} Current PDF</a>` : ''}
       <a class="btn btn-sm" href="${esc(f.page_url)}" target="_blank" rel="noopener">${icon('external')} Instructions</a>
-      ${f.pdf_url && can('documents.upload') ? `<button class="btn btn-sm btn-gold" data-saveform="${esc(f.code)}">${icon('folder')} Save to client file</button>` : ''}</div>
+      ${AUTO_FILL.has(f.code) && can('documents.upload') ? `<button class="btn btn-sm btn-gold" data-fillform="${esc(f.code)}">${icon('sparkle')} Fill from client file</button>` : ''}
+      ${f.pdf_url && can('documents.upload') ? `<button class="btn btn-sm${AUTO_FILL.has(f.code) ? '' : ' btn-gold'}" data-saveform="${esc(f.code)}">${icon('folder')} Save blank to client file</button>` : ''}</div>
     ${!compact ? `<small class="fm-meta">${f.page_updated ? `IRCC: updated ${esc(f.page_updated)} · ` : ''}${f.checked_at ? `checked ${fmtDateTime(f.checked_at)}` : 'not checked yet'}</small>` : ''}</div>`;
 }
 
@@ -27,6 +30,18 @@ export async function saveForm(code, contactId) {
 }
 /** Wire the Save buttons in a container. With a contactId the form goes straight to that client; otherwise pick a client first. */
 export function wireSave(box, contactId = null) {
+  // Fill from the client file: straight to the review page for this client, or choose the client first
+  box.querySelectorAll('[data-fillform]').forEach((b) => (b.onclick = async () => {
+    const code = b.dataset.fillform, start = async (cid) => (await import('./ircc-fill.js')).startForm(cid, null, code);
+    if (contactId) return start(contactId);
+    const { data: people } = await db.from('contacts').select('id, full_name').order('full_name').limit(2000);
+    modal({
+      title: `Fill ${formName(code)} for a client`, icon: 'file',
+      body: `<div class="field"><label>Client</label><select class="input" id="fc"><option value="">Choose…</option>${(people || []).map((c) => `<option value="${c.id}">${esc(c.full_name)}</option>`).join('')}</select></div>
+        <small class="dk-muted">The answers are prepared from the client's file and questionnaire. You check and edit them before IRCC's official form is filled and saved in their OneDrive.</small>`,
+      actions: [{ label: 'Cancel' }, { label: 'Prepare form', cls: 'btn-gold', onClick: async (m) => { const cid = m.querySelector('#fc').value; if (!cid) throw new Error('Choose a client.'); await start(cid); } }],
+    });
+  }));
   box.querySelectorAll('[data-saveform]').forEach((b) => (b.onclick = async () => {
     const code = b.dataset.saveform;
     if (contactId) { b.disabled = true; try { await saveForm(code, contactId); } catch (e) { fail(e); } b.disabled = false; return; }

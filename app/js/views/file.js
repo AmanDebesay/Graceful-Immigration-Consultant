@@ -307,12 +307,12 @@ export async function formsPanel(body, c) {
       <h4 style="color:var(--navy);margin:16px 0 6px">Addresses — last 10 years, no gaps</h4>${rowsEd('addresses', ADR)}
       ${ed ? '<div style="margin-top:12px"><button class="btn btn-primary" id="hsave">Save and re-check</button></div>' : ''}</div></div>
     <div class="card" style="margin-top:16px"><div class="card-h"><h3>${icon('note')} Current IRCC forms</h3><a class="btn btn-sm" href="#/forms">All IRCC forms ${icon('arrowr')}</a></div><div class="card-b"><div class="fm-grid" id="curForms"><small class="dk-muted">Loading…</small></div></div></div>
-    <div class="card" style="margin-top:16px"><div class="card-h"><h3>${icon('file')} Form data sheet</h3><small class="dk-muted">Copy each answer into the IRCC form. IRCC’s PDF forms can’t be filled from a website.</small></div><div class="card-b">
+    <div class="card" style="margin-top:16px"><div class="card-h"><h3>${icon('file')} Form data sheet</h3><small class="dk-muted">For forms the hub doesn’t fill yet: copy each answer into the IRCC form. IMM 5476, 5406, 5669 and 5670 fill themselves with the buttons above.</small></div><div class="card-b">
       ${sheet.map((sec) => `<h4 style="color:var(--navy);margin:14px 0 4px">${esc(sec.title)}</h4><p class="dk-muted" style="font-size:12.5px;margin:0 0 6px">${esc(sec.note)}</p>
         <table class="t"><tbody>${sec.rows.map(([k, v, n]) => `<tr><th style="width:42%;font-weight:600">${esc(k)}</th><td>${v ? esc(v) : '<span style="color:var(--red)">missing</span>'}${n ? `<br><small class="dk-muted">${esc(n)}</small>` : ''}</td>
           <td style="width:44px">${v ? `<button class="btn btn-ghost btn-sm" data-copy="${esc(v)}" title="Copy">⧉</button>` : ''}</td></tr>`).join('')}</tbody></table>`).join('')}</div></div>`;
 
-  Promise.all([import('./forms.js'), db.from('ircc_forms').select('*').in('code', ['IMM5476', 'IMM5744', 'IMM0008', 'IMM5669']).order('sort')]).then(([F, { data: fl }]) => {
+  Promise.all([import('./forms.js'), db.from('ircc_forms').select('*').in('code', ['IMM5476', 'IMM5406', 'IMM5669', 'IMM5744', 'IMM0008']).order('sort')]).then(([F, { data: fl }]) => {
     const box = body.querySelector('#curForms'); if (!box) return;
     box.innerHTML = (fl || []).map((x) => F.formCard(x, true)).join('') || '<small class="dk-muted">Forms library not loaded yet.</small>';
     F.wireSave(box, c.id);

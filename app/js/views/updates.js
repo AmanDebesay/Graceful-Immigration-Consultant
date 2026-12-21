@@ -16,6 +16,7 @@ export async function render(el, [openId] = []) {
       <p>New features and how to use them${owner ? '. Drafts are written for you automatically; nothing goes to the team until you approve it.' : '.'}</p></div>
     ${owner ? (d ? `<div class="card su-draft"><div class="card-b">
         <div class="su-dh"><span class="badge b-gold">Draft · waiting for your approval</span><small class="dk-muted">Written ${timeAgo(d.created_at)} from ${(d.changes || []).length} change${(d.changes || []).length === 1 ? '' : 's'}</small></div>
+        <div class="alert warn" id="newer" style="display:none;margin:8px 0"></div>
         <div class="su-grid"><div>
           <div class="field"><label>Title</label><input class="input" id="t" value="${esc(d.title)}" maxlength="200"></div>
           <div class="field"><label>Message <small class="dk-muted">## for headings, - for bullets, **bold**</small></label><textarea class="input" id="b" rows="16">${esc(d.body)}</textarea></div>
@@ -36,6 +37,12 @@ export async function render(el, [openId] = []) {
     catch (err) { fail(err); b.disabled = false; b.innerHTML = `${icon('sparkle')} Check for changes now`; }
   });
   if (!d) return;
+  // Changes made after this draft was written: offer to write it again so they are included
+  callFn('system-updates', { action: 'draft' }).then((r) => {
+    if (!r?.newer || !$('#newer')) return;
+    $('#newer').style.display = '';
+    $('#newer').innerHTML = `${icon('info')} <b>${r.newer} newer change${r.newer === 1 ? '' : 's'}</b> since this draft was written. Click <b>Write it again</b> to include ${r.newer === 1 ? 'it' : 'them'} (your edits to this draft are replaced).`;
+  }).catch(() => {});
   const aud = () => ($('#all').checked ? [] : [...el.querySelectorAll('[data-r]:checked')].map((x) => x.dataset.r));
   const preview = () => { $('#pv').innerHTML = `<div class="su-meta"><span>${icon('sparkle')} Today</span></div><h3>${esc($('#t').value)}</h3><div class="su-body">${md($('#b').value)}</div>`; };
   el.addEventListener('input', preview); preview();
