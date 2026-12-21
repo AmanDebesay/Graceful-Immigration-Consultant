@@ -185,6 +185,9 @@ export const EMAIL_TEMPLATES = [
 ];
 
 let commsStatus = null;
+const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const addrs = (v) => String(v || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+const badMsg = (bad) => bad.map((x) => /@(gmail|hotmail|outlook|yahoo|live|icloud)$/.test(x) ? `"${x}" is missing the ending (did you mean ${x}.com?)` : `"${x}" is not a complete email address`).join('; ');
 // html(text): builds a formatted message from the text typed in the box (e.g. a receipt). files: attachments already prepared
 // ({ name, contentType, contentBytes } base64), sent along with any the user adds.
 export async function composeEmail({ contact = null, to = '', subject = '', body = '', onSent = null, html = null, files: preset = [] } = {}) {
@@ -197,7 +200,8 @@ export async function composeEmail({ contact = null, to = '', subject = '', body
       <div class="row-2"><div class="field"><label>From</label><select class="input" id="fr">
           <option value="me">${esc(state.profile.email)} (me)</option>${(st.mailboxes || []).filter((m) => m !== state.profile.email.toLowerCase()).map((m) => `<option value="shared">${esc(m)} (shared)</option>`).join('')}</select></div>
         <div class="field"><label>Template</label><select class="input" id="tp">${EMAIL_TEMPLATES.map(([, l], i) => `<option value="${i}">${esc(i === 0 && body ? 'Message already prepared — keep it' : l)}</option>`).join('')}</select></div></div>
-      <div class="row-2"><div class="field"><label>To</label><input class="input" id="to" value="${esc(to || contact?.email || '')}"></div>
+      <div class="row-2"><div class="field"><label>To <small class="dk-muted">(one or more, separated by commas)</small></label><input class="input" id="to" value="${esc(to || contact?.email || '')}" placeholder="name@example.com, other@example.com">
+          <div id="toSug" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div><small id="toErr" style="display:none;color:#B42318;font-weight:600;margin-top:4px"></small></div>
         <div class="field"><label>Cc (optional)</label><input class="input" id="cc" placeholder="Separate addresses with commas"></div></div>
       <div class="row-2"><div class="field"><label>Bcc (optional)</label><input class="input" id="bcc"></div>
         <div class="field"><label>Attachments (up to about 3 MB in total)</label><input class="input" type="file" id="af" multiple>
@@ -207,6 +211,18 @@ export async function composeEmail({ contact = null, to = '', subject = '', body
       <div class="field"><label>Message</label><textarea class="input" id="bo" rows="12">${esc(body)}</textarea>
         <small class="dk-muted">${html ? 'Sent in the Graceful letter format with the details below your message. ' : ''}Your email signature (set in My profile) is added. The email is saved in Outlook Sent Items${contact ? ' and on this client\'s file' : ''}.</small></div>`,
     onOpen: (m) => {
+      // Quick add: the client's own email (and the original address) when it is not in To yet.
+      const toEl = m.querySelector('#to'), sug = m.querySelector('#toSug');
+      const sugs = [...new Set([contact?.email, to].map((x) => String(x || '').trim().toLowerCase()).filter(Boolean))];
+      const drawSug = () => {
+        const cur = addrs(toEl.value);
+        sug.innerHTML = sugs.filter((x) => !cur.includes(x)).map((x) => `<button type="button" class="btn btn-sm" data-add="${esc(x)}">${icon('plus')} ${esc(x)}${x === String(contact?.email || '').toLowerCase() ? ' (client)' : ''}</button>`).join('');
+        const bad = cur.filter((x) => !EMAIL_OK.test(x)), err = m.querySelector('#toErr');
+        err.style.display = bad.length ? 'block' : 'none';
+        err.textContent = bad.length ? badMsg(bad) : '';
+      };
+      sug.onclick = (e) => { const b = e.target.closest('[data-add]'); if (!b) return; toEl.value = [...addrs(toEl.value), b.dataset.add].join(', '); drawSug(); };
+      toEl.addEventListener('input', drawSug); drawSug();
       m.querySelectorAll('[data-unpre]').forEach((b) => (b.onclick = () => { preset[+b.dataset.unpre] = null; b.closest('[data-pre]').remove(); }));
       m.querySelector('#tp').onchange = (e) => {
         // A prepared message (e.g. a signing link) is only replaced after the user confirms.
@@ -218,6 +234,12 @@ export async function composeEmail({ contact = null, to = '', subject = '', body
     },
     actions: [{ label: 'Cancel' }, { label: 'Send email', cls: 'btn-gold', onClick: async (m) => {
       if (!st.email) throw new Error('Email is not connected to Microsoft 365 yet.');
+      for (const k of ['to', 'cc', 'bcc']) {
+        const all = addrs(m.querySelector(`#${k}`).value), bad = all.filter((x) => !EMAIL_OK.test(x));
+        if (k === 'to' && !all.length) throw new Error('Add at least one address in To.');
+        if (bad.length) { m.querySelector(`#${k}`).focus(); throw new Error(`${k === 'to' ? 'To' : k === 'cc' ? 'Cc' : 'Bcc'}: ${badMsg(bad)}`); }
+        if (all.length > 10) throw new Error(`${k.toUpperCase()}: up to 10 addresses.`);
+      }
       const text = m.querySelector('#bo').value;
       if (/\[[^\]]+\]/.test(text) && !confirm('The message still has [placeholders] in square brackets. Send anyway?')) return false;
       const files = [...m.querySelector('#af').files];

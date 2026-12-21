@@ -189,7 +189,9 @@ async function receipt(el, kind, id, { setTitle } = {}) {
   const fromName = r.received_from || payer?.name || c.full_name || '';
   const byPayer = payer && fromName === payer.name;              // the payer's address and email go on the receipt
   const fromClient = fromName === c.full_name;
-  const email = byPayer ? payer.email : fromClient ? c.email : (payer?.email || c.email || '');
+  // An email typed in Edit (details under Received from) wins, e.g. a corrected address.
+  const edMail = ed.from_lines != null ? (String(ed.from_lines).match(/[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}/) || [])[0] : null;
+  const email = edMail || (byPayer ? payer.email : fromClient ? c.email : (payer?.email || c.email || ''));
   const gst = apps.reduce((t, a) => t + (Number(a.invoices?.total) ? num(Number(a.amount) * Number(a.invoices.tax_total) / Number(a.invoices.total)) : 0), 0);
   const sg = prof?.email_sig || {};
   const autoLines = byPayer ? [payer.address, payer.email, payer.phone] : fromClient ? [[c.address, c.city, c.province, c.postal_code].filter(Boolean).join(', '), c.email] : [];
@@ -399,7 +401,7 @@ async function receipt(el, kind, id, { setTitle } = {}) {
     b.disabled = false;
     const first = String(fromName).split(' ')[0] || 'there';
     const body = `Hello ${first},\n\nThank you for your payment of ${money(r.amount)} received on ${fmtDate(model.date, { year: 'numeric', month: 'long', day: 'numeric' })}${model.client ? ` on behalf of ${model.client}` : ''}. Your official receipt is attached as a PDF, and the details are below.\n\nIf you have any questions, please reply to this email or call ${s.phone}.`;
-    (await import('../crm.js')).composeEmail({ contact: { ...c, email }, to: email || '', subject: `Official receipt ${model.number} · ${s.business_name}`, body,
+    (await import('../crm.js')).composeEmail({ contact: c, to: email || '', subject: `Official receipt ${model.number} · ${s.business_name}`, body,
       html: (text) => receiptEmailHtml(model, text), files: [{ name: fileName, contentType: 'application/pdf', contentBytes: pdf.base64 }],
       onSent: async () => { await rpc('update_receipt', { p_kind: kind, p_id: id, p_sent: true }).catch(() => {}); window.dispatchEvent(new Event('refresh-counts')); again(); } });
   });
@@ -481,7 +483,7 @@ async function combined(el, spec, { setTitle } = {}) {
     const b = ev.currentTarget; b.disabled = true; toast('Preparing the PDF receipt…');
     let pdf; try { pdf = await receiptPdf(html); } catch (e) { b.disabled = false; return fail(e); }
     b.disabled = false;
-    (await import('../crm.js')).composeEmail({ contact: { ...c, email }, to: email || '', subject: `Official receipt ${number} · ${s.business_name}`, body: text,
+    (await import('../crm.js')).composeEmail({ contact: c, to: email || '', subject: `Official receipt ${number} · ${s.business_name}`, body: text,
       html: (t) => receiptEmailHtml(model, t), files: [{ name: fileName, contentType: 'application/pdf', contentBytes: pdf.base64 }],
       onSent: async () => { await markSent(); combined(el, spec, { setTitle }); } });
   });
