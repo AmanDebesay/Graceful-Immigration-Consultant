@@ -97,6 +97,33 @@ async function scan(admin: any) {
     const u = digits(String(k.uci ?? "")); if (u.length >= 8) ucis.set(u, { contact_id: k.contact_id, case_id: k.id });
   }
   for (const c of (contacts ?? []) as any[]) { const u = digits(String(c.profile?.uci ?? "")); if (u.length >= 8 && !ucis.has(u)) ucis.set(u, { contact_id: c.id, case_id: null }); }
+  const named = ((contacts ?? []) as any[]).map((c) => ({ c, w: [...new Set(words(String(c.full_name ?? "")).split(" ").filter((x) => x.length >= 2))] })).filter((x) => x.w.length >= 2);
+
+  function match(all: string) {
+    // Exact numbers only
+    let hit: { contact_id: string; case_id: string | null; by: string; value: string } | null = null;
+    for (const f of all.match(FILE_NO) ?? []) { const c = (contacts ?? []).find((x: any) => x.file_no?.toUpperCase() === f.toUpperCase()); if (c) { hit = { contact_id: c.id, case_id: null, by: "file_no", value: c.file_no }; break; } }
+    if (!hit) for (const f of all.match(CASE_NO) ?? []) { const k = (cases ?? []).find((x: any) => x.case_number?.toUpperCase() === f.toUpperCase()); if (k) { hit = { contact_id: k.contact_id, case_id: k.id, by: "case_no", value: k.case_number }; break; } }
+    if (!hit) { const T = norm(all); for (const [a, v] of appNos) if (T.includes(a)) { hit = { ...v, by: "application_no", value: a }; break; } }
+    if (!hit) for (const tok of all.match(/\b\d[\d\s-]{6,14}\d\b/g) ?? []) { const v = ucis.get(digits(tok)); if (v) { hit = { ...v, by: "uci", value: digits(tok) }; break; } }
+    // Names alone only suggest: every part of the client's name (two or more) appears in the email, in any order
+    // (IRCC writes "Family, Given Middle")
+    const W = ` ${words(all)} `;
+    const candidates = hit ? [] : named.filter((x) => x.w.every((p) => W.includes(` ${p} `)))
+      .slice(0, 5).map(({ c }) => ({ id: c.id, full_name: c.full_name, file_no: c.file_no }));
+    return { hit, candidates };
+  }
+
+  // Emails still waiting for a client: a number added to a case since then files them; name suggestions are refreshed
+  const { data: waitingRows } = await admin.from("ircc_mail").select("*").eq("status", "needs_client").limit(500);
+  for (const w of (waitingRows ?? []) as any[]) {
+    const { hit, candidates } = match(`${w.subject ?? ""}\n${w.preview ?? ""}`);
+    if (hit) {
+      const { data: up } = await admin.from("ircc_mail").update({ contact_id: hit.contact_id, case_id: hit.case_id, matched_by: hit.by, matched_value: hit.value, candidates: [], status: "linked", linked_at: new Date().toISOString() })
+        .eq("id", w.id).eq("status", "needs_client").is("contact_id", null).select().maybeSingle();
+      if (up) { linked++; try { await fileIt(admin, up, null); } catch (e) { errors[w.mailbox] = `Saving to OneDrive: ${String((e as Error).message ?? e).slice(0, 160)}`; } }
+    } else if (JSON.stringify(candidates) !== JSON.stringify(w.candidates ?? [])) await admin.from("ircc_mail").update({ candidates }).eq("id", w.id);
+  }
 
   for (const box of boxes) {
     let list: any[] = [];
@@ -121,16 +148,7 @@ async function scan(admin: any) {
       if (!ircc && !tagged) continue;           // only IRCC emails and emails carrying our file number
       if (isCompanyEmail(from)) continue;        // our own emails (sent items, staff) are never filed
       read++;
-      // Exact numbers only
-      let hit: { contact_id: string; case_id: string | null; by: string; value: string } | null = null;
-      for (const f of all.match(FILE_NO) ?? []) { const c = (contacts ?? []).find((x: any) => x.file_no?.toUpperCase() === f.toUpperCase()); if (c) { hit = { contact_id: c.id, case_id: null, by: "file_no", value: c.file_no }; break; } }
-      if (!hit) for (const f of all.match(CASE_NO) ?? []) { const k = (cases ?? []).find((x: any) => x.case_number?.toUpperCase() === f.toUpperCase()); if (k) { hit = { contact_id: k.contact_id, case_id: k.id, by: "case_no", value: k.case_number }; break; } }
-      if (!hit) { const T = norm(all); for (const [a, v] of appNos) if (T.includes(a)) { hit = { ...v, by: "application_no", value: a }; break; } }
-      if (!hit) for (const tok of all.match(/\b\d[\d\s-]{6,14}\d\b/g) ?? []) { const v = ucis.get(digits(tok)); if (v) { hit = { ...v, by: "uci", value: digits(tok) }; break; } }
-      // Names alone only suggest (two or more words of the name, in the email)
-      const W = ` ${words(all)} `;
-      const candidates = hit ? [] : ((contacts ?? []) as any[]).filter((c) => { const n = words(String(c.full_name ?? "")); return n.split(" ").length >= 2 && W.includes(` ${n} `); })
-        .slice(0, 5).map((c) => ({ id: c.id, full_name: c.full_name, file_no: c.file_no }));
+      const { hit, candidates } = match(all);
       const row = {
         message_id: m.id, mailbox: box, received_at: m.receivedDateTime, sender: from.slice(0, 200), sender_name: String(m.from?.emailAddress?.name ?? "").slice(0, 200),
         subject: subject.slice(0, 300), preview: text.replace(/\s+/g, " ").slice(0, 400), kind: ircc ? "ircc" : "file_no",
