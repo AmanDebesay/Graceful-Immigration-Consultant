@@ -3,6 +3,8 @@
 // one XML stream, "datasets". We read the file's index, find and decrypt that stream, let the caller edit the XML, then
 // APPEND the new stream and a new index to the end of the file — exactly what Adobe Reader does when you save a filled
 // form — so IRCC's original bytes, its signature and the Validate/barcode scripts stay untouched.
+// Some forms (e.g. IMM 5669) ship with no "datasets" stream: then a new one is added and the form's list of XML parts
+// (/XFA in the AcroForm dictionary) is written again with it, which is also what Adobe does when it first saves them.
 // Plain JavaScript (no types) so it runs in the Supabase functions (Deno) and in a browser for testing.
 
 // ── bytes ⇄ text (one char per byte, so offsets match) ──
@@ -224,7 +226,61 @@ async function open(bytes) {
       return { b, s, idx, key, n, gen: st.gen, xml, edition, tr, encRef };
     }
   }
-  throw new Error('The form data (datasets) was not found in this PDF.');
+  // No datasets yet: only supported when /XFA is written inside an AcroForm dictionary that is its own object
+  const aRef = ref(root, 'AcroForm');
+  if (!aRef || xr) throw new Error('The form data (datasets) was not found in this PDF.');
+  const aEntry = idx.entries.get(aRef[0]);
+  return { b, s, idx, key, n: null, gen: 0, tr, encRef, edition: null, xml: '<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data/></xfa:datasets>',
+    acro: { n: aRef[0], gen: aEntry.t === 1 ? aEntry.gen : 0, text: acro, inStream: aEntry.t !== 1 } };
+}
+
+// Literal "( … )" string → its bytes
+function unescapeLit(t) {
+  const out = []; const E = { n: 10, r: 13, t: 9, b: 8, f: 12 };
+  for (let i = 0; i < t.length; i++) {
+    let c = t[i];
+    if (c !== '\\') { out.push(c.charCodeAt(0) & 255); continue; }
+    c = t[++i];
+    if (c in E) out.push(E[c]);
+    else if (/[0-7]/.test(c)) { let o = c; while (o.length < 3 && /[0-7]/.test(t[i + 1])) o += t[++i]; out.push(parseInt(o, 8) & 255); }
+    else if (c === '\r') { if (t[i + 1] === '\n') i++; }
+    else if (c !== '\n' && c != null) out.push(c.charCodeAt(0) & 255);
+  }
+  return new Uint8Array(out);
+}
+// Every string in an object's text, changed by fn(bytes) → bytes, and written back as <hex>
+async function mapStrings(t, fn) {
+  let out = '', i = 0;
+  while (i < t.length) {
+    if (t[i] === '(') { const e = skipString(t, i); out += `<${toHex(await fn(unescapeLit(t.slice(i + 1, e - 1))))}>`; i = e; }
+    else if (t[i] === '<' && t[i + 1] === '<') { out += '<<'; i += 2; }
+    else if (t[i] === '<') { const e = t.indexOf('>', i); out += `<${toHex(await fn(hexBytes(t.slice(i + 1, e))))}>`; i = e + 1; }
+    else out += t[i++];
+  }
+  return out;
+}
+// The AcroForm dictionary again, with "(datasets) n 0 R" added before the closing part of /XFA
+async function acroWithDatasets(st, dsNum) {
+  const k = st.key && objKey(st.key, st.acro.n, st.acro.gen);
+  let t = st.acro.text.trim();
+  if (k && !st.acro.inStream) t = await mapStrings(t, (x) => aesDecrypt(k, x));   // strings in a top-level object are encrypted
+  const plain = (x) => toStr(x);
+  // read /XFA [ … ] as (name, ref) pairs
+  let at = -1; for (let j = 0; j < t.length; j++) { if (t[j] === '(') { j = skipString(t, j) - 1; continue; } if (/^\/XFA\s*\[/.test(t.slice(j, j + 12))) { at = j; break; } }
+  if (at < 0) throw new Error('This form is not an IRCC (Adobe XFA) form.');
+  const open = t.indexOf('[', at); let i = open + 1, pairs = [], name = null;
+  while (i < t.length && t[i] !== ']') {
+    if (t[i] === '(') { const e = skipString(t, i); name = plain(unescapeLit(t.slice(i + 1, e - 1))); i = e; }
+    else if (t[i] === '<') { const e = t.indexOf('>', i); name = plain(hexBytes(t.slice(i + 1, e))); i = e + 1; }
+    else { const m = t.slice(i).match(/^\s*(\d+)\s+(\d+)\s+R/); if (m) { pairs.push([name, `${m[1]} ${m[2]} R`]); i += m[0].length; } else i++; }
+  }
+  const close = i;
+  const last = pairs.findIndex(([nm]) => nm === 'postamble' || nm === '</xdp:xdp>');
+  pairs.splice(last < 0 ? pairs.length : last, 0, ['datasets', `${dsNum} 0 R`]);
+  const lit = (x) => `(${x.replace(/[\\()]/g, (c) => '\\' + c)})`;
+  t = `${t.slice(0, open + 1)}${pairs.map(([nm, r]) => `${lit(nm)} ${r}`).join(' ')}${t.slice(close)}`;
+  if (k) t = await mapStrings(t, (x) => aesEncrypt(k, x));
+  return t;
 }
 
 /** Fills the form: edit(xmlDocument) changes the data; returns the new PDF bytes (original + appended update). */
@@ -233,21 +289,25 @@ export async function fillXfa(bytes, edit, dom = globalThis) {
   const doc = new dom.DOMParser().parseFromString(st.xml, 'text/xml');
   await edit(doc);
   const xml = new dom.XMLSerializer().serializeToString(doc).replace(/^<\?xml[^>]*\?>\s*/, '');
+  const { b, tr, idx } = st; let size = num(tr, 'Size');
+  const dsNum = st.n ?? size++, dsGen = st.n == null ? 0 : st.gen;
   let data = await deflate(new TextEncoder().encode(xml));
-  if (st.key) data = await aesEncrypt(objKey(st.key, st.n, st.gen), data);
-  const { b, tr, idx } = st, size = num(tr, 'Size');
+  if (st.key) data = await aesEncrypt(objKey(st.key, dsNum, dsGen), data);
+  const objs = [{ n: dsNum, gen: dsGen, bytes: concat(toBytes(`${dsNum} ${dsGen} obj\n<</Length ${data.length}/Filter/FlateDecode>>stream\n`), data, toBytes('\nendstream\nendobj\n')) }];
+  if (st.n == null) objs.push({ n: st.acro.n, gen: st.acro.gen, bytes: toBytes(`${st.acro.n} ${st.acro.gen} obj\n${await acroWithDatasets(st, dsNum)}\nendobj\n`) });
   const nl = b[b.length - 1] === 10 || b[b.length - 1] === 13 ? new Uint8Array(0) : toBytes('\n');
-  const offDs = b.length + nl.length;
-  const objBytes = concat(toBytes(`${st.n} ${st.gen} obj\n<</Length ${data.length}/Filter/FlateDecode>>stream\n`), data, toBytes('\nendstream\nendobj\n'));
-  const xnum = size, offX = offDs + objBytes.length;
+  let off = b.length + nl.length;
+  for (const o of objs) { o.off = off; off += o.bytes.length; }
+  const xnum = size, offX = off;
+  const entries = [...objs.map((o) => [o.n, o.off, o.gen]), [xnum, offX, 0]].sort((a, z) => a[0] - z[0]);
   const row = (o, g) => new Uint8Array([1, (o >>> 24) & 255, (o >>> 16) & 255, (o >>> 8) & 255, o & 255, (g >> 8) & 255, g & 255]);
-  const rows = st.n < xnum ? concat(row(offDs, st.gen), row(offX, 0)) : concat(row(offX, 0), row(offDs, st.gen));
-  const index = st.n < xnum ? `${st.n} 1 ${xnum} 1` : `${xnum} 1 ${st.n} 1`;
+  const rows = concat(...entries.map(([, o, g]) => row(o, g)));
+  const runs = []; for (const [n] of entries) { const r = runs[runs.length - 1]; if (r && r[0] + r[1] === n) r[1]++; else runs.push([n, 1]); }
   const rr = (k) => { const r = ref(tr, k); return r ? `/${k} ${r[0]} ${r[1]} R` : ''; };
   const idm = noStrings(tr).match(/\/ID\s*\[[^\]]*\]/);
-  const xdict = `<</Type/XRef/Size ${size + 1}${rr('Root')}${rr('Encrypt')}${rr('Info')}${idm ? idm[0] : ''}/Prev ${idx.start}/W[1 4 2]/Index[${index}]/Length ${rows.length}>>`;
+  const xdict = `<</Type/XRef/Size ${size + 1}${rr('Root')}${rr('Encrypt')}${rr('Info')}${idm ? idm[0] : ''}/Prev ${idx.start}/W[1 4 2]/Index[${runs.map((r) => r.join(' ')).join(' ')}]/Length ${rows.length}>>`;
   const xref = concat(toBytes(`${xnum} 0 obj\n${xdict}stream\n`), rows, toBytes(`\nendstream\nendobj\nstartxref\n${offX}\n%%EOF\n`));
-  return concat(b, nl, objBytes, xref);
+  return concat(b, nl, ...objs.map((o) => o.bytes), xref);
 }
 
 // ── DOM helpers for the form mappings ──
@@ -256,6 +316,17 @@ export function at(root, path) {   // "IMM_5476/Page1/SectionA/office[2]" → el
   let el = root;
   for (const part of path.split('/')) { const m = part.match(/^([^[]+)(?:\[(\d+)\])?$/); el = el && kids(el, m[1])[m[2] ? +m[2] : 0]; }
   return el || null;
+}
+/** Like at(), but makes the missing elements (for forms whose data starts empty). */
+export function mk(root, path) {
+  let el = root;
+  for (const part of path.split('/')) {
+    const m = part.match(/^([^[]+)(?:\[(\d+)\])?$/), want = m[2] ? +m[2] : 0;
+    let list = kids(el, m[1]);
+    while (list.length <= want) { el.appendChild(el.ownerDocument.createElement(m[1])); list = kids(el, m[1]); }
+    el = list[want];
+  }
+  return el;
 }
 export function put(el, value) {
   if (!el) return;

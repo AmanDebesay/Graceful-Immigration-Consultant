@@ -18,9 +18,10 @@ import { fillXfa } from "../_shared/xfa.js";
 import * as IMM5476 from "../_shared/forms/imm5476.js";
 import * as IMM5670 from "../_shared/forms/imm5670.js";
 import * as IMM5406 from "../_shared/forms/imm5406.js";
+import * as IMM5669 from "../_shared/forms/imm5669.js";
 import { DOMParser, XMLSerializer } from "npm:@xmldom/xmldom@0.8.10";
 
-const FILLABLE: Record<string, any> = { IMM5476, IMM5670, IMM5406 };
+const FILLABLE: Record<string, any> = { IMM5476, IMM5670, IMM5406, IMM5669 };
 // IRCC's current official PDF of a form (from the forms library, canada.ca only)
 async function officialPdf(admin: any, code: string) {
   const { data: form } = await admin.from("ircc_forms").select("code, title, edition, pdf_url").eq("code", code).maybeSingle();
