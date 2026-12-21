@@ -102,8 +102,8 @@ const putSmall = (user: string, folderId: string, name: string, body: string, ty
   g(`${base(user)}/items/${folderId}:/${enc(name)}:/content?@microsoft.graph.conflictBehavior=rename`, { method: "PUT", raw: true, headers: { "Content-Type": type }, body });
 
 /** Saves text as a file (replacing one of the same name); large files go up in pieces through an upload session. */
-export async function putFile(user: string, folderId: string, name: string, body: string, type: string) {
-  const bytes = new TextEncoder().encode(body);
+export async function putFile(user: string, folderId: string, name: string, body: string | Uint8Array, type: string) {
+  const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
   if (bytes.length < 3_500_000)
     return g(`${base(user)}/items/${folderId}:/${enc(name)}:/content?@microsoft.graph.conflictBehavior=replace`, { method: "PUT", raw: true, headers: { "Content-Type": type }, body: bytes });
   const s = await uploadSessionReplace(user, folderId, name);

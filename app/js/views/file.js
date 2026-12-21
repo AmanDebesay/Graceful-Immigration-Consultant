@@ -237,7 +237,7 @@ export async function deadlineModal({ contactId = null, cases = [], kind = 'inte
   });
 }
 
-export function logCorrespondence({ contact: c, cases = [], done }) {
+export function logCorrespondence({ contact: c, cases = [], done, prefill = null }) {
   modal({
     title: `Log correspondence — ${c.full_name}`, wide: true,
     body: `<div class="row-2"><div class="field"><label>Direction</label><select class="input" id="cd"><option value="in">Received (incoming)</option><option value="out">Sent (outgoing)</option></select></div>
@@ -260,6 +260,8 @@ export function logCorrespondence({ contact: c, cases = [], done }) {
         const n = Number(m.querySelector('#crd').value), d = m.querySelector('#co').value;
         m.querySelector('#cdue').value = n > 0 && d ? new Date(new Date(d + 'T00:00:00').getTime() + n * 86400000).toLocaleDateString('en-CA') : '';
       };
+      if (prefill) { const set = (s, x) => { const i = m.querySelector(s); if (i && x != null) i.value = x; };
+        set('#cd', prefill.direction); set('#cp', prefill.party); set('#co', prefill.occurred_on); set('#cch', prefill.channel); set('#ccase', prefill.case_id || ''); set('#cs', prefill.subject); set('#csum', prefill.summary); }
       m.addEventListener('input', sync); m.addEventListener('change', sync); sync();
     },
     actions: [{ label: 'Cancel' }, { label: 'Log it', cls: 'btn-gold', onClick: async (m) => {
@@ -275,7 +277,7 @@ export function logCorrespondence({ contact: c, cases = [], done }) {
         if (await confirmBox('Outside the scope', 'A task was created to forward this letter to the client today. Prepare the addendum (amendment) to offer the client now?', 'Prepare addendum'))
           (await import('./agreements.js')).newAgreement({ contactId: c.id, type: 'amendment' });
       }, 50);
-      done?.();
+      done?.(r);
     } }],
   });
 }

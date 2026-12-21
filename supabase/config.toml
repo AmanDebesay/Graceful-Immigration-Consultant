@@ -503,3 +503,6 @@ verify_jwt = false
 
 [functions.questionnaire]
 verify_jwt = false
+
+[functions.ircc-mail]
+verify_jwt = false

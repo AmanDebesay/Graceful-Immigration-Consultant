@@ -35,6 +35,7 @@ const NAV = [
   { path: '/ircc', label: 'IRCC Portal', icon: 'globe', show: () => can('crm.view') },
   { path: '/forms', label: 'IRCC Forms', icon: 'note', show: () => isStaff() },
   { path: '/deadlines', label: 'Deadlines', icon: 'clock', show: () => can('crm.view'), count: 'deadlines_due', red: true },
+  { path: '/ircc-mail', label: 'IRCC Emails', icon: 'mail', show: () => can('crm.view'), count: 'ircc_mail', red: true },
   { group: 'CRM' },
   { path: '/contacts', label: 'Contacts', icon: 'users', show: () => can('crm.view') },
   { path: '/companies', label: 'Companies', icon: 'briefcase', show: () => can('crm.view') },
@@ -113,7 +114,7 @@ const SUBTITLE = {
   '/esign': 'Send documents for signature and track them.', '/marketing': 'Videos, posts and campaigns.', '/marketing-files': 'Logos, images and videos for marketing.',
   '/scripts': 'Video scripts for review and approval.', '/resources': 'Laws, regulations and research links.', '/file-prep': 'Prepare files to fit IRCC upload limits.',
   '/team': 'Staff, roles and what each person can see.', '/staff-agreements': 'Agreements with staff and contractors.', '/settings': 'Business details, pricing and preferences.',
-  '/compliance': 'CPD hours and the yearly compliance pack for the College.', '/business-files': 'Licences, insurance and other business records.', '/audit': 'Who changed what, and when.', '/activity-log': 'What the team has been working on.',
+  '/ircc-mail': 'Emails from IRCC, filed in each client’s folder by their numbers.', '/compliance': 'CPD hours and the yearly compliance pack for the College.', '/business-files': 'Licences, insurance and other business records.', '/audit': 'Who changed what, and when.', '/activity-log': 'What the team has been working on.',
   '/account': 'Your profile, photo and sign-in.',
 };
 
@@ -190,6 +191,7 @@ const ROUTES = [
   [/^\/weekly$/, 'weekly', 'Weekly Report'],
   [/^\/file-prep$/, 'file-prep', 'File Prep for Portal Upload Limits'],
   [/^\/compliance$/, 'compliance', 'Compliance & CPD'],
+  [/^\/ircc-mail$/, 'ircc-mail', 'IRCC Emails'],
   [/^\/business-files$/, 'business-files', 'Business Files'],
   [/^\/accounting$/, 'accounting', 'Accounting'],
   [/^\/invoices$/, 'invoices', 'Sales & Invoices'],
@@ -517,7 +519,7 @@ export async function refreshCounts() {
   try {
     const me = state.profile.id;
     const soon = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-CA');
-    const [s, u, cl, ar, pm, dl, bd, mt, ds, rp, dc, nt, ci, ka, et, mn, bw] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
+    const [s, u, cl, ar, pm, dl, bd, mt, ds, rp, dc, nt, ci, ka, et, mn, bw, im] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
       db.from('case_checklists').select('id', { count: 'exact', head: true }).eq('assigned_to', me).neq('stage', 'approved'),
       can('agreements.manage') ? db.from('agreements').select('id', { count: 'exact', head: true }).eq('status', 'draft').eq('reviewer_id', me).not('review_requested_at', 'is', null) : { count: 0 },
       can('crm.view') ? db.from('portal_messages').select('id', { count: 'exact', head: true }).eq('from_client', true).is('read_by_staff_at', null) : { count: 0 },
@@ -536,10 +538,12 @@ export async function refreshCounts() {
       db.from('meeting_attendees').select('meeting_id, meetings!inner(id)', { count: 'exact', head: true }).eq('user_id', me).is('minutes_read_at', null).not('meetings.minutes_posted_at', 'is', null),
       // Work to bill: the owner sees charges waiting for approval; others, the charges assigned to them to prepare
       state.profile.role === 'owner' ? db.from('billing_charges').select('id', { count: 'exact', head: true }).eq('status', 'ready')
-        : can('billing.prepare') ? db.from('billing_charges').select('id', { count: 'exact', head: true }).eq('status', 'todo').eq('assigned_to', me) : { count: 0 }]);
+        : can('billing.prepare') ? db.from('billing_charges').select('id', { count: 'exact', head: true }).eq('status', 'todo').eq('assigned_to', me) : { count: 0 },
+      // IRCC emails waiting for a client or to be logged
+      can('crm.view') ? db.from('ircc_mail').select('id', { count: 'exact', head: true }).in('status', ['needs_client', 'linked']) : { count: 0 }]);
     state.isContractor = state.isContractor || !!(ka.data || []).length;
     unreadComments = dc.data || []; myNotes = nt.data || [];
-    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: (mt.count || 0) + (mn.count || 0), docs_to_sign: ds.count || 0, receipts_pending: (rp.count || 0) + (et.count || 0), goal_comments: unreadComments.filter((x) => x.entity === 'goal').length, script_comments: unreadComments.filter((x) => x.entity === 'script').length, ci_new: ci.count || 0, bill_work: bw?.count || 0 };
+    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: (mt.count || 0) + (mn.count || 0), docs_to_sign: ds.count || 0, receipts_pending: (rp.count || 0) + (et.count || 0), goal_comments: unreadComments.filter((x) => x.entity === 'goal').length, script_comments: unreadComments.filter((x) => x.entity === 'script').length, ci_new: ci.count || 0, bill_work: bw?.count || 0, ircc_mail: im?.count || 0 };
   } catch { counts = {}; }
   if (shellBuilt) {
     renderNav();
