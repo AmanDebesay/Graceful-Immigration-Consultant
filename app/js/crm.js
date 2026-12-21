@@ -1,5 +1,5 @@
 // Shared CRM forms: log activity, deal editor, case editor.
-import { db, state, esc, icon, modal, confirmBox, toast, staffOptions, today, callFn } from './core.js';
+import { db, state, esc, icon, avatarHtml, modal, confirmBox, toast, staffOptions, today, callFn } from './core.js';
 import { money, itemsList, contactsList, contactOptions } from './fin.js';
 import { RULES, checkAppNo, checkUci, suggestOffice, COUNTRIES, IN_CANADA, ALL_OFFICES } from './ircc-rules.js';
 
@@ -84,31 +84,41 @@ export async function editDeal(deal = {}, { contactId } = {}) {
   });
 }
 
+// Form label with an icon (the navy-headed form style, .nf in app.css): L(icon, text, required, hint)
+const L = (ic, text, req, sub) => `<label>${icon(ic)}<span>${text}${req ? ' <em class="nf-req">*</em>' : ''}${sub ? `<small>${sub}</small>` : ''}</span></label>`;
+/** Turns a form window's header into the navy one: an icon tile, the title and a line under it. */
+export function richHead(m, ic, sub) {
+  const h = m.querySelector('.modal-h'), h3 = h?.querySelector('h3'); if (!h3 || h.querySelector('.nf-hd')) return;
+  const box = document.createElement('div'); box.className = 'nf-hd';
+  box.innerHTML = `<span class="nf-tile">${icon(ic)}${ic === 'folder' ? `<b>${icon('plus')}</b>` : ''}</span><div></div>`;
+  h3.replaceWith(box); box.lastChild.append(h3); if (sub) box.lastChild.insertAdjacentHTML('beforeend', `<p>${esc(sub)}</p>`);
+}
+
 export async function editCase(c = {}, { contactId } = {}) {
   const contacts = await contactsList();
   modal({
-    title: c.id ? `Edit case ${c.case_number}` : 'Open a new case',
-    body: `<div class="row-2"><div class="field"><label>Client</label><select class="input" id="cl" ${c.id ? 'disabled' : ''}>${contactOptions(contacts, c.contact_id || contactId)}</select></div>
-      <div class="field"><label>Application type</label><select class="input" id="ty">${APP_TYPES.map((t) => `<option ${t === c.application_type ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
-      <div class="row-2"><div class="field"><label>Case title</label><select class="input" id="tis"></select></div>
-        <div class="field"><label>Title as it will appear <small class="dk-muted">pick one, or write your own</small></label><input class="input" id="ti" value="${esc(c.title || '')}" placeholder="e.g. Outland spousal sponsorship — sponsor & spouse"></div></div>
+    title: c.id ? `Edit Case ${c.case_number}` : 'Open a New Case',
+    body: `<div class="nf">
+      <div class="row-2"><div class="field">${L('users', 'Client', 1)}<select class="input" id="cl" ${c.id ? 'disabled' : ''}>${contactOptions(contacts, c.contact_id || contactId)}</select></div>
+      <div class="field">${L('layers', 'Application type', 1)}<select class="input" id="ty">${APP_TYPES.map((t) => `<option ${t === c.application_type ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
+      <div class="row-2"><div class="field">${L('file', 'Case title', 1)}<select class="input" id="tis"></select></div>
+        <div class="field">${L('pen', 'Custom title (optional)', 0, 'Title as it will appear in the case list.')}<input class="input" id="ti" value="${esc(c.title || '')}" placeholder="e.g. Outland spousal sponsorship — sponsor & spouse"></div></div>
       <div class="cg-note" id="tyNote" hidden></div>
-      <div class="row-2"><div class="field"><label>Status</label><select class="input" id="st">${CASE_STATUS.map(([k, l]) => `<option value="${k}" ${k === (c.status || 'open') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-      <div class="field"><label>Priority</label><select class="input" id="pr">${['normal', 'high', 'urgent', 'low'].map((p) => `<option value="${p}" ${p === (c.priority || 'normal') ? 'selected' : ''}>${p[0].toUpperCase() + p.slice(1)}</option>`).join('')}</select></div></div>
-      <div class="row-2"><div class="field"><label>Assigned to</label><select class="input" id="as">${staffOptions(c.assigned_to || state.profile.id)}</select></div>
-      <div class="field"><label>Key deadline</label><input class="input" type="date" id="dl" value="${c.deadline || ''}"></div></div>
-      <div class="row-2"><div class="field"><label>Submitted on</label><input class="input" type="date" id="so" value="${c.submitted_on || ''}"></div>
-      <div class="field"><label>Decision on</label><input class="input" type="date" id="do" value="${c.decision_on || ''}"></div></div>
-      <div class="row-2"><div class="field"><label>IRCC application / file no.</label><input class="input" id="fn" value="${esc(c.ircc_file_number || '')}" autocomplete="off"><small class="cg-hint" id="fnH"></small></div>
-      <div class="field"><label>UCI (client ID)</label><input class="input" id="uci" value="${esc(c.uci || '')}" inputmode="numeric" autocomplete="off"><small class="cg-hint" id="uciH"></small></div></div>
-      <div class="row-2"><div class="field"><label>Where the applicant lives now</label><select class="input" id="ctry"><option value="">Not recorded</option><option>${IN_CANADA}</option>${COUNTRIES.map((x) => `<option ${x === c.applicant_country ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+      <div class="row-2"><div class="field">${L('pulse', 'Status', 1)}<select class="input" id="st">${CASE_STATUS.map(([k, l]) => `<option value="${k}" ${k === (c.status || 'open') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field">${L('flag', 'Priority')}<div class="nf-in"><i class="nf-dot" id="prDot"></i><select class="input" id="pr">${['normal', 'high', 'urgent', 'low'].map((p) => `<option value="${p}" ${p === (c.priority || 'normal') ? 'selected' : ''}>${p[0].toUpperCase() + p.slice(1)}</option>`).join('')}</select></div></div></div>
+      <div class="row-2"><div class="field">${L('user', 'Assigned to')}<div class="nf-in"><span class="nf-av" id="asAv"></span><select class="input" id="as">${staffOptions(c.assigned_to || state.profile.id)}</select></div></div>
+      <div class="field">${L('calendar', 'Key deadline')}<input class="input" type="date" id="dl" value="${c.deadline || ''}"></div></div>
+      <div class="row-2"><div class="field">${L('checksq', 'Submitted on')}<input class="input" type="date" id="so" value="${c.submitted_on || ''}"></div>
+      <div class="field">${L('award', 'Decision on')}<input class="input" type="date" id="do" value="${c.decision_on || ''}"></div></div>
+      <div class="row-2"><div class="field">${L('hash', 'IRCC application / file no.')}<input class="input" id="fn" value="${esc(c.ircc_file_number || '')}" autocomplete="off"><small class="cg-hint" id="fnH"></small></div>
+      <div class="field">${L('idcard', 'UCI (client ID)')}<input class="input" id="uci" value="${esc(c.uci || '')}" inputmode="numeric" autocomplete="off"><small class="cg-hint" id="uciH"></small></div></div>
+      <div class="row-2"><div class="field">${L('pin', 'Where the applicant lives now')}<select class="input" id="ctry"><option value="">Not recorded</option><option>${IN_CANADA}</option>${COUNTRIES.map((x) => `<option ${x === c.applicant_country ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
         <small class="cg-hint" id="natH"></small></div>
-      <div class="field"><label>Visa office / processing office</label><input class="input" id="vo" list="voList" value="${esc(c.visa_office || '')}" placeholder="Choose the applicant's country first"><datalist id="voList">${ALL_OFFICES.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>
+      <div class="field">${L('bank', 'Visa office / processing office')}<input class="input" id="vo" list="voList" value="${esc(c.visa_office || '')}" placeholder="Choose the applicant's country first"><datalist id="voList">${ALL_OFFICES.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>
         <small class="cg-hint" id="voH"></small></div></div>
-      <div class="row-2"><div class="field"></div>
-      <div class="field"><label>Next action due</label><input class="input" type="date" id="nad" value="${c.next_action_on || ''}"></div></div>
-      <div class="field"><label>Next action</label><input class="input" id="na" value="${esc(c.next_action || '')}" placeholder="e.g. Send biometrics instruction letter to client"></div>
-      <div class="field"><label>Notes</label><textarea class="input" id="ds">${esc(c.description || '')}</textarea></div>
+      <div class="nf-na"><div class="field">${L('clipboard', 'Next action')}<input class="input" id="na" value="${esc(c.next_action || '')}" placeholder="e.g. Send biometrics instruction letter to client"></div>
+      <div class="field">${L('clock', 'Next action due')}<input class="input" type="date" id="nad" value="${c.next_action_on || ''}"></div></div>
+      <div class="field">${L('note', 'Notes')}<textarea class="input" id="ds" rows="4" placeholder="Add relevant notes, updates, or reminders…">${esc(c.description || '')}</textarea></div></div>
       <style>.cg-hint{display:block;margin-top:4px;font-size:12px;color:#667085}.cg-hint.warn{color:#B54708;font-weight:600}.cg-hint.bad{color:#B42318;font-weight:700}
         .cg-note{background:#FFF8E8;border:1px solid #EBD39A;border-radius:10px;padding:8px 12px;font-size:12.5px;color:#3B2F12;margin:-4px 0 12px}
         .cg-use{border:0;background:none;color:#1849A9;font:inherit;font-weight:700;cursor:pointer;padding:0;text-decoration:underline}</style>`,
@@ -143,6 +153,12 @@ export async function editCase(c = {}, { contactId } = {}) {
       $('#uci').oninput = uci; $('#uci').onblur = () => { $('#uci').value = checkUci($('#uci').value).value; uci(); };
       $('#ctry').onchange = office; $('#vo').oninput = office; $('#cl').addEventListener('change', loadPerson);
       titles(); appNo(); uci(); loadPerson();
+      // Look: navy header, priority colour dot, the assignee's photo or initials, a tick on the main button
+      richHead(m, c.id ? 'briefcase' : 'folder', c.id ? 'Update the case details and IRCC numbers.' : 'Create a new immigration case and capture key details.');
+      const dot = () => { $('#prDot').style.background = { urgent: '#D92D20', high: '#F79009', normal: '#12B76A', low: '#98A2B3' }[$('#pr').value]; };
+      const av = () => { const p = state.staff.find((x) => x.id === $('#as').value); $('#asAv').innerHTML = p ? avatarHtml(p, 'avatar nf-avi') : ''; $('#asAv').hidden = !p; };
+      $('#pr').addEventListener('change', dot); $('#as').addEventListener('change', av); dot(); av();
+      const ok = m.querySelector('.modal-f .btn-primary'); if (ok) ok.innerHTML = `${icon('check')} ${esc(ok.textContent)}`;
     },
     actions: [{ label: 'Cancel' }, { label: c.id ? 'Save case' : 'Open case', cls: 'btn-primary', onClick: async (m) => {
       const v = (s) => m.querySelector(s).value;
