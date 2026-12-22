@@ -2116,3 +2116,14 @@ html[data-theme="dark"] .fl-menu{filter:invert(.9) hue-rotate(180deg)!important}
 .tb-back{display:inline-flex;align-items:center;gap:6px;flex:none;height:38px;padding:0 14px 0 10px;border-radius:10px;border:1px solid #D5DDE9;background:#fff;color:#0B2A5C;font:inherit;font-size:14px;font-weight:700;cursor:pointer;margin-right:6px;box-shadow:0 1px 2px rgba(16,24,40,.05)}
 .tb-back:hover{background:#F4F7FB;border-color:#B9C5D8}.tb-back svg{width:18px;height:18px}.tb-back[hidden]{display:none}
 @media (max-width:640px){.tb-back span{display:none}.tb-back{padding:0 9px}}
+
+/* Side menu, brighter: pure white labels and icons, bright gold headings, tree lines and +/- boxes */
+.pro .sb-link,.sb-link{color:#fff!important;font-weight:600}
+.pro .sb-link svg,.sb-link svg{color:#fff;opacity:1!important}
+.pro .sb-link:hover,.sb-link:hover{background:rgba(255,255,255,.08)}
+.pro .sb-tog,.sb-tog{color:#FFC21A!important;font-size:13px!important;font-weight:800!important}
+.sb-tog i{border:1.5px solid #FFC21A!important;color:#FFC21A!important}
+.sb-items{border-left:1.5px solid rgba(255,194,26,.85)!important}
+.sb-items>.sb-link::before{border-top:1.5px solid rgba(255,194,26,.85)!important}
+.pro .sb-brand b{color:#fff!important}
+.pro .sb-brand span{color:#FFC21A!important;font-weight:700!important}
