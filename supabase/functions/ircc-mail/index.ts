@@ -129,7 +129,11 @@ async function scan(admin: any) {
     let list: any[] = [];
     try {
       const sel = "$select=id,subject,from,receivedDateTime,body,hasAttachments&$top=50";
-      const found = await Promise.all(['"cic.gc.ca"', '"ircc"', '"GIC"'].map((q) => graph(`/users/${encodeURIComponent(box)}/messages?$search=${encodeURIComponent(q)}&${sel}`).catch(() => ({ value: [] }))));
+      const failed: string[] = [];
+      const found = await Promise.all(['"cic.gc.ca"', '"ircc"', '"GIC"'].map((q) => graph(`/users/${encodeURIComponent(box)}/messages?$search=${encodeURIComponent(q)}&${sel}`)
+        .catch((e) => { failed.push(String((e as Error).message ?? e)); return { value: [] }; })));
+      if (failed.length) errors[box] = failed[0].slice(0, 200);   // shown on the IRCC Emails page
+      if (failed.length === 3) continue;
       const byId = new Map<string, any>(); for (const f of found) for (const m of (f?.value ?? [])) byId.set(m.id, m);
       list = [...byId.values()];
     } catch (e) { errors[box] = String((e as Error).message ?? e).slice(0, 200); continue; }
