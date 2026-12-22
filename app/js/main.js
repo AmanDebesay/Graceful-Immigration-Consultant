@@ -308,6 +308,7 @@ function buildShell() {
     <div class="main${classic ? ' themed' : ''}">
       <header class="topbar">
         <button class="menu-btn btn btn-ghost btn-sm" id="menuBtn" aria-label="Menu">${icon('menu')}</button>
+        <button type="button" class="tb-back" id="backBtn" hidden title="Back to the previous page (Alt+←)">${icon('arrowL')}<span>Back</span></button>
         <h1 id="pageTitle">Dashboard</h1>
         <div class="search">${icon('search')}<input id="gSearch" placeholder="Search…  (Ctrl+K for commands)" autocomplete="off"><div class="search-results" id="gResults" hidden></div></div>
         <div style="position:relative"><button class="btn btn-gold" id="plusNew">${icon('plus')} New</button></div>
@@ -616,6 +617,13 @@ async function route() {
     const nav = NAV.filter((n) => n.path && n.path !== '/' && (path === n.path || path.startsWith(n.path + '/'))).sort((x, y) => y.path.length - x.path.length)[0];
     const sub = SUBTITLE[nav?.path] || (path === '/' ? SUBTITLE['/'] : SUBTITLE[path]) || '';
     document.getElementById('pageTitle').innerHTML = nav ? `<span class="pt-title">${icon(nav.icon)}<span class="pt-txt"><span>${esc(title)}</span>${sub ? `<small class="pt-sub">${esc(sub)}</small>` : ''}</span></span>` : esc(title);
+  }
+  { // Back button on every page except home. Pages visited in the Hub are remembered; with none, Back goes home.
+    const home = isMarketingOnly() ? '/marketing' : '/', full = location.hash || '#/', st = route.stack = route.stack || [];
+    if (st.length > 1 && st[st.length - 2] === full) st.pop(); else if (st[st.length - 1] !== full) st.push(full);
+    if (st.length > 50) st.splice(0, st.length - 50);
+    const bb = document.getElementById('backBtn');
+    if (bb) { bb.hidden = path === home; bb.onclick = () => { if (st.length > 1) history.back(); else { st.length = 0; location.hash = '#' + home; } }; }
   }
   document.querySelector('.topbar').classList.toggle('tb-home', path === '/overview');
   document.querySelector('.main').classList.toggle('home', path === '/overview');
