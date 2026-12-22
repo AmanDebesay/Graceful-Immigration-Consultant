@@ -503,6 +503,9 @@ function renderNav() {
   }
   const nav = document.getElementById('sbNav');
   nav.innerHTML = html;
+  // The menu never scrolls sideways (a long label or a focused link could push it left and cut the headings off)
+  nav.onscroll = () => { if (nav.scrollLeft) nav.scrollLeft = 0; };
+  const side = document.getElementById('sidebar'); if (side) side.onscroll = () => { if (side.scrollLeft) side.scrollLeft = 0; };
   nav.onclick = (e) => {
     const t = e.target.closest('.sb-tog'); if (!t) return;
     const sec = t.closest('.sb-sec'), name = sec.dataset.g, set = navClosed();

@@ -123,7 +123,7 @@ export async function render(el, [id] = []) {
   let dcPaint = null, rows = [], postSt = {};
   const draw = async () => {
     el.querySelectorAll('#f button').forEach((b) => b.classList.toggle('on', b.dataset.k === filter));
-    let q = db.from('video_scripts').select('id, number, title, platforms, due_date, assignee_id, status, main_message, questions, pdf_saved_at, updated_at, approved_at, posted_at, created_by, content_post_id, video_script_media(*)').order('created_at', { ascending: false }).limit(300);
+    let q = db.from('video_scripts').select('id, number, title, platforms, due_date, assignee_id, status, main_message, questions, pdf_saved_at, updated_at, approved_at, posted_at, posted_on, created_by, content_post_id, video_script_media(*)').order('created_at', { ascending: false }).limit(300);
     if (filter === 'draft') q = q.eq('status', 'draft'); else if (filter === 'review') q = q.eq('status', 'review'); else if (filter === 'active') q = q.in('status', ['ready', 'filming', 'editing']); else if (filter === 'done') q = q.eq('status', 'done');
     const { data, error } = await q;
     const box = el.querySelector('#list');
@@ -134,12 +134,13 @@ export async function render(el, [id] = []) {
     rows = data; postSt = cpSt;
     box.innerHTML = data.length ? `<div class="vs-cards">${data.map((s) => { const nq = (s.questions || []).filter((x) => String(x || '').trim()).length, late = s.due_date && s.status !== 'done' && s.due_date < new Date().toLocaleDateString('en-CA');
       const posted = isPosted(s, cpSt), mayPost = writer() || (can('marketing.edit') && (s.created_by === state.profile.id || s.assignee_id === state.profile.id));
-      return `<a class="card vs-card${posted ? ' posted' : ''}${s.status === 'done' ? ' done' : ''}" href="#/scripts/${s.id}"><div class="card-b"><div class="vs-ct"><span class="vs-no">${esc(s.number)}</span><span class="badge ${s.status === 'done' ? 'vs-done-b' : ST[s.status][1]}">${s.status === 'done' ? '✅ ' : ''}${ST[s.status][0]}</span>${posted ? '<span class="badge b-GREEN">✅ Posted</span>' : s.approved_at ? '<span class="badge b-GREEN">✅ Script approved</span>' : ''}</div>
-        <h4>${esc(s.title)}</h4>${s.main_message ? `<p class="vs-mm">${esc(s.main_message.length > 140 ? s.main_message.slice(0, 140) + '…' : s.main_message)}</p>` : ''}<div class="vs-pl">${(s.platforms || []).map((p) => `<span>${esc(p)}</span>`).join('')}</div>
+      return `<a class="card vs-card${posted ? ' posted' : ''}${s.status === 'done' ? ' done' : ''}" href="#/scripts/${s.id}"><div class="card-b"><div class="vs-ct"><span class="vs-no">${esc(s.number)}</span><span class="badge ${s.status === 'done' ? 'vs-done-b' : ST[s.status][1]}">${s.status === 'done' ? '✅ ' : ''}${ST[s.status][0]}</span>${posted ? '<span class="badge b-GREEN">✅ Posted</span>' : postedCount(s) ? `<span class="badge b-AMBER">Posted on ${postedCount(s)} of ${(s.platforms || []).length}</span>` : s.approved_at ? '<span class="badge b-GREEN">✅ Script approved</span>' : ''}</div>
+        <h4>${esc(s.title)}</h4>${s.main_message ? `<p class="vs-mm">${esc(s.main_message.length > 140 ? s.main_message.slice(0, 140) + '…' : s.main_message)}</p>` : ''}
         <div class="vs-meta"><span>${icon('note')} ${nq} question${nq === 1 ? '' : 's'}</span><span class="vs-dc" data-dc="${s.id}"></span>${(() => { const ms = s.video_script_media || [], n = (k) => ms.filter((m) => secOf(m) === k).length;
           return `<span title="From the office · Raw footage & drafts · Marketing’s version">${icon('folder')} ${ms.length ? `${n('brief')} · ${n('work')} · ${n('final')}` : '0 files'}</span>${n('final') ? `<span style="color:#067647;font-weight:700">${icon('award')} Version in</span>` : ''}`; })()}</div>
         <div class="vs-meta"><span>${icon('user')} ${esc(staffName(s.assignee_id) || 'Unassigned')}</span><span style="${late ? 'color:#B42318;font-weight:700' : ''}">${icon('calendar')} ${s.due_date ? 'Due ' + fmtDate(s.due_date, { month: 'short', day: 'numeric' }) : 'No due date'}</span>${s.pdf_saved_at ? `<span style="color:#067647">${icon('check')} PDF in OneDrive</span>` : ''}</div>
-        ${mayPost ? `<div class="vs-post" data-post="${s.id}"><button type="button" data-v="0" class="${posted ? '' : 'on'}">Not posted</button><button type="button" data-v="1" class="${posted ? 'on' : ''}">✓ Posted</button></div>`
+        ${(s.platforms || []).length ? postedBlock(s, mayPost)
+          : mayPost ? `<div class="vs-post" data-post="${s.id}"><button type="button" data-v="0" class="${posted ? '' : 'on'}">Not posted</button><button type="button" data-v="1" class="${posted ? 'on' : ''}">✓ Posted</button></div>`
           : `<div class="vs-post ro"><span class="${posted ? 'on' : ''}">${posted ? '✓ Posted' : 'Not posted'}</span></div>`}</div></a>`; }).join('')}</div>`
       : `<div class="card"><div class="empty">${icon('video')}<div>${filter === 'all' ? 'No video scripts yet.' : 'Nothing here.'}</div></div></div>`;
     dcPaint?.();
@@ -147,6 +148,14 @@ export async function render(el, [id] = []) {
   dcPaint = async () => { const ids = [...el.querySelectorAll('[data-dc]')].map((x) => x.dataset.dc); const cs = await dcCounts('script', ids).catch(() => ({}));
     el.querySelectorAll('[data-dc]').forEach((x) => { const c = cs[x.dataset.dc]; x.innerHTML = c?.total ? dcBadge(c) : ''; }); };
   el.querySelector('#list').addEventListener('click', async (e) => {
+    const chip = e.target.closest('[data-pf]');
+    if (chip || e.target.closest('.vs-where')) {
+      e.preventDefault(); e.stopPropagation(); if (!chip) return;
+      if (e.target.closest('[data-open]')) return window.open(e.target.closest('[data-open]').dataset.open, '_blank', 'noopener');
+      const s = rows.find((x) => x.id === chip.closest('[data-where]').dataset.where);
+      if (chip.dataset.may !== '1') { const u = s.posted_on?.[chip.dataset.pf]?.url; if (u) window.open(u, '_blank', 'noopener'); return; }
+      return editPosted(s, chip.dataset.pf, postSt[s.content_post_id], draw);
+    }
     const b = e.target.closest('[data-post] button'); if (!b && !e.target.closest('.vs-post')) return;
     e.preventDefault(); e.stopPropagation(); if (!b || b.disabled || b.classList.contains('on')) return;
     const s = rows.find((x) => x.id === b.closest('[data-post]').dataset.post), on = b.dataset.v === '1', cp = postSt[s.content_post_id];
@@ -220,6 +229,42 @@ function versionsCard(V, M) {
 }
 
 const isPosted = (s, cpSt) => !!s.posted_at || cpSt[s.content_post_id] === 'posted';
+const postedCount = (s) => (s.platforms || []).filter((p) => s.posted_on?.[p]).length;
+const PF_COLOR = { TikTok: '#111111', Instagram: '#C13584', Facebook: '#1877F2', YouTube: '#FF0000' };
+const safeUrl = (u) => /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
+
+/** "Where it's posted": one chip per platform, ticked and linked once posted. */
+function postedBlock(s, may) {
+  const pl = s.platforms || [], n = postedCount(s);
+  return `<div class="vs-where" data-where="${s.id}"><div class="vs-wh"><span>Where it's posted</span><b class="${n === pl.length ? 'all' : n ? 'some' : ''}">${n === pl.length ? '✓ Everywhere' : `${n} of ${pl.length}`}</b></div>
+    <div class="vs-wc">${pl.map((p) => { const d = s.posted_on?.[p], url = safeUrl(d?.url);
+      return `<button type="button" class="vs-pfc${d ? ' on' : ''}" style="--pc:${PF_COLOR[p] || '#0B2A5C'}" data-pf="${esc(p)}" data-may="${may ? 1 : 0}" title="${d ? `Posted on ${esc(p)}${d.at ? ' · ' + fmtDate(d.at.slice(0, 10), { month: 'short', day: 'numeric' }) : ''}${url ? ' · click the arrow to open the post' : ''}` : `Not posted on ${esc(p)} yet`}${may ? ' · click to change' : ''}">
+        ${d ? '✓' : '○'} ${esc(p)}${url ? `<span class="vs-go" data-open="${esc(url)}" title="Open the post">↗</span>` : ''}</button>`; }).join('')}</div></div>`;
+}
+
+/** Mark one platform posted (with the link) or not posted. Keeps posted_at and the Marketing plan in step. */
+function editPosted(s, p, cp, after) {
+  const d = s.posted_on?.[p];
+  modal({ title: `${s.number} · ${p}`, icon: 'video', body: `<p style="margin:0 0 10px">Is <b>“${esc(s.title)}”</b> posted on <b>${esc(p)}</b>?</p>
+      <div class="field"><label>Link to the post on ${esc(p)} (optional)</label><input class="input" id="pfUrl" type="url" placeholder="https://…" value="${esc(d?.url || '')}"></div>
+      <div class="field"><label>Posted on</label><input class="input" id="pfAt" type="date" value="${esc((d?.at || new Date().toISOString()).slice(0, 10))}"></div>`,
+    actions: [{ label: 'Cancel' }, ...(d ? [{ label: 'Not posted', cls: 'btn-danger', onClick: () => save(null) }] : []), { label: d ? 'Save' : `✓ Posted on ${p}`, cls: 'btn-gold', onClick: (m) => {
+      const url = m.querySelector('#pfUrl').value.trim(); if (url && !safeUrl(url)) { toast('The link must start with https://', true); return false; }
+      return save({ at: new Date(m.querySelector('#pfAt').value + 'T12:00:00').toISOString(), url: url || null, by: state.profile.id }); } }] });
+  async function save(v) {
+    const next = { ...(s.posted_on || {}) }; if (v) next[p] = v; else delete next[p];
+    const pl = s.platforms || [], all = pl.length > 0 && pl.every((x) => next[x]), was = !!s.posted_at;
+    const { error } = await db.from('video_scripts').update({ posted_on: next, posted_at: all ? (s.posted_at || new Date().toISOString()) : null }).eq('id', s.id);
+    if (error) { fail(error); return false; }
+    if (s.content_post_id) {
+      const urls = pl.filter((x) => next[x]?.url).map((x) => `${x}: ${next[x].url}`).join('\n') || null, up = { post_urls: urls };
+      if (all && !was && cp === 'approved') up.status = 'posted';
+      if (!all && was && cp === 'posted' && writer()) up.status = 'approved';
+      await db.from('content_posts').update(up).eq('id', s.content_post_id);
+    }
+    toast(v ? `Marked posted on ${p}` : `Marked not posted on ${p}`); after();
+  }
+}
 
 async function editor(el, id) {
   const [{ data: s, error }, { data: media }, o] = await Promise.all([db.from('video_scripts').select('*').eq('id', id).single(), db.from('video_script_media').select('*').eq('script_id', id).order('created_at'), org()]);
@@ -242,6 +287,7 @@ async function editor(el, id) {
       ${A && s.status === 'review' ? `<button class="btn" id="changes">${icon('pen')} Ask for changes</button>` : ''}
       ${canDel ? `<button class="btn btn-danger" id="del" title="Delete">${icon('trash')}</button>` : ''}</div>
     ${s.status !== 'draft' && s.status !== 'review' ? videoBanner(s, P, A, M, V, mayS, unsent) + versionsCard(V, M) : reviewBanner(s, A, me)}
+    ${s.status !== 'draft' && s.status !== 'review' && (s.platforms || []).length ? `<div id="whereBox" style="margin-bottom:14px">${postedBlock(s, W)}</div>` : ''}
     <div id="ban">${s.pdf_saved_at ? `<div class="alert info">${icon('check')} PDF saved in OneDrive ${timeAgo(s.pdf_saved_at)}${s.pdf_url ? ` · <a href="${esc(s.pdf_url)}" target="_blank" rel="noopener">open it</a>` : ''}. <span id="pdfOld" hidden><b>You changed the script since:</b> click “Save PDF to OneDrive” to update it.</span></div>` : ''}</div>
     ${s.status !== 'draft' && s.status !== 'review' ? `<div class="card" style="margin-bottom:14px"><div class="card-b" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b style="color:#0B2A5C">Progress</b>
       <div class="seg" id="prog">${['ready', 'filming', 'editing', 'done'].map((k) => `<button data-k="${k}" class="${s.status === k ? 'on' : ''}">${ST[k][0]}</button>`).join('')}</div>
@@ -267,6 +313,9 @@ async function editor(el, id) {
           <div class="vs-sum">${Object.entries(SEC).map(([k, x]) => `<a href="javascript:void 0" data-go="${k}"><i class="vs-dot ${k}"></i>${x.t} <b>${M.filter((m) => secOf(m) === k).length}</b></a>`).join('')}</div></div>
           <div class="card-b vs-secs" id="fbox"></div></div></div></div></div>`;
   const $ = (q) => el.querySelector(q), prev = $('#prev');
+  $('#whereBox')?.addEventListener('click', (e) => { const chip = e.target.closest('[data-pf]'); if (!chip) return; e.preventDefault();
+    const o = e.target.closest('[data-open]'); if (o) return window.open(o.dataset.open, '_blank', 'noopener');
+    if (chip.dataset.may === '1') editPosted(s, chip.dataset.pf, P?.status, reload); else { const u = s.posted_on?.[chip.dataset.pf]?.url; if (u) window.open(u, '_blank', 'noopener'); } });
   dcThread($('#dcBox'), 'script', id);
   const paint = () => {
     prev.innerHTML = scriptDoc(s, o, M);
@@ -685,6 +734,14 @@ const CSS = `<style>
 .vs-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
 .vs-card{color:inherit;transition:transform .15s,box-shadow .15s}.vs-card:hover{transform:translateY(-2px);box-shadow:0 18px 40px rgba(0,0,0,.3)}
 .vs-card .card-b{display:flex;flex-direction:column;gap:8px}.vs-card h4{margin:0;color:#0B2A5C;font-size:16px;font-family:var(--serif)}
+.vs-where{margin-top:10px;padding:10px 12px;border:1px solid #E6EAF2;border-radius:12px;background:#F8FAFD}
+.vs-wh{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}.vs-wh span{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#667085}
+.vs-wh b{font-size:12.5px;color:#667085}.vs-wh b.some{color:#B54708}.vs-wh b.all{color:#067647}
+.vs-wc{display:flex;flex-wrap:wrap;gap:6px}
+.vs-pfc{display:inline-flex;align-items:center;gap:5px;font:inherit;font-size:12.5px;font-weight:600;padding:5px 10px;border-radius:99px;border:1px dashed #C4CCDA;background:#fff;color:#98A2B3;cursor:pointer}
+.vs-pfc.on{border:1px solid var(--pc);background:var(--pc);color:#fff;font-weight:700}
+.vs-pfc[data-may="0"]{cursor:default}.vs-pfc:hover{filter:brightness(.96)}
+.vs-go{margin-left:2px;padding:0 5px;border-radius:6px;background:rgba(255,255,255,.25);cursor:pointer}.vs-go:hover{background:rgba(255,255,255,.45)}
 .vs-card.posted{background:linear-gradient(180deg,#ECFDF3,#DCFAE6) !important;border:2px solid #12B76A !important;box-shadow:0 6px 18px rgba(18,183,106,.18)}
 .vs-card.posted h4{color:#05603A}
 .vs-card.done{background:linear-gradient(180deg,#E3F6EA,#C2EBD3) !important;border:2px solid #12B76A !important;border-left:8px solid #039855 !important;box-shadow:0 6px 18px rgba(18,183,106,.25)}.vs-card.done h4{color:#05603A}

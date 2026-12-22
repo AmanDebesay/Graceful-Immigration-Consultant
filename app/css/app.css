@@ -2105,3 +2105,9 @@ html[data-theme="dark"] .fl-menu{filter:invert(.9) hue-rotate(180deg)!important}
 .pro .sb-link svg{width:18px;height:18px}
 .pro .sb-tog,.sb-tog{font-size:12.5px!important}
 .sb-link .count{font-size:11.5px}
+
+/* Side menu: long labels shorten with … instead of widening the menu */
+.sb-items,.sb-sec{min-width:0}.sb-link{min-width:0}
+.sb-link>span{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sb-link .count{flex:none}
+.sb-tog{box-sizing:border-box;max-width:100%}

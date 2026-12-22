@@ -1,7 +1,7 @@
 // Goals & KPIs: targets per employee (e.g. TikTok 10,000 followers this month), progress against the clock,
 // a weighted score per person, and Excel / PDF scorecards. The owner (staff.manage) sets goals for everyone;
 // each person sees their own and records progress. Some goals count themselves from data already in the hub.
-import { db, state, can, esc, icon, modal, toast, fail, fmtDate, confirmBox, avatarHtml, rpc, ROLE_LABEL } from '../core.js';
+import { db, state, can, esc, icon, modal, toast, fail, fmtDate, confirmBox, avatarHtml, rpc, ROLE_LABEL, timeAgo } from '../core.js';
 import { abDate } from '../calls-common.js';
 import { counts as dcCounts, badge as dcBadge, openThread } from '../discussion.js';
 
@@ -224,8 +224,32 @@ export async function render(el) {
       <button class="btn" id="xl">${icon('file')} Excel</button><button class="btn" id="pdf">${icon('file')} PDF</button>
       <span id="live" class="pf-kind open" title="Changes made by anyone appear here within a second">● Live</span>
       <button class="btn btn-gold" id="new">${icon('plus')} ${boss ? 'New goal' : 'Add my own goal'}</button></div>
+    <div id="inbox"></div>
     <div id="body"><div class="loading"><div class="spin"></div></div></div>`;
   const $ = (s) => el.querySelector(s);
+  // New comments & questions on goals that you haven't opened yet (this is the red number on the menu)
+  let unread = [];
+  async function paintInbox() {
+    let data = []; try { ({ data } = await db.rpc('discussion_unread')); } catch { /* keep the page working */ }
+    unread = (data || []).filter((x) => x.entity === 'goal');
+    const box = $('#inbox'); if (!box) return;
+    box.innerHTML = !unread.length ? '' : `<div class="card pf-inbox"><div class="card-b">
+      <div class="pf-ib-h">${icon('chat')}<b>${unread.length === 1 ? '1 new comment or question for you' : `${unread.length} new comments or questions for you`}</b><small>This is the red number on the menu. Open it to read and reply; the number then goes away.</small></div>
+      ${unread.map((x) => { const a = personOf(x.author_id), forWho = x.goal_user && x.goal_user !== x.author_id ? ` (${esc(nameOf(x.goal_user))}'s goal)` : '';
+        return `<div class="pf-ib-r">${avatarHtml(a, 'avatar')}<div class="pf-ib-t"><div><b>${esc(a.full_name || a.email || 'Someone')}</b> ${x.kind === 'question' ? '<span class="pf-ib-q">asked a question</span>' : 'commented'} on <b>“${esc(x.title || 'a goal')}”</b>${forWho} · <small>${esc(timeAgo(x.created_at))}</small></div>
+          <div class="pf-ib-b">“${esc(x.body)}${x.body?.length >= 140 ? '…' : ''}”</div></div><button class="btn btn-sm btn-gold" data-ib="${x.entity_id}" data-t="${esc(x.title || '')}">${icon('chat')} Open &amp; reply</button></div>`; }).join('')}</div></div>`;
+    box.querySelectorAll('[data-ib]').forEach((b) => (b.onclick = () => openThread('goal', b.dataset.ib, b.dataset.t, () => { paintInbox(); load(true); })));
+    // a note on each person's scorecard
+    el.querySelectorAll('.pf-person').forEach((c) => { c.querySelector('.pf-new')?.remove(); const n = unread.filter((x) => x.goal_user === c.dataset.u).length;
+      if (n) c.querySelector('.pf-ph > div')?.insertAdjacentHTML('beforeend', `<span class="pf-new">${icon('chat')} ${n} new comment${n > 1 ? 's' : ''}</span>`); });
+  }
+  if (!document.getElementById('pf-ib-css')) document.head.insertAdjacentHTML('beforeend', `<style id="pf-ib-css">
+    .pf-inbox{border:1px solid #F2C462!important;background:#FFFBF0!important;margin-bottom:16px}.pf-inbox .card-b{display:flex;flex-direction:column;gap:10px}
+    .pf-ib-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:#0B2A5C}.pf-ib-h b{font-size:15.5px}.pf-ib-h small{color:#667085;flex-basis:100%;margin-left:28px}
+    .pf-ib-r{display:flex;gap:12px;align-items:center;padding:10px 12px;background:#fff;border:1px solid #EAD9B0;border-radius:12px}.pf-ib-t{flex:1;min-width:0;font-size:13.5px;color:#344054}
+    .pf-ib-b{margin-top:3px;color:#475467;font-style:italic}.pf-ib-q{color:#B42318;font-weight:700}
+    .pf-new{display:inline-flex;align-items:center;gap:4px;margin-top:4px;font-size:11.5px;font-weight:700;color:#B42318;background:#FEF3F2;border-radius:99px;padding:2px 8px;width:fit-content}
+    @media (max-width:640px){.pf-ib-r{flex-wrap:wrap}}</style>`);
   const sync = () => { el.querySelectorAll('#per button').forEach((b) => b.classList.toggle('on', b.dataset.k === per)); if (boss) $('#who').value = who; };
   $('#per').onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return; per = k; sessionStorage.setItem('gi_goal_per', k); sync(); load(); };
   if (boss) $('#who').onchange = (e) => { who = e.target.value; load(); };
@@ -240,7 +264,7 @@ export async function render(el) {
     try {
       const [, from, to] = P[per];
       rows = await loadGoals({ from, to, user: who === 'all' ? null : who });
-      if (my === seq) { draw(); $('#live').title = `Live · updated ${new Date().toLocaleTimeString('en-CA')}`; }
+      if (my === seq) { draw(); paintInbox(); $('#live').title = `Live · updated ${new Date().toLocaleTimeString('en-CA')}`; }
     } catch (err) { $('#body').innerHTML = `<div class="alert err">${esc(err.message)}</div>`; }
   }
 
