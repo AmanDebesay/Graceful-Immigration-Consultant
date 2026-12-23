@@ -3,7 +3,7 @@
 // Nothing reaches the client file until a staff member ticks what to keep and presses Apply.
 import { db, state, can, esc, icon, fmtDate, fmtDateTime, modal, toast, fail, callFn } from './core.js';
 
-const Q = () => import('/public/js/qfields.js?v=1');
+const Q = () => import('/public/js/qfields.js?v=2');
 const STATUS = { sent: ['Sent', '#175CD3', '#EFF8FF'], in_progress: ['Client started', '#B54708', '#FFFAEB'], submitted: ['Ready to review', '#067647', '#ECFDF3'],
   applied: ['Applied to file', '#475467', '#F2F4F7'], cancelled: ['Replaced', '#98A2B3', '#F9FAFB'] };
 const badge = (s) => { const [t, c, b] = STATUS[s] || [s, '#475467', '#F2F4F7']; return `<span style="font-size:12px;font-weight:600;color:${c};background:${b};border-radius:99px;padding:2px 9px">${t}</span>`; };
@@ -15,31 +15,38 @@ const getTo = (c, to) => { const [k, ...path] = to.split('.'); let v = k === 'c'
 export async function questionnaireBox(c, again) {
   const { data } = await db.from('client_questionnaires').select('id, sections, status, sent_to, sent_at, opened_at, submitted_at, applied_at, expires_at').eq('contact_id', c.id).order('sent_at', { ascending: false }).limit(20);
   const list = (data || []).filter((q, i) => q.status !== 'cancelled' || i < 3);
-  const { sectionByKey } = await Q();
+  const { sectionByKey, SECTIONS, sectionState } = await Q();
   const pf = c.profile || {};
-  const onFile = [['education', 'Education'], ['work', 'Work'], ['travel', 'Travel'], ['family_members', 'Family']].filter(([k]) => Array.isArray(pf[k]) && pf[k].length);
+  const onFile = SECTIONS.filter((s) => s.list).map((s) => [s.to.slice(2), s.title.split(' ')[0] === 'Your' ? s.title : s.title]).filter(([k]) => Array.isArray(pf[k]) && pf[k].length);
+  const more = SECTIONS.filter((s) => !s.list && !CORE.includes(s.key) && sectionState(c, s).done);
   const html = `${list.length ? list.map((q) => `<div class="kn-kv" style="grid-template-columns:1fr auto;align-items:center"><span style="color:inherit">
       ${badge(q.status === 'sent' || q.status === 'in_progress' ? (Date.parse(q.expires_at) < Date.now() ? 'cancelled' : q.status) : q.status)}
       <small class="dk-muted">${q.sections.map((s) => esc(sectionByKey(s)?.title || s)).join(' · ')}</small><br>
       <small class="dk-muted">Sent ${fmtDate(q.sent_at)}${q.sent_to ? ' to ' + esc(q.sent_to) : ''}${q.opened_at ? ' · opened' : ''}${q.submitted_at ? ' · received ' + fmtDateTime(q.submitted_at) : ''}${q.applied_at ? ' · applied ' + fmtDate(q.applied_at) : ''}</small></span>
       ${['submitted', 'applied'].includes(q.status) ? `<button class="btn btn-sm ${q.status === 'submitted' ? 'btn-primary' : 'btn-ghost'}" data-qrev="${q.id}">${q.status === 'submitted' ? 'Review &amp; apply' : 'View answers'}</button>` : ''}</div>`).join('')
     : '<p class="dk-muted" style="margin:0">No questionnaire sent yet. Send one so the client types their own details (names, passport, address, education, work, travel, family) instead of you copying them.</p>'}
-    ${onFile.length ? `<div class="kn-sub">Lists on file</div><div class="row" style="gap:6px;flex-wrap:wrap">${onFile.map(([k, t]) => `<button class="btn btn-sm btn-ghost" data-qlist="${k}">${t} (${pf[k].length})</button>`).join('')}</div>` : ''}`;
+    ${onFile.length ? `<div class="kn-sub">Lists on file</div><div class="row" style="gap:6px;flex-wrap:wrap">${onFile.map(([k, t]) => `<button class="btn btn-sm btn-ghost" data-qlist="${k}">${esc(t)} (${pf[k].length})</button>`).join('')}</div>` : ''}
+    ${more.length ? `<div class="kn-sub">More answers on file</div><div class="row" style="gap:6px;flex-wrap:wrap">${more.map((s) => `<button class="btn btn-sm btn-ghost" data-qsec="${s.key}">${esc(s.title)}</button>`).join('')}</div>` : ''}`;
   const wire = (root) => {
     root.querySelector('[data-qsend]')?.addEventListener('click', () => sendQuestionnaire(c, again).catch(fail));
     root.querySelectorAll('[data-qrev]').forEach((b) => (b.onclick = () => review(c, b.dataset.qrev, again).catch(fail)));
     root.querySelectorAll('[data-qlist]').forEach((b) => (b.onclick = () => showList(c, b.dataset.qlist).catch(fail)));
+    root.querySelectorAll('[data-qsec]').forEach((b) => (b.onclick = () => showSection(c, b.dataset.qsec).catch(fail)));
   };
   return { html, wire, canSend: can('crm.edit') };
 }
 
-async function sendQuestionnaire(c, again) {
+// The everyday sections; the rest (spousal, Group of Five, PR detail) are asked from the case's Application information panel.
+const CORE = ['personal', 'passport', 'contact', 'status', 'education', 'work', 'travel', 'family', 'background'];
+
+/** Send dialog. opts.pre: sections to tick (default: core sections still missing); opts.caseId; opts.who: e.g. "Sponsor in Canada". */
+export async function sendQuestionnaire(c, again, opts = {}) {
   const { SECTIONS } = await Q();
   const pf = c.profile || {};
   // Suggest only what is still missing; everything can be ticked.
-  const missing = (s) => s.list ? !(getTo(c, s.to) || []).length : s.fields.some((f) => f.req && !getTo(c, f.to));
-  modal({ title: 'Send a questionnaire', wide: true,
-    body: `<p class="dk-muted" style="margin-top:0">The client gets a private link by email (30 days, no account needed). They can save and come back. You review the answers before anything goes into the file.</p>
+  const missing = (s) => opts.pre ? opts.pre.includes(s.key) : CORE.includes(s.key) && (s.list ? !(getTo(c, s.to) || []).length : s.fields.some((f) => f.req && !getTo(c, f.to)));
+  modal({ title: `Send a questionnaire${opts.who ? ' · ' + esc(c.full_name) : ''}`, wide: true,
+    body: `${opts.who ? `<p style="margin-top:0"><b>${esc(opts.who)}</b> · ticked: what this person's file is still missing for the application.</p>` : ''}<p class="dk-muted" style="margin-top:0">The client gets a private link by email (30 days, no account needed). They can save and come back. You review the answers before anything goes into the file.</p>
       <div class="field"><label>Sections to ask</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 14px">${SECTIONS.map((s) => `<label class="check" style="margin:0"><input type="checkbox" name="qs" value="${s.key}" ${missing(s) ? 'checked' : ''}><span>${esc(s.title)}</span></label>`).join('')}</div>
         <small class="dk-muted">Ticked: what the file is still missing.${pf.passport_number ? '' : ' Tip: the passport details can also be read from a photo with Read passport (Applicant information).'}</small></div>
       <div class="field"><label for="qTo">Client email</label><input class="input" id="qTo" type="email" value="${esc(c.email || '')}" placeholder="name@example.com"></div>
@@ -49,7 +56,7 @@ async function sendQuestionnaire(c, again) {
       const sections = [...m.querySelectorAll('[name=qs]:checked')].map((x) => x.value);
       if (!sections.length) throw new Error('Tick at least one section.');
       const send = m.querySelector('#qSend').checked;
-      const r = await callFn('questionnaire', { action: 'create', contact_id: c.id, sections, email: m.querySelector('#qTo').value.trim(), send });
+      const r = await callFn('questionnaire', { action: 'create', contact_id: c.id, case_id: opts.caseId || null, sections, email: m.querySelector('#qTo').value.trim(), send });
       if (r?.error) throw new Error(r.error);
       if (r.emailed) toast('Questionnaire emailed to the client');
       if (!r.emailed || r.warning) modal({ title: 'Questionnaire link', body: `${r.warning ? `<p style="color:#B42318">${esc(r.warning)}</p>` : '<p>Send this private link to the client yourself (it works for 30 days and is shown only now):</p>'}
@@ -127,4 +134,10 @@ async function showList(c, key) {
   const s = SECTIONS.find((x) => x.to === 'p.' + key), rows = (c.profile || {})[key] || [];
   modal({ title: s.title, wide: true, body: `<div style="overflow:auto"><table class="table" style="font-size:12.5px"><thead><tr>${s.fields.map((f) => `<th>${esc(f.label)}</th>`).join('')}</tr></thead>
     <tbody>${rows.map((r) => `<tr>${s.fields.map((f) => `<td>${show(r[f.k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`, actions: [{ label: 'Close' }] });
+}
+
+async function showSection(c, key) {
+  const { sectionByKey } = await Q();
+  const s = sectionByKey(key);
+  modal({ title: s.title, wide: true, body: `<table class="table" style="font-size:13px"><tbody>${s.fields.map((f) => `<tr><td style="width:55%">${esc(f.label)}</td><td>${show(getTo(c, f.to))}</td></tr>`).join('')}</tbody></table>`, actions: [{ label: 'Close' }] });
 }

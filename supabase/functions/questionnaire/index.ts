@@ -5,9 +5,15 @@
 import { adminClient, callerProfile, corsHeaders, escapeHtml, hasPerm, json, notifyStaff, rateLimit, sendEmail, sha256 } from "../_shared/common.ts";
 
 const SITE = "https://gracefulimmigration.ca";
-const SECTIONS = ["personal", "passport", "contact", "status", "education", "work", "travel", "family", "background"];
+// Keep in step with public/js/qfields.js (the questions themselves live there).
 const TITLES: Record<string, string> = { personal: "About you", passport: "Passport", contact: "Contact & address", status: "Status & past applications",
-  education: "Education", work: "Work & activities", travel: "Travel history", family: "Family members", background: "Background questions" };
+  education: "Education", work: "Work & activities", travel: "Travel history", family: "Family members", app_details: "Your application details", languages: "Languages",
+  residences: "Countries you have lived in", addresses: "Address history", edu_summary: "Years of school", previous_relationships: "Previous marriages and relationships",
+  relatives_canada: "Relatives in Canada", organizations: "Organizations and groups", government: "Government positions", military: "Military, police and national service",
+  sponsor_status: "Your status as the sponsor", eligibility: "Sponsor eligibility questions", past_sponsorships: "People you sponsored before",
+  relationship: "Your relationship", rel_visits: "Times you spent together", refugee: "Your refugee story and situation", g5_sponsor: "Group of Five member questions", child_info: "About the child you are sponsoring",
+  background: "Background questions" };
+const SECTIONS = Object.keys(TITLES);
 const MAX_ANSWERS = 200_000;
 
 /** Keeps only the sections asked for, as plain strings / lists of plain-string rows. */

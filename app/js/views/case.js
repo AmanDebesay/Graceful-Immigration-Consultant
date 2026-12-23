@@ -39,6 +39,7 @@ export async function render(el, [id], { setTitle }) {
         <a href="#/contacts/${c.contacts?.id}">${esc(c.contacts?.full_name || '')}</a></div><div class="row">${caseBadge(c.status)}${priorityBadge(c.priority)}</div></div>
       <div class="stepper">${steps.map((s, i) => `<div class="st ${i < at ? 'done' : i === at ? 'cur' : ''}"><i>${i < at ? '✓' : i + 1}</i><span>${label[s]}</span></div>`).join('')}</div>
     </div></div>
+    <div class="card" id="appInfo" style="margin-bottom:18px" hidden></div>
     <div class="grid g-main">
       <div class="card"><div class="card-h"><h3>Key details</h3></div><div class="card-b"><dl class="kv">
         <dt>Opened</dt><dd>${fmtDate(c.opened_on)}</dd><dt>Submitted</dt><dd>${fmtDate(c.submitted_on)}</dd>${expected ? `<dt>Expected decision</dt><dd title="${esc(pt.note || '')}: ${pt.months} months typical">${expected.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' })}${expected < new Date() ? ' <span class="badge b-AMBER">past typical time</span>' : ''}</dd>` : ''}
@@ -58,6 +59,8 @@ export async function render(el, [id], { setTitle }) {
         ${(log || []).length ? `<div class="card"><div class="card-h"><h3>History</h3></div><div class="card-b" style="font-size:13px">${log.map((l) => `<div class="check"><span style="flex:1">${l.action === 'created' ? 'Case opened' : `Status: ${esc(label[l.details.from] || l.details.from)} → <b>${esc(label[l.details.to] || l.details.to)}</b>`}</span><small>${fmtDateTime(l.created_at)}</small></div>`).join('')}</div></div>` : ''}
       </div></div>`;
   el.querySelector('#ed')?.addEventListener('click', () => editCase(c));
+  // Spousal / dependent child / Group of Five: what each person must still give, and a link to ask for it
+  if (can('crm.view')) import('../app-info.js').then(({ appInfoPanel }) => appInfoPanel(el.querySelector('#appInfo'), c)).catch(fail);
   // Who else has this file open right now
   import('../presence.js').then(({ viewersOf, onPresence }) => {
     const host = el.querySelector('#viewing'); if (!host) return;
