@@ -40,6 +40,10 @@
     .banner.ok{background:#ECFDF3;color:#067647}.banner.err{background:#FEF3F2;color:#B42318}.banner.info{background:#EFF8FF;color:#1849A9}
     .loading{text-align:center;padding:60px;color:#667085}
     .bad{border-color:#F04438!important}
+    .msg{white-space:pre-wrap;font-size:16px;line-height:1.6;margin-top:8px}.msg.en{font-size:14px;color:#475467;border-top:1px dashed #D0D5DD;padding-top:10px;margin-top:12px}
+    .doc{display:flex;gap:12px;align-items:center;border:1px solid #E7E9F0;border-radius:12px;padding:12px 14px;margin-top:10px;background:#FAFBFD;flex-wrap:wrap}
+    .doc b{flex:1 1 220px}.doc small{display:block;color:#067647;font-size:12.5px;margin-top:3px}.doc small.err{color:#B42318}
+    .up{border:1px solid #0B2A5C;background:#fff;color:#0B2A5C;border-radius:10px;padding:9px 14px;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}.up input{display:none}
     @media (max-width:600px){.grid{grid-template-columns:minmax(0,1fr)}.prog{display:none}.foot small{display:none}.btn{flex:1}}
   </style>
 </head>
@@ -62,7 +66,7 @@
   const call = (body) => fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: KEY, Authorization: 'Bearer ' + KEY }, body: JSON.stringify({ token, ...body }) })
     .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Something went wrong. Please try again.'); return j; });
   const msg = (cls, html) => `<div class="banner ${cls}">${html}</div>`;
-  let sections = [], dirty = false;
+  let sections = [], dirty = false, docs = [], files = [];
 
   const input = (f, name, v) => {
     const id = 'f_' + name.replace(/\W/g, '_');
@@ -74,14 +78,22 @@
   const item = (s, row, i) => `<div class="item" data-i><div class="n">${esc(s.title)} ${i + 1}</div><button type="button" class="rm" data-rm>Remove</button>
     <div class="grid">${s.fields.map((f) => `<div>${input(f, `${s.key}[${i}].${f.k}`, row[f.k])}</div>`).join('')}</div></div>`;
 
-  function render(first, answers) {
+  const docRow = (label, i) => { const mine = files.filter((f) => f.req === i);
+    return `<div class="doc" data-doc="${i}"><b>${esc(label)}${mine.map((f) => `<small>✓ ${esc(f.name)}</small>`).join('')}<small class="st"></small></b>
+      <label class="up">${mine.length ? 'Add another file' : 'Upload'}<input type="file" multiple data-req="${i}" accept=".pdf,.jpg,.jpeg,.png,.heic,.webp,.doc,.docx,.xls,.xlsx,.txt"></label></div>`; };
+  function render(r) {
+    const first = r.first, answers = r.answers || {};
     main.innerHTML = `<div class="card"><h1>Hello${first ? ' ' + esc(first) : ''},</h1>
-        <p class="muted">Please fill in the sections below for your immigration file. Fields marked <b style="color:#B42318">*</b> are needed. If you don't know something, leave it empty and we will ask you.
+        <p class="muted">${sections.length ? `Please fill in the sections below for your immigration file. Fields marked <b style="color:#B42318">*</b> are needed. If you don't know something, leave it empty and we will ask you.` : 'Please read the message and send what we asked for below.'}
         You can press <b>Save &amp; finish later</b> and come back with the same link from your email.</p></div>
+      ${r.message ? `<div class="card"><h2>Message from our office</h2>${r.message_tr ? `<div class="msg" dir="auto">${esc(r.message_tr)}</div><div class="msg en"><b>In English:</b>\n${esc(r.message)}</div>` : `<div class="msg">${esc(r.message)}</div>`}</div>` : ''}
+      ${docs.length ? `<div class="card"><h2>Documents to upload</h2><p class="muted">Take a clear photo or scan of each page, or upload a PDF. Files go straight to your file at our office.</p>${docs.map(docRow).join('')}</div>` : ''}
       ${sections.map((key) => { const s = sectionByKey(key); if (!s) return ''; const a = answers[key] || (s.list ? [] : {});
         return `<div class="card" data-sec="${s.key}"><h2>${esc(s.title)}</h2>${s.intro ? `<p class="muted">${esc(s.intro)}</p>` : ''}
           ${s.list ? `<div data-items>${(a.length ? a : [{}]).map((r, i) => item(s, r, i)).join('')}</div><button type="button" class="add" data-add="${s.key}">+ Add another</button>`
             : `<div class="grid">${s.fields.map((f) => `<div class="${f.type === 'textarea' || f.label.length > 60 ? 'wide' : ''}">${input(f, `${s.key}.${f.k}`, a[f.k])}</div>`).join('')}</div>`}</div>`; }).join('')}
+      <div class="card"><h2>Your reply or questions</h2><p class="muted">Anything you want to tell us or ask us. You can write in your own language.</p>
+        <textarea class="in" id="reply" dir="auto" style="margin-top:10px">${esc(r.reply || '')}</textarea></div>
       <div class="card"><p class="muted">By sending, you confirm the information is true and complete to the best of your knowledge. It goes only to Graceful Immigration Consultant Inc. and is used for your file.</p></div>`;
     foot.hidden = false; document.getElementById('prog').hidden = false; progress();
   }
@@ -108,6 +120,31 @@
     return req;
   }
 
+  async function putChunks(url, file, onP) {
+    const CH = 320 * 1024 * 16; let start = 0, res;
+    while (start < file.size) { const end = Math.min(start + CH, file.size);
+      res = await fetch(url, { method: 'PUT', headers: { 'Content-Range': `bytes ${start}-${end - 1}/${file.size}` }, body: file.slice(start, end) });
+      if (!res.ok) throw new Error(`Upload failed (${res.status}). Please try again.`); start = end; onP(end / file.size); }
+    return res.json();
+  }
+  main.addEventListener('change', async (e) => {
+    const inp = e.target.closest('input[type=file][data-req]'); if (!inp || !inp.files.length) return;
+    const i = +inp.dataset.req, row = inp.closest('[data-doc]'), st = row.querySelector('.st'), list = [...inp.files];
+    inp.disabled = true; st.className = 'st';
+    try {
+      for (const [n, f] of list.entries()) {
+        if (!f.size) throw new Error(`“${f.name}” is empty.`);
+        if (f.size > 50 * 1024 * 1024) throw new Error(`“${f.name}” is larger than 50 MB.`);
+        const pre = list.length > 1 ? `${n + 1} of ${list.length}: ` : '';
+        st.textContent = `${pre}uploading ${f.name}…`;
+        const { upload_url } = await call({ action: 'upload_session', req: i, file_name: f.name, size: f.size });
+        const item = await putChunks(upload_url, f, (p) => (st.textContent = `${pre}uploading ${f.name}… ${Math.round(p * 100)}%`));
+        const r = await call({ action: 'register', req: i, item_id: item.id });
+        files.push({ req: i, name: r.name || f.name });
+      }
+      row.outerHTML = docRow(docs[i], i);
+    } catch (err) { st.className = 'st err'; st.textContent = err.message; inp.disabled = false; }
+  });
   main.addEventListener('input', () => { dirty = true; progress(); document.getElementById('saved').textContent = 'Not saved yet.'; });
   main.addEventListener('click', (e) => {
     const add = e.target.closest('[data-add]');
@@ -126,7 +163,7 @@
         if (empty.length) { empty.forEach((x) => x.classList.add('bad')); empty[0].scrollIntoView({ behavior: 'smooth', block: 'center' }); empty[0].focus(); throw new Error('Please fill in the fields marked with a red border (or type “unknown”).'); }
         if (!confirm('Send your answers to our office now? You will not be able to change them here afterwards.')) return;
       }
-      await call({ action: submit ? 'submit' : 'save', answers: collect() });
+      await call({ action: submit ? 'submit' : 'save', answers: collect(), reply: document.getElementById('reply')?.value || '' });
       dirty = false;
       if (submit) { foot.hidden = true; document.getElementById('prog').hidden = true; main.innerHTML = `<div class="card">${msg('ok', '<b>Thank you! Your answers were sent to our office.</b>')}<p class="muted">We will review them and contact you if we need anything else. You can close this page.</p></div>`; scrollTo(0, 0); }
       else document.getElementById('saved').textContent = `Saved at ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Use the same link to continue.`;
@@ -139,7 +176,7 @@
   if (!token) main.innerHTML = `<div class="card">${msg('err', 'This link is not complete. Please open the link from your email again.')}</div>`;
   else call({ action: 'get' }).then((r) => {
     if (r.submitted) { main.innerHTML = `<div class="card">${msg('ok', '<b>Your answers were already sent to our office. Thank you!</b>')}<p class="muted">If something changed, please email us or call (403) 915-4230.</p></div>`; return; }
-    sections = r.sections || []; render(r.first, r.answers || {});
+    sections = r.sections || []; docs = r.docs || []; files = r.files || []; render(r);
   }).catch((e) => { main.innerHTML = `<div class="card">${msg('err', esc(e.message))}<p class="muted">Questions? Call (403) 915-4230.</p></div>`; });
 </script>
 </body>

@@ -60,17 +60,24 @@ export function prefill(c, sp) {
   const paFamily = (p.family_name || pn.family || '').toUpperCase(), paGiven = p.given_names || pn.given;
   const inCan = isCanada(c?.country), pm = marital(p.marital_status) || spM;
   const a = age(sp?.date_of_birth);
+  // Answers the sponsor gave by questionnaire (Your status as the sponsor, eligibility questions, previous relationships).
+  const so = s.sponsor || {}, el = s.eligibility || {}, prev = (Array.isArray(s.previous_relationships) ? s.previous_relationships : [])[0];
+  const yn = (x) => (x === 'Yes' ? 'Y' : x === 'No' ? 'N' : '');
+  const ea = { q1: a == null ? '' : a >= 18 ? 'Y' : 'N' };
+  for (let i = 1; i <= 18; i++) if (yn(el['q' + i])) ea['q' + i] = yn(el['q' + i]);
+  const st = status || (/permanent/i.test(so.status || '') ? '4' : /indian/i.test(so.status || '') ? '5' : '');
+  const prN = split(so.name_at_pr), pv = prev ? split(prev.name) : {};
   return {
-    lang: '01', proceed: '', cosigner: 'N',
+    lang: '01', proceed: '', cosigner: so.cosigner === 'Yes' ? 'Y' : 'N',
     pa: { family: paFamily, given: paGiven, dob: iso(c?.date_of_birth), rel: pm === '01' ? (inCan ? '12' : '11') : pm === '03' ? (inCan ? '19' : '13') : '', relOther: '', conjugalFrom: '' },
     sp: { family: (s.family_name || sn.family || '').toUpperCase(), given: s.given_names || sn.given, dob: iso(sp?.date_of_birth), alias: s.other_names ? 'Y' : '', aliasFamily: '', aliasGiven: s.other_names || '',
-      sex: gender(s.gender), birthCity: city(s.place_of_birth), birthCountry: countryCode(s.country_of_birth), status, uci: s.uci || '', statusDate: '', sameName: '', prFamily: '', prGiven: '',
+      sex: gender(s.gender), birthCity: city(s.place_of_birth), birthCountry: countryCode(s.country_of_birth), status: st, uci: s.uci || '', statusDate: iso(so.since), sameName: so.name_at_pr ? 'N' : '', prFamily: so.name_at_pr ? prN.family : '', prGiven: so.name_at_pr ? prN.given : '',
       marital: spM, marriageDate: iso(s.marriage_date), spouseFamily: ['01', '03'].includes(spM) ? paFamily : '', spouseGiven: ['01', '03'].includes(spM) ? paGiven : '',
-      prev: '', prevFamily: '', prevGiven: '', prevDob: '', prevType: '', prevFrom: '', prevTo: '' },
+      prev: prev ? 'Y' : '', prevFamily: pv.family || '', prevGiven: pv.given || '', prevDob: iso(prev?.dob), prevType: prev?.type === 'Married' ? '01' : prev?.type === 'Common-law' ? '03' : '', prevFrom: iso(prev?.from), prevTo: iso(prev?.to) },
     mail: { pobox: '', apt: '', num: '', street: sp?.address || '', city: sp?.city || '', country: countryCode(sp?.country), province: isCanada(sp?.country) ? provCode(sp?.province) : '', postal: sp?.postal_code || '', district: '' },
     sameAddr: sp?.address ? 'Y' : '', home: {}, phone: phone(sp?.phone), alt: { na: true, number: '', type: '' }, email: sp?.email || '',
-    outsideCan: sp?.country ? (isCanada(sp.country) ? 'N' : '') : '', liveQC: sp?.country ? (provCode(sp?.province) === '05' ? 'Y' : 'N') : '',
-    ea: { q1: a == null ? '' : a >= 18 ? 'Y' : 'N' }, eaDetails: '',
+    outsideCan: so.lives_in_canada === 'Yes' ? 'N' : sp?.country ? (isCanada(sp.country) ? 'N' : '') : '', liveQC: sp?.country ? (provCode(sp?.province) === '05' ? 'Y' : 'N') : '',
+    ea, eaDetails: el.details || '',
     co: { phone: { na: true, number: '', type: '02' } }, cea: {}, ceaDetails: '',
   };
 }

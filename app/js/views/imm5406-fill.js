@@ -37,7 +37,7 @@ export function prefill(c) {
     spouse: {}, parents: [{}, {}], children: [], siblings: [],
   };
   for (const m of Array.isArray(pf.family_members) ? pf.family_members : []) {
-    const n = split(m.name), p = { ...n, dob: iso(m.dob), cob: m.birth_country || '', address: m.address || '', marital: marital(m.marital), deceased: m.deceased === 'Yes' || m.deceased === true };
+    const n = split(m.name), p = { ...n, dob: iso(m.dob), cob: m.birth_country || '', address: m.address || '', email: m.email || '', marital: marital(m.marital), deceased: m.deceased === 'Yes' || m.deceased === true };
     const r = String(m.relationship || '').toLowerCase();
     if (r.startsWith('spouse') && !v.spouse.family) v.spouse = p;
     else if (r === 'mother' && !v.parents[0].family) v.parents[0] = p;

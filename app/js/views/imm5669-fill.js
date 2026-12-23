@@ -50,21 +50,29 @@ export function prefill(c, file) {
   const said = (k) => bgF[k] || (bgQ[k] ? String(bgQ[k]).toLowerCase() : '');
   const no = (...ks) => (ks.every((k) => said(k) === 'no') ? 'no' : '');
   const fam = Array.isArray(pf.family_members) ? pf.family_members : [];
-  const parent = (rel) => { const m = fam.find((x) => String(x.relationship || '').toLowerCase() === rel); if (!m) return {}; return { ...split(m.name), dob: iso(m.dob), country: m.birth_country || '', dead: m.deceased === 'Yes' }; };
+  const parent = (rel) => { const m = fam.find((x) => String(x.relationship || '').toLowerCase() === rel); if (!m) return {}; return { ...split(m.name), dob: iso(m.dob), city: m.birth_city || '', country: m.birth_country || '', dead: m.deceased === 'Yes', death: iso(m.death_date) }; };
   const acts = (h.activities || []).length ? h.activities.map((r) => ({ from: ym(r.from), to: ym(r.to), activity: r.activity || '', city: place(r.city, r.country), status: r.status || '', employer: r.org || '' }))
-    : (pf.work || []).map((r) => ({ from: ym(r.from), to: ym(r.to), activity: r.activity || '', city: place(r.city, r.country), status: '', employer: r.employer || '' }));
+    : (pf.work || []).map((r) => ({ from: ym(r.from), to: ym(r.to), activity: r.activity || '', city: place(r.city, r.country), status: r.status || '', employer: r.employer || '' }));
+  const rows = (k) => (Array.isArray(pf[k]) ? pf[k] : []);
+  // Military service grouped by country (the form has two country blocks).
+  const mil = [];
+  for (const r of rows('military')) { let g = mil.find((x) => x.country === (r.country || '')); if (!g && mil.length < 2) mil.push(g = { country: r.country || '', rows: [] }); g?.rows.push({ from: ym(r.from), to: ym(r.to), branch: r.branch || '', rank: r.rank || '', combat: r.combat || '', reason: r.ended || '' }); }
+  while (mil.length < 2) mil.push({ country: '', rows: [] });
+  const ed = pf.edu || {};
   return {
     who: 'pa', uci: pf.uci || '',
-    family: (pf.family_name || nm.family || '').toUpperCase(), given: pf.given_names || nm.given, native_name: '', dob: iso(c.date_of_birth),
+    family: (pf.family_name || nm.family || '').toUpperCase(), given: pf.given_names || nm.given, native_name: pf.native_name || '', dob: iso(c.date_of_birth),
     father: parent('father'), mother: parent('mother'),
     bg: { a: no('criminal'), b: no('criminal'), c: '', d: no('refused'), e: no('refused'), f: no('war'), g: '', h: '', i: '', j: no('detained'), k: no('medical') },
     bg_details: bgQ.details || '',
-    years: {},
+    years: { elementary: ed.elementary || '', secondary: ed.secondary || '', university: ed.university || '', trade: ed.trade || '' },
     education: (pf.education || []).map((r) => ({ from: ym(r.from), to: ym(r.to), school: r.school || '', city: place(r.city, r.country), cert: r.credential || '', field: r.field || '' })),
     history: acts,
-    memberships: [], government: [],
-    military: [{ country: '', rows: [] }, { country: '', rows: [] }],
-    addresses: (h.addresses || []).map((r) => ({ from: ym(r.from), to: ym(r.to), street: r.address || '', city: r.city || '', province: '', postal: '', country: r.country || '' })),
+    memberships: rows('organizations').map((r) => ({ from: ym(r.from), to: ym(r.to), org: r.name || '', type: r.type || '', position: r.role || '', city: r.place || '' })),
+    government: rows('government').map((r) => ({ from: ym(r.from), to: ym(r.to), jurisdiction: r.country || '', dept: r.department || '', position: r.position || '' })),
+    military: mil,
+    addresses: (h.addresses || []).length ? h.addresses.map((r) => ({ from: ym(r.from), to: ym(r.to), street: r.address || '', city: r.city || '', province: '', postal: '', country: r.country || '' }))
+      : rows('addresses').map((r) => ({ from: ym(r.from), to: ym(r.to), street: r.street || '', city: r.city || '', province: r.province || '', postal: r.postal || '', country: r.country || '' })),
   };
 }
 function shape(v) {

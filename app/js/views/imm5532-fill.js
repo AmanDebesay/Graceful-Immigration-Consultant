@@ -36,13 +36,29 @@ export function prefill(c, sp, spFile) {
   const s = sp?.profile || {}, h = spFile?.history || {}, fiveAgo = `${new Date().getFullYear() - 5}-01`;
   const recent = (r) => !r.to || ym(r.to) >= fiveAgo;
   const edu = (s.education || []).map((e) => String(e.credential || '').toLowerCase());
-  const level = edu.some((x) => /master|phd|doctor|post.?grad/.test(x)) ? 'post' : edu.some((x) => /bachelor|degree|diploma|college|univ|bsc|ba\b/.test(x)) ? 'college' : edu.length ? 'secondary' : '';
+  let level = edu.some((x) => /master|phd|doctor|post.?grad/.test(x)) ? 'post' : edu.some((x) => /bachelor|degree|diploma|college|univ|bsc|ba\b/.test(x)) ? 'college' : edu.length ? 'secondary' : '';
+  // Questionnaire answers: the applicant's account of the relationship first, the sponsor's where the applicant left it empty.
+  const a = c?.profile || {}, R = { ...(s.relationship || {}), ...Object.fromEntries(Object.entries(a.relationship || {}).filter(([, x]) => String(x || '').trim())) };
+  const list = (o, k) => (Array.isArray(o[k]) ? o[k] : []);
+  const yes = (x) => (x === 'Yes' ? 'yes' : x === 'No' ? 'no' : '');
+  const se = s.edu || {}, hi = String(se.highest || '');
+  if (hi) level = /master|doctor/i.test(hi) ? 'post' : /college|bachelor|trade/i.test(hi) ? 'college' : /secondary/i.test(hi) ? 'secondary' : /primary/i.test(hi) ? 'elementary' : level;
+  const years = ['elementary', 'secondary', 'university', 'trade'].reduce((t, k) => t + (Number(se[k]) || 0), 0);
+  const prev = (o) => list(o, 'previous_relationships').map((r) => ({ ...split(r.name), dob: iso(r.dob), from: ym(r.from), to: ym(r.to), end: ym(r.to) }));
+  const prevA = prev(s), prevB = prev(a), unders = list(s, 'past_sponsorships').map((r) => ({ ...split(r.name), dob: iso(r.dob), role: 'Sponsor' }));
+  const visits = (list(a, 'rel_visits').length ? list(a, 'rel_visits') : list(s, 'rel_visits')).map((r) => ({ from: iso(r.from), to: iso(r.to), who: r.what || '', same: '', where: r.place || '' }));
+  const lives = s.sponsor?.lives_in_canada;
   return {
-    sponsor: who(sp), pa: who(c), yn: { inCanada: sp && /^\s*canada\s*$/i.test(sp.country || '') ? 'yes' : '' }, text: {},
+    sponsor: who(sp), pa: who(c),
+    yn: { inCanada: yes(lives) || (sp && /^\s*canada\s*$/i.test(sp.country || '') ? 'yes' : ''), arranged: yes(R.arranged), pastUndertaking: unders.length ? 'yes' : '',
+      prevRelA: prevA.length ? 'yes' : '', prevRelB: prevB.length ? 'yes' : '', visited: visits.length ? 'yes' : '' },
+    text: { metWhere: [R.first_meeting, R.first_meeting_place].filter(Boolean).join(', '), metHow: R.how_met || '', togetherSince: R.lived_together || '', notTogetherWhy: R.apart_why || '',
+      languages: R.language || '', communication: R.contact_how || '', more: R.plans || '' },
     employment: (s.work || []).filter(recent).map((r) => ({ from: ym(r.from), to: ym(r.to), employer: [r.employer, r.city, r.country].filter(Boolean).join(', '), occupation: r.activity || '', income: '' })),
-    undertakings: [], dependants: [], edu: { level, years: '' },
-    addresses: (h.addresses || []).filter(recent).map((r) => ({ from: ym(r.from), to: ym(r.to), street: r.address || '', city: r.city || '', province: '', postal: '', country: r.country || '' })),
-    prevA: [], prevB: [], relatedB: [], relativesB: [], visits: [], knowers: [], ceremonies: [],
+    undertakings: unders, dependants: [], edu: { level, years: years || '' },
+    addresses: (h.addresses || []).length ? h.addresses.filter(recent).map((r) => ({ from: ym(r.from), to: ym(r.to), street: r.address || '', city: r.city || '', province: '', postal: '', country: r.country || '' }))
+      : list(s, 'addresses').filter(recent).map((r) => ({ from: ym(r.from), to: ym(r.to), street: r.street || '', city: r.city || '', province: r.province || '', postal: r.postal || '', country: r.country || '' })),
+    prevA, prevB, relatedB: [], relativesB: [], visits, knowers: [], ceremonies: R.ceremony || R.married ? [{ date: '', desc: R.ceremony || 'Wedding', location: R.married || '', guests: '', officiant: '' }] : [],
   };
 }
 function shape(v) {
