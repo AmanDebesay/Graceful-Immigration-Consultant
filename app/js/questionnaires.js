@@ -90,8 +90,13 @@ const show = (v) => (v == null || String(v).trim() === '' ? '<span class="dk-mut
 async function review(c, id, again) {
   const { data: q, error } = await db.from('client_questionnaires').select('*').eq('id', id).single();
   if (error) throw error;
+  return reviewAnswers(c, q, again);
+}
+
+/** Side-by-side review of answers (from the client's link, or read from documents when q has no id), applied only when ticked. */
+export async function reviewAnswers(c, q, again, opts = {}) {
   const { sectionByKey } = await Q();
-  const a = q.answers || {}, ro = q.status !== 'submitted' || !can('crm.edit');
+  const a = q.answers || {}, ro = q.status !== 'submitted' || !can('crm.edit'), who = opts.who || "Client's answer";
   const parts = [];
   for (const key of q.sections) {
     const s = sectionByKey(key); if (!s) continue;
@@ -100,7 +105,7 @@ async function review(c, id, again) {
       const now = getTo(c, s.to) || [];
       parts.push(`<h4 style="margin:16px 0 6px;color:var(--navy)">${esc(s.title)}</h4>${rows.length ? `<div style="overflow:auto"><table class="table" style="font-size:12.5px"><thead><tr>${s.fields.map((f) => `<th>${esc(f.label)}</th>`).join('')}</tr></thead>
         <tbody>${rows.map((r) => `<tr>${s.fields.map((f) => `<td>${show(r[f.k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-        ${ro ? '' : `<label class="check"><input type="checkbox" data-list="${key}" checked><span>Save these ${rows.length} row${rows.length === 1 ? '' : 's'} to the file${now.length ? ` (replaces the ${now.length} on file now)` : ''}</span></label>`}` : '<p class="dk-muted">Left empty.</p>'}`);
+        ${ro ? '' : `<label class="check"><input type="checkbox" data-list="${key}" ${now.length && opts.who ? '' : 'checked'}><span>Save these ${rows.length} row${rows.length === 1 ? '' : 's'} to the file${now.length ? ` (replaces the ${now.length} on file now)` : ''}</span></label>`}` : '<p class="dk-muted">Left empty.</p>'}`);
       continue;
     }
     const sec = a[key] || {};
@@ -110,7 +115,7 @@ async function review(c, id, again) {
       const same = String(cur ?? '').trim().toLowerCase() === nv.toLowerCase();
       return `<tr><td>${ro || same ? '' : `<input type="checkbox" data-f="${key}.${f.k}" ${cur == null || String(cur).trim() === '' ? 'checked' : ''}>`}</td><td>${esc(f.label)}</td><td>${show(cur)}</td><td ${same ? 'class="dk-muted"' : 'style="font-weight:600"'}>${show(nv)}${same ? ' <small>(same)</small>' : ''}</td></tr>`;
     }).join('');
-    parts.push(`<h4 style="margin:16px 0 6px;color:var(--navy)">${esc(s.title)}</h4>${rows ? `<table class="table" style="font-size:13px"><thead><tr><th style="width:28px"></th><th>Question</th><th>On file now</th><th>Client's answer</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="dk-muted">Left empty.</p>'}`);
+    parts.push(`<h4 style="margin:16px 0 6px;color:var(--navy)">${esc(s.title)}</h4>${rows ? `<table class="table" style="font-size:13px"><thead><tr><th style="width:28px"></th><th>Question</th><th>On file now</th><th>${esc(who)}</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="dk-muted">Left empty.</p>'}`);
   }
   if (q.message) parts.unshift(`<h4 style="margin:4px 0 6px;color:var(--navy)">Your message</h4><div style="white-space:pre-wrap;font-size:13px">${esc(q.message)}</div>${q.message_tr ? `<div dir="auto" style="white-space:pre-wrap;font-size:13px;color:var(--muted);margin-top:6px">${esc(q.message_tr)}</div>` : ''}`);
   if (q.reply) parts.unshift(`<div class="alert info" style="white-space:pre-wrap"><b>Client's reply:</b><br><span dir="auto">${esc(q.reply)}</span></div>`);
@@ -125,7 +130,8 @@ async function review(c, id, again) {
   const p = a.personal || {}, fullName = [p.given_names, p.family_name].map((x) => String(x || '').trim()).filter(Boolean).join(' ');
   const nameRow = !ro && fullName && fullName.toLowerCase() !== String(c.full_name || '').toLowerCase()
     ? `<label class="check"><input type="checkbox" id="qName"><span>Also change the client's name on file from “${esc(c.full_name)}” to “${esc(fullName)}”</span></label>` : '';
-  modal({ title: `Questionnaire answers · received ${q.submitted_at ? fmtDateTime(q.submitted_at) : ''}`, wide: true,
+  if (opts.summary) parts.unshift(`<div class="alert info"><b>What the AI found:</b> ${esc(opts.summary)}${(opts.missing || []).length ? `<br><b>Still missing:</b> ${opts.missing.map(esc).join('; ')}` : ''}<br><small>Check each answer against the document before applying.</small></div>`);
+  modal({ title: opts.title || `Questionnaire answers · received ${q.submitted_at ? fmtDateTime(q.submitted_at) : ''}`, wide: true,
     body: `${ro ? '' : `<p class="dk-muted" style="margin-top:0">Ticked answers will be written to the client file. Empty fields on file are ticked for you; changes to something already on file are left for you to decide.</p>
       <div class="row" style="gap:8px;margin-bottom:6px"><button class="btn btn-sm btn-ghost" data-all="1">Tick all changes</button><button class="btn btn-sm btn-ghost" data-all="0">Untick all</button></div>`}
       ${parts.join('')}${nameRow}`,
@@ -151,9 +157,11 @@ async function review(c, id, again) {
       if (profile.country_of_birth && profile.place_of_birth && !String(profile.place_of_birth).includes(',')) profile.place_of_birth = `${profile.place_of_birth}, ${profile.country_of_birth}`;
       const { error: e1 } = n ? await db.from('contacts').update({ ...contact, profile }).eq('id', c.id) : { error: null };
       if (e1) throw new Error(e1.code === '23505' ? 'Another contact already uses that email. Untick the email and try again.' : e1.message);
-      const { error: e2 } = await db.from('client_questionnaires').update({ status: 'applied', applied_by: state.profile.id, applied_at: new Date().toISOString() }).eq('id', q.id);
-      if (e2) throw e2;
-      await db.from('activities').insert({ type: 'note', contact_id: c.id, author_id: state.profile.id, body: `Questionnaire answers applied to the file (${n} item${n === 1 ? '' : 's'}).` });
+      if (q.id) {
+        const { error: e2 } = await db.from('client_questionnaires').update({ status: 'applied', applied_by: state.profile.id, applied_at: new Date().toISOString() }).eq('id', q.id);
+        if (e2) throw e2;
+      }
+      await db.from('activities').insert({ type: 'note', contact_id: c.id, author_id: state.profile.id, body: `${opts.source || 'Questionnaire answers'} applied to the file (${n} item${n === 1 ? '' : 's'}).` });
       Object.assign(c, contact, { profile });
       toast('Applied to the client file'); window.dispatchEvent(new Event('crm-changed')); again();
     } }] });

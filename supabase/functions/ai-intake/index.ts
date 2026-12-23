@@ -756,6 +756,80 @@ Never invent fees or services. Canadian English.`,
   // IMM 5670 (G5 sponsorship undertaking and settlement plan), owner only: proposes the form's answers from the client
   // file, the people joined to it, and the documents and text the RCIC adds. Nothing is saved here: the RCIC reviews the
   // answers on the form page. Returns { values, summary, missing }.
+  // Application information from documents (owner only): reads the client's documents (a submitted package, passport,
+  // certificates, old forms) and proposes answers for one person's sections. The owner reviews and ticks each answer.
+  if (body.mode === "appinfo") {
+    const cid = String(body.contact_id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(cid)) return json(req, { error: "Choose the person the documents are about." }, 400);
+    const { data: ct } = await admin.from("contacts").select("id, full_name, date_of_birth").eq("id", cid).maybeSingle();
+    if (!ct) return json(req, { error: "This person could not be found." }, 404);
+    const files = (Array.isArray(body.files) ? body.files : []).slice(0, MAX_FILES) as { name?: string; mime?: string; data?: string; text?: string }[];
+    if (!files.length) return json(req, { error: "Add at least one document to read." }, 400);
+    if (files.reduce((t, f) => t + String(f.data ?? "").length * 0.75 + String(f.text ?? "").length, 0) > MAX) return json(req, { error: "The files are too large together (20 MB at most). Send fewer at a time." }, 400);
+    const clean = (x: unknown, n: number) => String(x ?? "").replace(/[\u0000-\u001f]/g, " ").slice(0, n);
+    const secs = (Array.isArray(body.sections) ? body.sections : []).slice(0, 40).map((x: any) => ({
+      key: clean(x?.key, 40).replace(/[^\w]/g, ""), title: clean(x?.title, 120), list: !!x?.list,
+      fields: (Array.isArray(x?.fields) ? x.fields : []).slice(0, 60).map((f: any) => ({ k: clean(f?.k, 40).replace(/[^\w]/g, ""), label: clean(f?.label, 200), options: Array.isArray(f?.options) ? f.options.slice(0, 40).map((o: any) => clean(o, 80)) : null })).filter((f: any) => f.k),
+    })).filter((x: any) => x.key && x.fields.length);
+    if (!secs.length) return json(req, { error: "No questions were given." }, 400);
+    const content: any[] = [];
+    for (const [n, f] of files.entries()) {
+      const mime = String(f.mime || ""), label = `Document ${n + 1}: ${String(f.name || "unnamed").slice(0, 120)}`;
+      content.push({ type: "text", text: label });
+      if (typeof f.text === "string") content.push({ type: "document", source: { type: "text", media_type: "text/plain", data: f.text.slice(0, 200000) }, title: label });
+      else if (mime === "application/pdf") content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: f.data }, title: label });
+      else if (/^image\/(jpeg|png|webp|gif)$/.test(mime)) content.push({ type: "image", source: { type: "base64", media_type: mime, data: f.data } });
+      else return json(req, { error: `${f.name || "A file"}: this kind of file can't be read. Save it as PDF or JPG and try again.` }, 400);
+    }
+    const shape = secs.map((x: any) => `"${x.key}" (${x.title})${x.list ? " is a LIST of rows, each row" : ""}: { ${x.fields.map((f: any) => `"${f.k}": ${f.label}${f.options ? ` [one of: ${f.options.join(" | ")}]` : ""}`).join("; ")} }`).join("\n");
+    content.push({ type: "text", text: `THE PERSON: ${clean(ct.full_name, 120)}${ct.date_of_birth ? `, born ${ct.date_of_birth}` : ""}. Role on the application: ${clean(body.role, 80) || "applicant"} (${clean(body.kit, 80) || "immigration application"}).
+Documents may also be about other people (e.g. a whole family's package): use only what is about this person, or what this person declared.
+
+QUESTIONS (section keys and field keys)
+${shape}
+
+WHAT IS ON FILE NOW (JSON, may be empty)
+${JSON.stringify(body.current ?? {}).slice(0, 40000)}` });
+    const schema = { type: "object", additionalProperties: false, required: ["summary", "missing", "answers_json"], properties: {
+      summary: S("Two or three sentences for the RCIC: which documents you used and anything to check"),
+      missing: { type: "array", items: { type: "string" }, description: "Important answers the documents do not give (at most 10)" },
+      answers_json: S("One JSON object: section key -> object of field key -> answer string (list sections: section key -> array of row objects). Only answers the documents give.") } };
+    let msg;
+    try {
+      msg = await new Anthropic().beta.messages.create({
+        model: MODEL, max_tokens: 20000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+        output_config: { effort: "medium", format: { type: "json_schema", schema } },
+        system: `You help a Regulated Canadian Immigration Consultant (RCIC) record a client's application information from documents they already have
+(IRCC forms already filled or submitted, passports, certificates, letters). The RCIC reviews and ticks every answer before anything is saved.
+Rules:
+- Use only what the documents say. Never guess or invent names, dates, numbers or places. Leave out anything the documents don't give.
+- Answer only for the person named, using the section and field keys given. Where a field lists options, answer with one of them exactly (Yes/No questions: "Yes" or "No").
+- Dates YYYY-MM-DD (YYYY-MM when only the month is given). Names as on the identity document; keep the document's spelling.
+- List sections (addresses, schooling, jobs, travel, family…): one row per entry, newest first, using the field keys given.
+- If a document is unreadable or about someone else, say so in the summary.
+Canadian English.`,
+        messages: [{ role: "user", content }],
+      } as any);
+    } catch (e) { console.error("Claude error", e); return aiFail(req, e, "The AI could not read the documents. Try again."); }
+    await admin.from("ai_usage").insert({ kind: "intake", user_id: caller.id, model: MODEL, input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
+    if ((msg as any).stop_reason === "refusal") return json(req, { error: "The AI declined this request." }, 502);
+    if ((msg as any).stop_reason === "max_tokens") return json(req, { error: "The answer was too long. Try again with fewer documents." }, 502);
+    let raw: any;
+    try {
+      const out = JSON.parse((msg.content as any[]).find((b) => b.type === "text")?.text ?? "");
+      raw = { summary: String(out.summary ?? ""), missing: Array.isArray(out.missing) ? out.missing.map(String).slice(0, 10) : [], a: JSON.parse(String(out.answers_json ?? "").replace(/^```(?:json)?\s*|\s*```$/g, "") || "{}") };
+    } catch { return json(req, { error: "The AI's answer could not be read. Try again." }, 502); }
+    // keep only the keys asked, as strings
+    const answers: Record<string, any> = {};
+    for (const x of secs) {
+      const v = raw.a?.[x.key]; if (!v) continue;
+      const pick = (o: any) => Object.fromEntries(x.fields.map((f: any) => [f.k, o?.[f.k] == null ? "" : String(o[f.k]).slice(0, 2000)]).filter(([, y]: any) => y.trim()));
+      if (x.list) { const rows = (Array.isArray(v) ? v : []).slice(0, 40).map(pick).filter((r: any) => Object.keys(r).length); if (rows.length) answers[x.key] = rows; }
+      else { const o = pick(v); if (Object.keys(o).length) answers[x.key] = o; }
+    }
+    return json(req, { summary: raw.summary, missing: raw.missing, answers });
+  }
+
   if (body.mode === "imm5670") {
     const cid = String(body.contact_id ?? "");
     if (!/^[0-9a-f-]{36}$/i.test(cid)) return json(req, { error: "Open a client first." }, 400);
