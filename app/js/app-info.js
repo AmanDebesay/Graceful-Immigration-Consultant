@@ -15,7 +15,7 @@ const ROLES = ['applicant', 'sponsor', 'family'];
 const changed = () => window.dispatchEvent(new Event('crm-changed'));
 
 export async function appInfoPanel(box, cs) {
-  const Q = await import('/public/js/qfields.js?v=3');
+  const Q = await import('/public/js/qfields.js?v=4');
   const kit = Q.kitFor(cs.application_type, cs.title);
   if (!kit || !cs.contact_id) return;
   let open = !cs.app_info_hidden && ['open', 'in_progress'].includes(cs.status);

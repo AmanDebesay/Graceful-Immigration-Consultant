@@ -863,7 +863,11 @@ Canadian English.`,
   "start": { "household": "", "furniture": "", "linens": "", "food": "", "clothing": "", "utility": "", "school": "" },
   "monthly": { "basic": "", "shelter": "", "transit": "", "comms": "" },
   "inkind": { "shelter": "", "furniture": "", "clothing": "", "household": "", "linens": "", "school": "", "food": "" },
-  "trust": "funds held in trust, whole dollars", "trust_expl": "how the trust funds were obtained"
+  "trust": "funds held in trust, whole dollars", "trust_expl": "how the trust funds were obtained",
+  "bvor": false, "bvor_profile": "BVOR profile number, only for a Blended Visa Office-Referred case",
+  "housing_plan": "D.1: housing arrangements: temporary housing at first (where, for how long, rooms, who else lives there), then the permanent housing (type, rent including utilities, who signs the lease, furnishing)",
+  "housing_address": "D.2: address of the planned housing, if known (say so if the permanent address is not known yet)",
+  "housing_backup": "D.3: the back-up plan if the first housing plan does not work"
 }`;
     const schema = { type: "object", additionalProperties: false, required: ["summary", "missing", "values_json"], properties: {
       summary: { type: "string", description: "Two or three sentences for the RCIC: what you used and anything to check" },

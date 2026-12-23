@@ -140,6 +140,15 @@ export async function render5670(el, d, { setTitle, reload } = {}) {
             <td style="width:42%">${n.on ? `<input class="input" data-p="needs.${i}.who" value="${esc(n.who)}" placeholder="Who will provide it / details" ${dis} maxlength="600">`
               : WHY_KEPT(i) ? `<input class="input" data-p="needs.${i}.why_not" value="${esc(n.why_not)}" placeholder="Why it does not apply" ${dis} maxlength="600">` : '<small class="dk-muted">Explain in Adobe if it does not apply</small>'}</td></tr>`; }).join('')}</tbody></table></div></div>
 
+      <div class="card"><div class="card-h"><h3>D · Housing plan and BVOR</h3><small class="dk-muted">Type here, then paste into the form in Adobe</small></div><div class="card-b">
+        <div class="alert info" style="margin:0 0 10px">${icon('info')} IRCC's PDF does not keep these boxes in its saved data, so they can't be filled for you. After downloading the filled form, open it in Adobe and paste each answer with the <b>Copy</b> buttons (the BVOR box is at the top of page 1, the housing questions after “Ensure plans are in place for housing”).</div>
+        ${[['housing_plan', '1. Housing arrangements: temporary housing at first (and when you move to permanent housing), the type of housing, the number of rooms for the refugee(s) and who else lives there', 6],
+          ['housing_address', '2. Address of the planned housing, if known', 2], ['housing_backup', '3. Back-up plan if the first housing plan does not work', 4]].map(([k, l, r]) => `<div class="field${hl(k)}"><label>${esc(l)} <button class="btn btn-sm btn-ghost" data-copy="${k}" type="button">Copy</button></label>
+          <textarea class="input" data-p="${k}" rows="${r}" ${dis} maxlength="${k === 'housing_plan' ? 4000 : 3000}">${esc(v[k] || '')}</textarea></div>`).join('')}
+        <div class="row" style="gap:16px;align-items:flex-end;flex-wrap:wrap"><label class="check"><input type="checkbox" data-p="bvor" ${v.bvor ? 'checked' : ''} ${dis}><span>Blended Visa Office-Referred (BVOR) sponsorship</span></label>
+          ${v.bvor ? inp('bvor_profile', 'BVOR profile no.') : ''}</div>
+        <p class="dk-muted" style="font-size:12.5px;margin:6px 0 0">Members who can host the refugee answer “Can you host the refugee…” in their Group of Five questions; their answers are on their client files.</p></div></div>
+
       <div class="card"><div class="card-h"><h3>E · Sponsorship cost estimate</h3><small class="dk-muted">Use the cost table in Appendix A of the G5 guide (IMM 2200)</small></div><div class="card-b">
         <div class="sum5"><div><span>Family size</span><b>${t.size}</b></div><div><span>Minimum financial requirement</span><b>${money(t.minReq)}</b></div>
           <div><span>Total annual living costs</span><b class="${t.living && t.living < t.minReq ? 'neg' : ''}">${money(t.living)}</b></div><div><span>In-kind deductions</span><b>${money(t.inkind)}</b></div>
@@ -177,6 +186,7 @@ export async function render5670(el, d, { setTitle, reload } = {}) {
     });
     el.querySelectorAll('[data-add]').forEach((b) => (b.onclick = () => { v[b.dataset.add].push(b.dataset.add === 'fam' ? { acc: 'yes' } : {}); keepScroll(draw); autosave(); }));
     el.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => { const [k, i] = b.dataset.del.split('.'); v[k].splice(+i, 1); changed = new Set(); keepScroll(draw); autosave(); }));
+    el.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(String(v[b.dataset.copy] || '')); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1500); } catch { fail(new Error('Copy did not work: select the text and press Ctrl+C.')); } }));
     el.querySelector('#tickAll')?.addEventListener('click', () => { v.needs.forEach((n) => (n.on = true)); keepScroll(draw); autosave(); });
     el.querySelector('#sv')?.addEventListener('click', async () => { try { await save(); toast('Saved'); } catch (e) { fail(e); } });
     el.querySelector('#no')?.addEventListener('click', async () => {

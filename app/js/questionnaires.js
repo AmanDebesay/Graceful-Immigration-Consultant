@@ -3,7 +3,7 @@
 // Nothing reaches the client file until a staff member ticks what to keep and presses Apply.
 import { db, state, can, esc, icon, fmtDate, fmtDateTime, modal, toast, fail, callFn } from './core.js';
 
-const Q = () => import('/public/js/qfields.js?v=3');
+const Q = () => import('/public/js/qfields.js?v=4');
 const STATUS = { sent: ['Sent', '#175CD3', '#EFF8FF'], in_progress: ['Client started', '#B54708', '#FFFAEB'], submitted: ['Ready to review', '#067647', '#ECFDF3'],
   applied: ['Applied to file', '#475467', '#F2F4F7'], cancelled: ['Replaced', '#98A2B3', '#F9FAFB'] };
 const badge = (s) => { const [t, c, b] = STATUS[s] || [s, '#475467', '#F2F4F7']; return `<span style="font-size:12px;font-weight:600;color:${c};background:${b};border-radius:99px;padding:2px 9px">${t}</span>`; };

@@ -51,6 +51,9 @@ export function clean(raw) {
     monthly: Object.fromEntries(['basic', 'shelter', 'transit', 'comms'].map((k) => [k, num(obj(r.monthly)[k])])),
     inkind: Object.fromEntries(['shelter', 'furniture', 'clothing', 'household', 'linens', 'school', 'food'].map((k) => [k, num(obj(r.inkind)[k])])),
     trust: num(r.trust), trust_expl: S(r.trust_expl, 1000),
+    // kept with the answers for the RCIC to paste in Adobe: IRCC's PDF does not keep these boxes in its form data
+    bvor: r.bvor === true || r.bvor === 'true', bvor_profile: S(r.bvor_profile, 40),
+    housing_plan: S(r.housing_plan, 4000), housing_address: S(r.housing_address, 600), housing_backup: S(r.housing_backup, 3000),
   };
   return v;
 }

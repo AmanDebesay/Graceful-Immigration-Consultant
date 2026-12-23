@@ -54,7 +54,7 @@ export async function render(el, [id], { setTitle }) {
     db.from('contacts').select('id, full_name, file_role').eq('file_of', c.contact_id).order('full_name'),
     db.from('activities').select('type, subject, body, occurred_at, direction').eq('contact_id', c.contact_id).order('occurred_at', { ascending: false }).limit(40),
     can('documents.view') ? db.from('client_documents').select('id', { count: 'exact', head: true }).eq('case_id', id) : { count: null },
-    import('/public/js/qfields.js?v=3').catch(() => null),
+    import('/public/js/qfields.js?v=4').catch(() => null),
   ]);
   await markHeld(invs || []);
   const label = Object.fromEntries(CASE_STATUS);

@@ -288,6 +288,7 @@ export const SECTIONS = [
   { key: 'g5_sponsor', title: 'Group of Five member questions', intro: 'Each member of the group answers for themselves.', fields: [
     { k: 'status', label: 'Your status in Canada', type: 'select', options: ['Canadian citizen', 'Permanent resident', 'Registered under the Indian Act'], to: 'p.g5.status', req: true },
     { k: 'community', label: 'City or town where you live (the refugee will settle here)', to: 'p.g5.community', req: true },
+    { k: 'rel_pa', label: 'Your relationship to the refugee you are sponsoring, if any (e.g. cousin, friend, none)', to: 'p.g5.rel_pa' },
     yn('over18', 'Are you 18 years of age or older?', 'p.g5.over18'),
     yn('conv_canada', 'Have you been convicted in Canada of murder, or of an offence in Schedule I or II of the Corrections and Conditional Release Act?', 'p.g5.conv_canada'),
     yn('conv_outside', 'Have you been convicted outside Canada of an offence that would be one of those in Canada?', 'p.g5.conv_outside'),
@@ -310,6 +311,7 @@ export const SECTIONS = [
     { k: 'income_total', label: 'Total income in the last 12 months, in dollars', type: 'number', to: 'p.g5.income_total' },
     { k: 'pledge', label: 'Money you will give toward the settlement plan, in dollars', type: 'number', to: 'p.g5.pledge' },
     { k: 'in_kind', label: 'Help you will give in kind (housing, furniture, transport, clothing…) and its value', type: 'textarea', to: 'p.g5.in_kind' },
+    { k: 'housing_offer', label: 'Can you host the refugee at your home, at first or as a back-up plan? If yes: the address, the type of home, how many bedrooms and who else lives there', type: 'textarea', to: 'p.g5.housing_offer' },
     { k: 'role', label: 'How you will help the refugee settle (airport pickup, housing, school, doctor, jobs, language classes…)', type: 'textarea', to: 'p.g5.role' },
   ] },
   { key: 'background', title: 'Background questions', intro: 'Answer honestly. A “Yes” does not mean you cannot apply; we will explain your options.', fields: [
