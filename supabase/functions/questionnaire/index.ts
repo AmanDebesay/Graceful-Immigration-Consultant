@@ -17,6 +17,7 @@ const TITLES: Record<string, string> = { personal: "About you", passport: "Passp
   relatives_canada: "Relatives in Canada", organizations: "Organizations and groups", government: "Government positions", military: "Military, police and national service",
   sponsor_status: "Your status as the sponsor", eligibility: "Sponsor eligibility questions", past_sponsorships: "People you sponsored before",
   relationship: "Your relationship", rel_visits: "Times you spent together", refugee: "Your refugee story and situation", g5_sponsor: "Group of Five member questions", child_info: "About the child you are sponsoring",
+  visit: "Your visit to Canada", host_info: "About you as the host", household: "People counted in your family size", study: "Your study plan", job: "Your job in Canada",
   background: "Background questions" };
 const SECTIONS = Object.keys(TITLES);
 const MAX_ANSWERS = 200_000;

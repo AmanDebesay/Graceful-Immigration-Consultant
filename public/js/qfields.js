@@ -208,6 +208,62 @@ export const SECTIONS = [
     { k: 'plan', label: 'Where the child will live and go to school in Canada', type: 'textarea', to: 'p.child.plan' },
   ] },
 
+  // ── Visits and Super Visa (IMM 5257, IMM 5645; host's letter of invitation) ──
+  { key: 'visit', title: 'Your visit to Canada', fields: [
+    { k: 'purpose', label: 'Purpose of your visit', type: 'select', options: ['Visit my child or grandchild (Super Visa)', 'Visit family', 'Tourism', 'Business', 'Other'], to: 'p.visit.purpose', req: true },
+    { k: 'arrive', label: 'Date you plan to arrive', type: 'date', to: 'p.visit.arrive' },
+    { k: 'length', label: 'How long you plan to stay', to: 'p.visit.length' },
+    { k: 'stay_with', label: 'Who you will stay with in Canada, and their address', to: 'p.visit.stay_with' },
+    { k: 'funds', label: 'Money you have for the trip (in Canadian dollars)', type: 'number', to: 'p.visit.funds' },
+    { k: 'paid_by', label: 'Who will pay for your stay', to: 'p.visit.paid_by' },
+    { k: 'ties', label: 'What will bring you back home? (job, business, house or land, family staying behind)', type: 'textarea', to: 'p.visit.ties', req: true },
+    { k: 'job_home', label: 'Your job or pension at home (employer, position, since when)', to: 'p.visit.job_home' },
+    yn('visited_before', 'Have you visited Canada before?', 'p.visit.visited_before'),
+    { k: 'visited_when', label: 'If yes: when, and how long', to: 'p.visit.visited_when' },
+    { k: 'insurer', label: 'Health insurance company (must be Canadian, or approved to sell insurance in Canada)', to: 'p.visit.insurer' },
+    { k: 'policy', label: 'Policy number, coverage amount and start date (at least $100,000, 1 year from entry)', to: 'p.visit.policy' },
+    yn('medical', 'Have you done the immigration medical exam with an approved doctor?', 'p.visit.medical'),
+    { k: 'medical_no', label: 'Medical exam date and number (IME / UMI), if done', to: 'p.visit.medical_no' },
+  ] },
+  { key: 'host_info', title: 'About you as the host', intro: 'For the person in Canada who invites their parent or grandparent.', fields: [
+    { k: 'relation', label: 'The visitor is your…', type: 'select', options: ['Mother', 'Father', 'Grandmother', 'Grandfather'], to: 'p.host.relation', req: true },
+    { k: 'status', label: 'Your status in Canada', type: 'select', options: ['Canadian citizen', 'Permanent resident', 'Registered under the Indian Act'], to: 'p.host.status', req: true },
+    yn('lives_in_canada', 'Do you live in Canada now?', 'p.host.lives_in_canada'),
+    { k: 'occupation', label: 'Your job (employer and position)', to: 'p.host.occupation' },
+    { k: 'income', label: 'Your total income last year (line 15000 of your tax return), in dollars', type: 'number', to: 'p.host.income', req: true },
+    { k: 'family_size', label: 'Number of people in your family for the income test (you, your spouse, dependent children, people you sponsored before, plus the visitors)', type: 'number', to: 'p.host.family_size' },
+    yn('cosigner', 'Will your spouse or common-law partner co-sign the invitation (and add their income)?', 'p.host.cosigner'),
+    { k: 'cosigner_info', label: "If yes: your spouse's name, status in Canada and income last year", to: 'p.host.cosigner_info' },
+    { k: 'support', label: 'How you will support the visitor (housing, food, insurance, other costs)', type: 'textarea', to: 'p.host.support' },
+  ] },
+  { key: 'household', title: 'People counted in your family size', intro: 'The invitation letter must list each person, with name and date of birth. Include yourself, your spouse, children and the visitors.', list: true, to: 'p.household', fields: [
+    { k: 'name', label: 'Full name' }, { k: 'dob', label: 'Date of birth', type: 'date' }, { k: 'relationship', label: 'Relationship to you' },
+  ] },
+
+  // ── Study and work permits ──
+  { key: 'study', title: 'Your study plan', fields: [
+    { k: 'school', label: 'School name', to: 'p.study.school', req: true },
+    { k: 'dli', label: 'DLI number (on the letter of acceptance)', to: 'p.study.dli' },
+    { k: 'program', label: 'Program and level', to: 'p.study.program' },
+    { k: 'start', label: 'Program start date', type: 'date', to: 'p.study.start' },
+    { k: 'end', label: 'Program end date', type: 'date', to: 'p.study.end' },
+    { k: 'tuition', label: 'Tuition for the first year, and how much is already paid', to: 'p.study.tuition' },
+    { k: 'pal', label: 'Provincial attestation letter (PAL/TAL) number, if needed', to: 'p.study.pal' },
+    { k: 'funds', label: 'Money available for your studies and living costs, and who provides it', type: 'textarea', to: 'p.study.funds' },
+    { k: 'why', label: 'Why this program, and how it fits your past studies and future plans', type: 'textarea', to: 'p.study.why' },
+  ] },
+  { key: 'job', title: 'Your job in Canada', fields: [
+    { k: 'permit_type', label: 'Type of work permit', type: 'select', options: ['Employer-specific (LMIA)', 'Employer-specific (LMIA-exempt)', 'Open work permit (spouse)', 'Post-graduation work permit', 'Other open work permit', 'Not sure'], to: 'p.job.permit_type' },
+    { k: 'employer', label: 'Employer name and address', to: 'p.job.employer' },
+    { k: 'title', label: 'Job title', to: 'p.job.title' },
+    { k: 'noc', label: 'NOC code (if you know it)', to: 'p.job.noc' },
+    { k: 'lmia', label: 'LMIA number or offer of employment number (A + 7 digits)', to: 'p.job.lmia' },
+    { k: 'wage', label: 'Wage and hours per week', to: 'p.job.wage' },
+    { k: 'start', label: 'Start date', type: 'date', to: 'p.job.start' },
+    { k: 'duration', label: 'How long the job lasts', to: 'p.job.duration' },
+    { k: 'experience', label: 'Your experience for this job (years, where)', type: 'textarea', to: 'p.job.experience' },
+  ] },
+
   // ── Refugees outside Canada (IMM 0008 Schedule 2) ──
   { key: 'refugee', title: 'Your refugee story and situation', intro: 'Write in your own words. If you need more space, write the most important points and we will ask for the rest.', fields: [
     { k: 'ethnicity', label: 'Ethnic group', to: 'p.refugee.ethnicity' },
@@ -271,21 +327,49 @@ export const sectionByKey = (k) => SECTIONS.find((s) => s.key === k);
 
 /** Which sections each person answers, per program. `match` is tested on the case's application type and title.
  *  Roles: applicant (the case's client), sponsor (people joined to the file as Sponsor), family (joined as Family, 18+). */
+/** Which sections each person answers, per program. A case uses the first kit whose `title` matches its title (e.g. a
+ *  dependent child case filed under Spousal Sponsorship), else the kit listing its application type.
+ *  Roles: applicant (the case's client), sponsor (people joined to the file as Sponsor: sponsor, host or group member),
+ *  family (joined as Family, 18+). A kit without a sponsor role asks only the applicant and family. */
 export const KITS = [
-  { key: 'child', title: 'Dependent child sponsorship', match: /dependent child|dependant child|child sponsor/i, people: {
+  { key: 'child', title: 'Dependent child sponsorship', titleMatch: /dependent child|dependant child|child sponsor/i, types: [], people: {
     applicant: { label: 'Child being sponsored (a parent fills it if under 18)', sections: ['personal', 'passport', 'contact', 'app_details', 'languages', 'residences', 'addresses', 'edu_summary', 'education', 'work', 'travel', 'family', 'organizations', 'government', 'military', 'background'] },
     sponsor: { label: 'Sponsoring parent in Canada', sections: ['personal', 'passport', 'contact', 'sponsor_status', 'eligibility', 'child_info', 'addresses', 'work', 'family', 'previous_relationships', 'past_sponsorships'] },
     family: { label: 'Family member 18 or older', sections: ['personal', 'passport', 'contact', 'residences', 'addresses', 'education', 'work', 'travel', 'organizations', 'government', 'military', 'background'] } } },
-  { key: 'spousal', title: 'Spousal / common-law sponsorship', match: /spous|partner|common.?law|conjugal/i, people: {
+  { key: 'spousal', title: 'Spousal / common-law sponsorship', types: ['Spousal Sponsorship'], people: {
     applicant: { label: 'Principal applicant (spouse or partner)', sections: ['personal', 'passport', 'contact', 'app_details', 'languages', 'status', 'residences', 'addresses', 'edu_summary', 'education', 'work', 'travel', 'family', 'previous_relationships', 'relationship', 'rel_visits', 'organizations', 'government', 'military', 'background'] },
     sponsor: { label: 'Sponsor in Canada', sections: ['personal', 'passport', 'contact', 'sponsor_status', 'eligibility', 'addresses', 'work', 'family', 'previous_relationships', 'past_sponsorships', 'relationship', 'rel_visits'] },
     family: { label: 'Family member 18 or older', sections: ['personal', 'passport', 'contact', 'residences', 'addresses', 'education', 'work', 'travel', 'organizations', 'government', 'military', 'background'] } } },
-  { key: 'g5', title: 'Group of Five refugee sponsorship', match: /private refugee|refugee sponsor|g5|group of five|5670/i, people: {
+  { key: 'pgp', title: 'Parent and grandparent sponsorship', types: ['Parent/Grandparent Sponsorship'], people: {
+    applicant: { label: 'Parent or grandparent (principal applicant)', sections: ['personal', 'passport', 'contact', 'app_details', 'languages', 'status', 'residences', 'addresses', 'edu_summary', 'education', 'work', 'travel', 'family', 'organizations', 'government', 'military', 'background'] },
+    sponsor: { label: 'Sponsor in Canada (child or grandchild)', sections: ['personal', 'passport', 'contact', 'sponsor_status', 'eligibility', 'household', 'addresses', 'work', 'family', 'previous_relationships', 'past_sponsorships'] },
+    family: { label: 'Family member 18 or older', sections: ['personal', 'passport', 'contact', 'residences', 'addresses', 'education', 'work', 'travel', 'organizations', 'government', 'military', 'background'] } } },
+  { key: 'supervisa', title: 'Super Visa (parents and grandparents)', types: ['Super Visa'], people: {
+    applicant: { label: 'Parent or grandparent (applicant, outside Canada)', sections: ['personal', 'passport', 'contact', 'visit', 'status', 'residences', 'work', 'education', 'family', 'travel', 'background'] },
+    sponsor: { label: 'Host in Canada (child or grandchild)', sections: ['personal', 'contact', 'host_info', 'household', 'work'] } } },
+  { key: 'g5', title: 'Group of Five refugee sponsorship', types: ['Private Refugee Sponsorship'], people: {
     applicant: { label: 'Refugee (principal applicant)', sections: ['personal', 'passport', 'contact', 'app_details', 'languages', 'residences', 'addresses', 'edu_summary', 'education', 'work', 'travel', 'family', 'relatives_canada', 'refugee', 'organizations', 'government', 'military', 'background'] },
     sponsor: { label: 'Group of Five member', sections: ['personal', 'contact', 'g5_sponsor', 'family'] },
     family: { label: 'Family member 18 or older', sections: ['personal', 'passport', 'languages', 'residences', 'addresses', 'education', 'work', 'travel', 'organizations', 'government', 'military', 'background'] } } },
+  { key: 'economic', title: 'Express Entry / Provincial Nominee', types: ['Express Entry PR', 'Provincial Nominee (AAIP)'], people: {
+    applicant: { label: 'Principal applicant', sections: ['personal', 'passport', 'contact', 'app_details', 'languages', 'status', 'residences', 'addresses', 'edu_summary', 'education', 'work', 'travel', 'family', 'previous_relationships', 'relatives_canada', 'organizations', 'government', 'military', 'background'] },
+    family: { label: 'Family member 18 or older', sections: ['personal', 'passport', 'contact', 'residences', 'addresses', 'education', 'work', 'travel', 'organizations', 'government', 'military', 'background'] } } },
+  { key: 'work', title: 'Work permit', types: ['Work Permit', 'Work Permit Extension'], people: {
+    applicant: { label: 'Applicant', sections: ['personal', 'passport', 'contact', 'status', 'job', 'languages', 'education', 'work', 'travel', 'family', 'background'] },
+    family: { label: 'Family member 18 or older', sections: ['personal', 'passport', 'contact', 'residences', 'addresses', 'education', 'work', 'travel', 'organizations', 'government', 'military', 'background'] } } },
+  { key: 'study', title: 'Study permit', types: ['Study Permit', 'Study Permit Extension'], people: {
+    applicant: { label: 'Student', sections: ['personal', 'passport', 'contact', 'status', 'study', 'languages', 'education', 'work', 'travel', 'family', 'background'] },
+    family: { label: 'Family member 18 or older', sections: ['personal', 'passport', 'contact', 'residences', 'addresses', 'education', 'work', 'travel', 'organizations', 'government', 'military', 'background'] } } },
+  { key: 'visitor', title: 'Visitor visa / visitor record', types: ['Visitor Visa (TRV)', 'Visitor Record'], people: {
+    applicant: { label: 'Visitor', sections: ['personal', 'passport', 'contact', 'visit', 'status', 'work', 'education', 'family', 'travel', 'background'] },
+    family: { label: 'Family member 18 or older', sections: ['personal', 'passport', 'contact', 'residences', 'addresses', 'education', 'work', 'travel', 'organizations', 'government', 'military', 'background'] } } },
+  { key: 'citizenship', title: 'Canadian citizenship', types: ['Citizenship'], people: {
+    applicant: { label: 'Applicant', sections: ['personal', 'passport', 'contact', 'status', 'languages', 'addresses', 'work', 'travel', 'background'] } } },
+  { key: 'prcard', title: 'PR card renewal', types: ['PR Card Renewal'], people: {
+    applicant: { label: 'Permanent resident', sections: ['personal', 'passport', 'contact', 'status', 'addresses', 'work', 'travel'] } } },
 ];
-export const kitFor = (text) => KITS.find((k) => k.match.test(text || ''));
+/** The kit for a case (application type + title), or undefined. */
+export const kitFor = (type, title = '') => KITS.find((k) => k.titleMatch?.test(title || '')) || KITS.find((k) => k.types.includes(type || ''));
 
 /** Value on file for a target like c.city, p.passport_number or p.background.refused. */
 export const getTo = (c, to) => { const [k, ...path] = to.split('.'); let v = k === 'c' ? c : (c?.profile || {}); for (const p of path) v = v?.[p]; return v; };
