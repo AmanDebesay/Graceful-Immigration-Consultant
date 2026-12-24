@@ -491,6 +491,25 @@ export function canBooks() { return can('finance.manage'); }
 // ── Fee payer (someone other than the client pays) ──
 // The client stays on the books (receivables, trust); the payer is who invoices and receipts are addressed to.
 /** The fee payer from the client's most recent consultation or retainer agreement, or null if the client pays. */
+/** GST/HST for a supply to this client: the rate of the province where the person paying lives (the fee payer when someone else
+ *  pays and their address is known, else the client), the place of supply for our services. 0 when not registered.
+ *  Unknown province: the default rate from Business Settings, with known: false so the page can say so. */
+export async function taxFor(contactId, billTo = null) {
+  const s = await orgSettings();
+  const base = s.gst_number ? Number(s.gst_rate || 5) : 0;
+  if (!base) return { rate: 0, label: 'GST', name: '', known: true };
+  const { taxPlaces, placeFromContact, placeFromText } = await import('./tax.js');
+  const PL = await taxPlaces();
+  let code = billTo?.address ? placeFromText(billTo.address) : null, who = code ? 'payer' : 'client';
+  if (!code && contactId) { const { data: c } = await db.from('contacts').select('address, city, province, postal_code, location, country').eq('id', contactId).maybeSingle(); code = placeFromContact(c); }
+  const p = PL.find((x) => x.code === code);
+  if (!p) return { rate: base, label: base > 5 ? 'HST' : 'GST', name: '', known: false, base };
+  // outside Canada: the outside-Canada rule on each page unticks GST (zero-rated)
+  if (p.code === 'OUT') return { rate: base, label: 'GST', name: p.name, code: 'OUT', known: true, base, who };
+  return { rate: Number(p.rate), label: p.label || (p.rate > 5 ? 'HST' : 'GST'), name: p.name, code: p.code, known: true, base, who };
+}
+export const taxText = (t) => `${t.label} ${t.rate}%${t.name && t.code !== 'OUT' ? ` (${t.name})` : !t.known ? ' (province not on file)' : ''}`;
+
 export async function payerFor(contactId) {
   if (!contactId) return null;
   const { data } = await db.from('agreements').select('data').eq('contact_id', contactId).in('type', ['consultation', 'retainer']).neq('status', 'void')
@@ -555,7 +574,7 @@ export function receiptPrompt(kind, id) {
 /** Payment that has no invoice yet (for example a consultation fee): one invoice line, posted and paid in one step. */
 export async function quickSale(contactId) {
   const [contacts, accs, items, s] = await Promise.all([contactsList(), accounts(), itemsList(), orgSettings()]);
-  const rate = s.gst_number ? Number(s.gst_rate || 5) : 0;
+  let rate = s.gst_number ? Number(s.gst_rate || 5) : 0;
   const income = accs.find((a) => a.system_key === 'service_income')?.id;
   const m = modal({
     title: 'Payment without an invoice', wide: true,
@@ -565,7 +584,7 @@ export async function quickSale(contactId) {
       <div class="row-2"><div class="field"><label>Product / service</label><select class="input" id="qi"><option value="">— Choose —</option>${items.map((it) => `<option value="${it.id}">${esc(it.name)}</option>`).join('')}</select></div>
         <div class="field"><label>Description</label><input class="input" id="qd" placeholder="e.g. Initial consultation, 60 minutes"></div></div>
       <div class="row-2"><div class="field"><label>Amount before GST (CAD)</label><input class="input" type="number" step="0.01" id="qa"></div>
-        <div class="field"><label>GST</label><label class="row" style="gap:8px;margin-top:8px"><input type="checkbox" id="qt" ${rate ? 'checked' : 'disabled'}> ${rate ? `Add GST ${rate}%` : 'Not registered for GST'}</label></div></div>
+        <div class="field"><label>GST</label><label class="row" style="gap:8px;margin-top:8px"><input type="checkbox" id="qt" ${rate ? 'checked' : 'disabled'}> <span id="qtLbl">${rate ? `Add GST ${rate}%` : 'Not registered for GST'}</span></label></div></div>
       <div class="row-2"><div class="field"><label>Date received</label><input class="input" type="date" id="qdt" value="${today()}"></div>
         <div class="field"><label>Payment method</label><select class="input" id="qm">${METHODS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div></div>
       <div class="row-2"><div class="field"><label>Deposit to</label><select class="input" id="qacc">${acctOptions(accs, accs.find((a) => a.system_key === 'operating_bank')?.id, (a) => a.subtype === 'bank')}</select></div>
@@ -609,7 +628,11 @@ export async function quickSale(contactId) {
   const fill = async () => { const cid = el.querySelector('#qc').value; el.querySelector('#qfrom').value = cid ? (await payerFor(cid))?.name || contacts.find((c) => c.id === cid)?.full_name || '' : ''; };
   const gstRule = () => { const c = contacts.find((x) => x.id === el.querySelector('#qc').value);
     if (rate && outsideCanada(c)) { el.querySelector('#qt').checked = false; toast(ZERO_RATED_NOTE); } tot(); };
-  el.querySelector('#qc').addEventListener('change', () => { fill(); gstRule(); });
+  // GST or HST at the rate of the province where the client (or the fee payer) lives
+  const place = async () => { const cid = el.querySelector('#qc').value; if (!s.gst_number || !cid) return;
+    const t = await taxFor(cid, await payerFor(cid)); rate = t.rate; el.querySelector('#qtLbl').textContent = `Add ${taxText(t)}`; tot(); };
+  el.querySelector('#qc').addEventListener('change', () => { fill(); place().then(gstRule).catch(() => {}); });
+  place().catch(() => {});
   el.querySelector('#qi').addEventListener('change', gstRule);
   fill(); gstRule();
 }
@@ -635,7 +658,7 @@ function netOf(total, rate) {
 
 export async function issueReceipt(pre = {}) {
   const [contacts, accs, items, s] = await Promise.all([contactsList(), accounts(), itemsList(), orgSettings()]);
-  const rate = s.gst_number ? Number(s.gst_rate || 5) : 0;
+  let rate = s.gst_number ? Number(s.gst_rate || 5) : 0;
   const opBank = accs.find((a) => a.system_key === 'operating_bank')?.id;
   const income = accs.find((a) => a.system_key === 'service_income')?.id;
   // Several e-Transfers from one person (e.g. $300 then $100): each is recorded on its own, so the books match the bank,
@@ -665,7 +688,7 @@ export async function issueReceipt(pre = {}) {
         <div class="field"><label>What is it for?</label><select class="input" id="for"></select></div>
         <div id="noInv"><div class="row-2"><div class="field"><label>Product / service</label><select class="input" id="i"><option value="">— Choose —</option>${items.map((it) => `<option value="${it.id}">${esc(it.name)}</option>`).join('')}</select></div>
           <div class="field"><label>Description (on the receipt)</label><input class="input" id="desc" placeholder="e.g. Initial consultation, 60 minutes"></div></div>
-          <label class="row" style="gap:8px;margin-bottom:6px"><input type="checkbox" id="g" ${rate ? 'checked' : 'disabled'}> ${rate ? `The amount includes GST ${rate}%` : 'Not registered for GST'} <small class="dk-muted" id="gAmt"></small></label></div>
+          <label class="row" style="gap:8px;margin-bottom:6px"><input type="checkbox" id="g" ${rate ? 'checked' : 'disabled'}> <span id="gLbl">${rate ? `The amount includes GST ${rate}%` : 'Not registered for GST'}</span> <small class="dk-muted" id="gAmt"></small></label></div>
       </div>
       <div id="trBox" hidden><div class="field"><label>Memo (optional)</label><input class="input" id="memo" placeholder="e.g. Retainer for study permit application"></div><div id="tb"></div></div>`,
     actions: [{ label: 'Cancel' }, { label: 'Save & open receipt', cls: 'btn-gold', onClick: async (el) => {
@@ -737,6 +760,7 @@ export async function issueReceipt(pre = {}) {
     const cid = $('#c').value;
     const client = contacts.find((c) => c.id === cid);
     $('#from').value = cid ? (await payerFor(cid))?.name || client?.full_name || '' : (et?.sender_name || '');
+    if (s.gst_number && cid) { const t = await taxFor(cid, await payerFor(cid)); rate = t.rate; const gl = $('#gLbl'); if (gl) gl.textContent = `The amount includes ${taxText(t)}`; gstNote(); }
     if (rate && outsideCanada(client)) { $('#g').checked = false; toast(ZERO_RATED_NOTE); }
     open = [];
     if (cid) open = (await db.from('invoices').select('id, number, issue_date, total, balance, bill_to').eq('contact_id', cid).in('status', ['open', 'partial']).order('issue_date')).data || [];

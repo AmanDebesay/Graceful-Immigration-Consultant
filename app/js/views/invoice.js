@@ -1,5 +1,6 @@
 import { db, state, can, esc, icon, fmtDate, rpc, toast, fail, confirmBox, modal, today } from '../core.js';
-import { money, num, invoiceBadge, markHeld, payerFor, accounts, itemsList, contactsList, contactOptions, orgSettings, receivePayment, METHOD_LABEL, clearFinCache, payerModal, outsideCanada, ZERO_RATED_NOTE } from '../fin.js';
+import { money, num, invoiceBadge, markHeld, payerFor, accounts, itemsList, contactsList, contactOptions, orgSettings, receivePayment, METHOD_LABEL, clearFinCache, payerModal, outsideCanada, ZERO_RATED_NOTE, taxFor } from '../fin.js';
+import { taxPlaces } from '../tax.js';
 
 export async function render(el, [id], { setTitle }) {
   const [{ data: inv, error }, accs, items, contacts, s] = await Promise.all([
@@ -18,10 +19,14 @@ export async function render(el, [id], { setTitle }) {
   const defaultIncome = accs.find((a) => a.system_key === 'service_income')?.id;
   // GST, or HST at the rate of the client's province (set when the charge was approved in Credit)
   const lineRate = Math.max(0, ...(lines || []).filter((l) => l.taxable).map((l) => Number(l.tax_rate) || 0));
-  const rate = draft ? (s.gst_number ? Number(s.gst_rate || 5) : 0) : lineRate || (s.gst_number ? Number(s.gst_rate || 5) : 0);
-  const taxLabel = rate > 5 ? 'HST' : 'GST';
+  let rate = draft ? (s.gst_number ? Number(s.gst_rate || 5) : 0) : lineRate || (s.gst_number ? Number(s.gst_rate || 5) : 0);
+  let taxLabel = rate > 5 ? 'HST' : 'GST';
   const c = inv.contacts || {};
   const payer = inv.bill_to?.name ? inv.bill_to : null;   // someone else pays for the client's services
+  // A draft charges GST or HST at the rate of the province where the payer lives (place of supply); it can be changed below
+  let tx = null;
+  const PL = editable && s.gst_number ? await taxPlaces() : [];
+  if (editable && s.gst_number) { tx = await taxFor(inv.contact_id, payer); rate = tx.rate; taxLabel = tx.label; }
   const mailTo = payer ? payer.email || '' : c.email;
   const payLink = inv.pay_token && ['open', 'partial'].includes(inv.status) ? `https://gracefulimmigration.ca/public/pay.html?i=${inv.id}&k=${inv.pay_token}` : '';
 
@@ -77,7 +82,9 @@ export async function render(el, [id], { setTitle }) {
              <p class="inv-muted" style="margin-top:8px">Pay by Interac e-Transfer to <b>${esc(s.pay_email || s.email)}</b> with the invoice number in the message, or call ${esc(s.phone)}.${payLink ? ` <b>Pay online by card:</b> ${esc(payLink)}` : ''}</p>`}</div>
         <div class="inv-totals">
           <div><span>Subtotal</span><b id="tSub">${money(inv.subtotal)}</b></div>
-          <div><span>${taxLabel} ${rate || ''}${rate ? '%' : ''}</span><b id="tTax">${money(inv.tax_total)}</b></div>
+          <div><span id="tLbl">${taxLabel} ${rate || ''}${rate ? '%' : ''}</span><b id="tTax">${money(inv.tax_total)}</b></div>
+          ${tx ? `<div class="no-print" style="display:block;font-size:12px;color:#667085;border:0;padding-top:0"><span id="tWhere">${tx.known ? `${esc(tx.name)} rate (where the ${tx.who === 'payer' ? 'fee payer' : 'client'} lives)` : 'Province not on file: default rate used. Add the client’s address, or choose:'}</span>
+            <select class="input" id="tPlace" style="margin-top:4px;font-size:12.5px;padding:5px 8px"><option value="">Province of the ${tx.who === 'payer' ? 'payer' : 'client'} (automatic)</option>${PL.filter((p) => p.code !== 'OUT').map((p) => `<option value="${p.code}">${esc(p.name)} · ${esc(p.label)} ${Number(p.rate)}%</option>`).join('')}</select></div>` : ''}
           <div class="grand"><span>Total</span><b id="tTot">${money(inv.total)}</b></div>
           ${!draft ? `<div><span>Amount paid</span><b>${money(inv.amount_paid)}</b></div>${num(inv.refunded) > 0 ? `<div><span>Refunded</span><b>−${money(inv.refunded)}</b></div>` : ''}<div class="grand"><span>Balance due</span><b>${money(inv.status === 'void' ? 0 : inv.balance)}</b></div>` : ''}
         </div>
@@ -187,7 +194,18 @@ export async function render(el, [id], { setTitle }) {
     tbody.closest('.card')?.insertAdjacentHTML('beforebegin', `<div class="alert info" id="gstNote">${esc(ZERO_RATED_NOTE)}</div>`);
     if (announce) { tbody.querySelectorAll('.li-tax').forEach((x) => (x.checked = false)); recalc(); }
   };
-  el.querySelector('#client')?.addEventListener('change', () => gstRule(true));
+  // GST/HST rate: automatic from the province, or chosen here
+  const setTax = (t) => { tx = t; rate = t.rate; taxLabel = t.label; el.querySelector('#tLbl').textContent = `${t.label} ${t.rate}%`;
+    const w = el.querySelector('#tWhere'); if (w) w.textContent = t.known ? `${t.name} rate (${t.picked ? 'chosen' : `where the ${t.who === 'payer' ? 'fee payer' : 'client'} lives`})` : 'Province not on file: default rate used. Add the client’s address, or choose:'; recalc(); };
+  el.querySelector('#tPlace')?.addEventListener('change', async (e) => {
+    const p = PL.find((x) => x.code === e.target.value);
+    if (p) setTax({ rate: Number(p.rate), label: p.label, name: p.name, code: p.code, known: true, picked: true });
+    else setTax(await taxFor(el.querySelector('#client').value, el.querySelector('#client').value === inv.contact_id ? payer : null));
+  });
+  el.querySelector('#client')?.addEventListener('change', async () => {
+    if (s.gst_number && !el.querySelector('#tPlace')?.value) setTax(await taxFor(el.querySelector('#client').value, el.querySelector('#client').value === inv.contact_id ? payer : null));
+    gstRule(true);
+  });
   tbody.querySelectorAll('tr.ln').forEach(wire);
   tbody.addEventListener('input', recalc); tbody.addEventListener('change', recalc);
   el.querySelector('#addLine').onclick = () => { tbody.insertAdjacentHTML('beforeend', lineRow()); wire(tbody.lastElementChild); if (abroad()) { tbody.lastElementChild.querySelector('.li-tax').checked = false; recalc(); } };
