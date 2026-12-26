@@ -11,7 +11,7 @@ const DL = { ircc_letter: 'IRCC letter response', medical: 'Medical', biometrics
 const AFTER = { open: 'Opened', in_progress: 'Preparing', submitted: 'Submitted to IRCC', decision_pending: 'Awaiting decision' };
 const PERMS = [
   ['can_cases', 'Read client and case files', 'Cases, checklists, deadlines, tasks, notes, history, document names'],
-  ['can_email', 'Read company email', 'Step 2: matching emails to clients, flags, reply drafts'],
+  ['can_email', 'Read company email', 'Matching emails to clients, flags, reply drafts (Email tab)'],
   ['can_files', 'Read document contents', 'Opening uploaded files to check them'],
   ['can_money', 'Read invoices and books', 'Invoices and payments; propose accounting entries'],
   ['can_web', 'Look up public sources', 'IRCC and law pages only; no client details are ever sent'],
@@ -21,7 +21,7 @@ const CONF = { high: ['High confidence', 'ok'], medium: ['Medium confidence', 'w
 export async function render(el) {
   if (state.profile.role !== 'owner') { el.innerHTML = `<div class="card"><div class="empty">${icon('lock')}<div>The agent is for the owner only.</div></div></div>`; return; }
   let tab = sessionStorage.getItem('gi_agent_tab') || 'queue';
-  let cfg = null, props = [], cases = [];
+  let cfg = null, props = [], cases = [], mails = {}, people = null;
 
   const load = async () => {
     const [s, p] = await Promise.all([
@@ -29,6 +29,11 @@ export async function render(el) {
       db.from('agent_proposals').select('*, cases(case_number, title), contacts(full_name)').order('created_at', { ascending: false }).limit(400)]);
     if (s.error) throw s.error;
     cfg = s.data; props = p.data || [];
+    // the emails behind email proposals, and the client list for choosing another client
+    const ids = [...new Set(props.filter((x) => x.status === 'pending' && x.payload?.mail_id).map((x) => x.payload.mail_id))];
+    mails = {};
+    if (ids.length) { const { data } = await db.from('agent_mail').select('id, mailbox, sender, sender_name, subject, preview, received_at, web_link, matched_by').in('id', ids); for (const m of data || []) mails[m.id] = m; }
+    if (!people && props.some((x) => x.status === 'pending' && x.kind === 'file_email')) people = (await db.from('contacts').select('id, full_name').order('full_name').limit(5000)).data || [];
   };
 
   const draw = async () => {
@@ -45,7 +50,7 @@ export async function render(el) {
         { icon: 'checksq', label: 'Approved (30 days)', value: recent.filter((p) => p.status === 'done').length, tone: 'green', key: 'done' },
         { icon: 'x', label: 'Rejected (30 days)', value: recent.filter((p) => p.status === 'rejected').length, tone: 'rose', key: 'done' },
         { icon: 'alert', label: 'Could not be done', value: props.filter((p) => p.status === 'failed').length, tone: 'violet', key: 'done' }])}
-      <div class="seg ag-tabs" id="agTab"><button data-k="queue">Waiting for approval${waiting.length ? ` (${waiting.length})` : ''}</button><button data-k="review">Review a case</button><button data-k="done">Decided</button><button data-k="log">Activity</button></div>
+      <div class="seg ag-tabs" id="agTab"><button data-k="queue">Waiting for approval${waiting.length ? ` (${waiting.length})` : ''}</button><button data-k="mail">Email</button><button data-k="review">Review a case</button><button data-k="done">Decided</button><button data-k="log">Activity</button></div>
       <div id="agBody"></div>`;
     el.querySelectorAll('#agTab button').forEach((b) => { b.classList.toggle('on', b.dataset.k === tab); b.onclick = () => { tab = b.dataset.k; sessionStorage.setItem('gi_agent_tab', tab); draw(); }; });
     el.querySelectorAll('[data-kp]').forEach((b) => (b.onclick = () => { tab = b.dataset.kp; draw(); }));
@@ -54,6 +59,7 @@ export async function render(el) {
     const body = el.querySelector('#agBody');
     if (tab === 'queue') queue(body, waiting);
     else if (tab === 'review') await review(body);
+    else if (tab === 'mail') await mailTab(body);
     else if (tab === 'done') decided(body);
     else await activity(body);
   };
@@ -84,7 +90,7 @@ export async function render(el) {
     return `<div class="card ag-card open" data-id="${p.id}">
       <div class="ag-h"><span class="ag-ic">${icon(ki)}</span><div class="ag-t"><small>${kl}${p.cases ? ` · <a href="#/cases/${p.case_id}">${esc(p.cases.case_number)}</a>` : ''}${p.contacts ? ` · ${esc(p.contacts.full_name)}` : ''} · ${timeAgo(p.created_at)}</small>
         <b>${esc(p.title)}</b></div><span class="cv-chip ${cc}">${cl}</span></div>
-      <p class="ag-sum">${esc(p.summary)}</p>
+      <p class="ag-sum">${esc(p.summary)}</p>${mailBox(mails[p.payload?.mail_id])}
       <button class="btn btn-ghost btn-sm" data-why>${icon('info')} Why the agent proposes this</button>
       <div class="ag-why">
         <h4>How it came to this</h4><p class="ag-reason">${tagged(p.reasoning)}</p>
@@ -95,15 +101,23 @@ export async function render(el) {
         ${checks.length ? `<h4>Check before approving</h4><ul class="ag-chk">${checks.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
       </div>
       <div class="ag-do"><h4>What approving does <small>(you can change it)</small></h4>${editor(p)}</div>
-      <div class="ag-act"><button class="btn" data-no="${p.id}">${icon('x')} Reject</button><button class="btn btn-gold" data-ok="${p.id}">${icon('check')} Approve</button></div></div>`;
+      <div class="ag-act"><button class="btn" data-no="${p.id}">${icon('x')} Reject</button><button class="btn btn-gold" data-ok="${p.id}">${icon('check')} ${p.kind === 'email_reply' ? 'Approve and send' : 'Approve'}</button></div></div>`;
   };
 
+  const MB = { email: 'matched by sender address', case_no: 'matched by case number', file_no: 'matched by file number', application_no: 'matched by IRCC application number', uci: 'matched by UCI', agent: 'suggested by the agent', owner: 'chosen by you' };
+  const mailBox = (m) => m ? `<div class="ag-mail"><div><b>${esc(m.sender_name || m.sender)}</b> <small>&lt;${esc(m.sender)}&gt; · ${fmtDateTime(m.received_at)} · ${esc(m.mailbox)}</small></div>
+    <div class="ag-mail-s">${esc(m.subject || '(no subject)')}</div><div class="ag-mail-p">${esc(String(m.preview || '').slice(0, 700))}${String(m.preview || '').length > 700 ? '…' : ''}</div>
+    ${m.web_link ? `<a href="${esc(m.web_link)}" target="_blank" rel="noopener">Open in Outlook</a>` : ''}</div>` : '';
   const editor = (p) => {
     const v = p.payload || {}, f = (k, label, html) => `<div class="field"><label>${label}</label>${html}</div>`;
     const inp = (k, val, type = 'text') => `<input class="input" data-f="${k}" type="${type}" value="${esc(val ?? '')}">`;
     const sel = (k, opts, val) => `<select class="input" data-f="${k}">${Object.entries(opts).map(([o, l]) => `<option value="${o}" ${o === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
     if (p.kind === 'task') return `<div class="ag-grid">${f('title', 'Task', inp('title', v.title))}${f('date', 'Due', inp('date', v.date, 'date'))}${f('priority', 'Priority', sel('priority', { low: 'Low', normal: 'Normal', high: 'High', urgent: 'Urgent' }, v.priority))}</div>${f('details', 'Details', `<textarea class="input" data-f="details" rows="2">${esc(v.details)}</textarea>`)}<small class="dk-muted">Assigned to you.</small>`;
     if (p.kind === 'deadline') return `<div class="ag-grid">${f('title', 'Deadline', inp('title', v.title))}${f('date', 'Date', inp('date', v.date, 'date'))}${f('deadline_kind', 'Kind', sel('deadline_kind', DL, v.deadline_kind))}${f('owner', 'Who must act', sel('owner', { us: 'Us', client: 'The client', ircc: 'IRCC' }, v.owner))}</div>`;
+    if (p.kind === 'file_email') return `${f('contact_id', 'Save this email on the file of', `<select class="input" data-f="contact_id">${(people || []).map((c) => `<option value="${c.id}" ${c.id === p.contact_id ? 'selected' : ''}>${esc(c.full_name)}</option>`).join('')}</select>`)}
+      <small class="dk-muted">${esc(MB[mails[v.mail_id]?.matched_by] || '')}. It is added to the client's history (Communications) with the email's text.</small>`;
+    if (p.kind === 'email_reply') { const m = mails[v.mail_id]; return `${f('reply', `Reply sent from ${esc(m?.mailbox || 'your mailbox')} to ${esc(m?.sender || '')}`, `<textarea class="input" data-f="reply" rows="8">${esc(v.reply)}</textarea>`)}
+      <small class="dk-muted">Approving sends this reply straight away, in the same Outlook conversation, and saves it in Sent Items${p.contact_id ? ' and the client\'s history' : ''}.</small>`; }
     if (p.kind === 'note') return f('body', 'Note added to the client file', `<textarea class="input" data-f="body" rows="4">${esc(v.body)}</textarea>`);
     if (p.kind === 'milestone') return `<div class="ag-grid">${f('title', 'Stage', inp('title', v.title))}${f('date', 'Date', inp('date', v.date, 'date'))}${f('after', 'Comes after', sel('after', AFTER, v.after))}</div>
       <label class="check"><input type="checkbox" data-f="done" ${v.done !== false ? 'checked' : ''}><span>Already happened</span></label>`;
@@ -152,6 +166,33 @@ export async function render(el) {
         const see = out.querySelector('#agSee'); if (see) see.onclick = () => { tab = 'queue'; draw(); };
       } catch (er) { out.innerHTML = ''; fail(er); }
       finally { btn.disabled = false; }
+    };
+  };
+
+  // ---- Email: what the agent read, with flags and summaries
+  const FLAG = { deadline: ['Deadline', 'hi'], reply: ['Needs reply', 'wait'], decision: ['Decision / status', 'blue'], money: ['Money', 'ok'], fyi: ['FYI', 'na'] };
+  const mailTab = async (body) => {
+    const { data, error } = await db.from('agent_mail').select('*, contacts(full_name), cases(case_number)').order('received_at', { ascending: false }).limit(200);
+    if (error) throw error;
+    const errs = cfg?.mail_errors ? Object.entries(cfg.mail_errors) : [];
+    body.innerHTML = `<div class="card ag-ctl"><div class="ag-row" style="margin:0;align-items:flex-end">
+        <div class="field" style="flex:1;margin:0"><label>Mailboxes the agent reads <small class="dk-muted">company addresses, separated by commas; empty = your own mailbox</small></label>
+          <input class="input" id="agBoxes" value="${esc((cfg?.mailboxes || []).join(', '))}" placeholder="e.g. info@gracefulimmigration.ca"></div>
+        <button class="btn" id="agBoxSave">Save</button><button class="btn btn-gold" id="agScan" ${cfg?.enabled && cfg?.can_email ? '' : 'disabled'}>${icon('mail')} Check email now</button></div>
+      <p class="dk-muted" style="margin:8px 0 0">${cfg?.enabled && cfg?.can_email ? 'Checked automatically every 15 minutes.' : 'Turn the agent on and tick <b>Read company email</b> at the top to start.'} Last checked: ${cfg?.mail_checked_at ? fmtDateTime(cfg.mail_checked_at) : 'never'}.
+        Emails from your own team, newsletters and no-reply senders are listed but not sent to the AI.</p>
+      ${errs.map(([b, e]) => `<p class="ag-warn">${icon('alert')} ${esc(b)}: ${esc(e)}</p>`).join('')}</div>
+      <div class="card"><table class="table"><thead><tr><th>Received</th><th>From</th><th>Subject and summary</th><th>Client</th><th>Flag</th></tr></thead><tbody>
+      ${(data || []).map((m) => { const [fl, fc] = FLAG[m.flag] || ['', 'na'];
+        return `<tr><td>${fmtDateTime(m.received_at)}</td><td>${esc(m.sender_name || m.sender)}<br><small class="dk-muted">${esc(m.sender)}</small></td>
+          <td><b>${esc(m.subject || '(no subject)')}</b>${m.web_link ? ` <a href="${esc(m.web_link)}" target="_blank" rel="noopener" title="Open in Outlook">${icon('mail')}</a>` : ''}<div class="dk-muted">${esc(m.summary || (m.status === 'skipped' ? m.skip_reason : m.status === 'failed' ? `Not read: ${m.skip_reason || ''}` : m.status === 'new' ? 'Waiting to be read' : ''))}</div></td>
+          <td>${m.contacts ? `<a href="#/contacts/${m.contact_id}">${esc(m.contacts.full_name)}</a>${m.cases ? `<br><a href="#/cases/${m.case_id}">${esc(m.cases.case_number)}</a>` : ''}<br><small class="dk-muted">${m.linked ? 'saved on file' : esc(MB[m.matched_by] || '')}</small>` : '—'}</td>
+          <td>${fl ? `<span class="cv-chip ${fc}">${fl}</span>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="5" class="dk-muted">No emails read yet.</td></tr>'}</tbody></table></div>`;
+    body.querySelector('#agBoxSave').onclick = () => setCfg({ mailboxes: body.querySelector('#agBoxes').value.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean) });
+    body.querySelector('#agScan').onclick = async (e) => {
+      e.currentTarget.disabled = true;
+      try { await callFn('agent', { action: 'scan_mail' }); toast('Checking email… proposals appear here in a few minutes.'); setTimeout(async () => { await load(); draw(); }, 60000); }
+      catch (er) { fail(er); e.currentTarget.disabled = false; }
     };
   };
 
@@ -211,5 +252,7 @@ const CSS = `<style>
 .ag-row{display:flex;gap:8px;margin-top:10px}
 .ag-over{margin-top:14px;background:#f5f8fc;border-radius:10px;padding:10px 14px}
 .ag-busy{margin-top:12px}
+.ag-mail{background:#f8fafc;border:1px solid #e3e7ee;border-radius:10px;padding:10px 12px;margin:0 0 10px}.ag-mail small{color:var(--muted)}
+.ag-mail-s{font-weight:600;margin:4px 0}.ag-mail-p{white-space:pre-wrap;font-size:.9rem;color:#344054;max-height:180px;overflow:auto}
 @media (max-width:760px){.ag-grid{grid-template-columns:1fr}.ag-row{flex-direction:column}}
 </style>`;
