@@ -60,6 +60,7 @@ export async function render(el) {
     <aside class="chat-side">
       <label class="chat-me" title="Your status, as the team sees it">${dot(me, 10)}<select id="myStatus" aria-label="Your status">
         <option value="auto">Available (Away when idle)</option>${['busy', 'dnd', 'brb', 'away'].map((k) => `<option value="${k}">${STATUSES[k][0]}</option>`).join('')}</select></label>
+      <a class="chat-item" href="#/teams" style="margin:0 0 6px;color:#4B53BC;font-weight:600">${icon('users')}<span>Microsoft Teams chats</span></a>
       <div class="chat-sec"><span>Channels</span><button class="dk-link" id="newCh" title="New channel">${icon('plus')}</button></div>
       <div id="chList"></div>
       <div class="chat-sec"><span>Direct messages</span></div>

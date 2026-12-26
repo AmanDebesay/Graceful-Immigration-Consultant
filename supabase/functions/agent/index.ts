@@ -37,10 +37,10 @@ async function askAI(admin: any, userId: string | null, system: string, content:
     let msg: any;
     try {
       msg = attempt === 0
-        ? await client.beta.messages.create({ model: MODEL, max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
-            thinking: { type: "adaptive" }, output_config: { effort, format: { type: "json_schema", schema } }, system, messages: [{ role: "user", content }] } as any)
-        : await client.messages.create({ model: MODEL, max_tokens: 32000,
-            output_config: { effort: "medium", format: { type: "json_schema", schema } }, system, messages: [{ role: "user", content }] } as any);
+        ? await client.beta.messages.stream({ model: MODEL, max_tokens: 32000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+            thinking: { type: "adaptive" }, output_config: { effort, format: { type: "json_schema", schema } }, system, messages: [{ role: "user", content }] } as any).finalMessage()
+        : await client.messages.stream({ model: MODEL, max_tokens: 32000,
+            output_config: { effort: "medium", format: { type: "json_schema", schema } }, system, messages: [{ role: "user", content }] } as any).finalMessage();
     } catch (e) { console.error("Claude error", attempt, e); if (attempt === 1) return { thrown: e }; why = String((e as any)?.message ?? e).slice(0, 200); continue; }
     await admin.from("ai_usage").insert({ kind: "agent", user_id: userId, model: String(msg.model ?? MODEL), input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
     if (msg.stop_reason === "refusal") return { error: "The AI declined to review this. Nothing was changed." };
@@ -154,11 +154,17 @@ const ACTIVE = ["open", "in_progress", "submitted", "decision_pending"];
 
 async function agentMailboxes(admin: any, cfg: any): Promise<string[]> {
   let list: string[] = (cfg?.mailboxes ?? []) as string[];
+  const chosen = list.length > 0;
   if (!list.length) {
     const { data: owners } = await admin.from("profiles").select("email").eq("role", "owner").eq("active", true);
     list = ((owners ?? []) as any[]).map((o) => String(o.email ?? ""));
   }
-  return [...new Set(list.map((b) => b.toLowerCase().trim()).filter(isCompanyEmail))];
+  const boxes = [...new Set(list.map((b) => b.toLowerCase().trim()).filter(isCompanyEmail))];
+  if (chosen) return boxes;
+  // Not chosen: the owners' own mailboxes, leaving out any account without a mailbox (e.g. a test login)
+  const ok: string[] = [];
+  for (const b of boxes) { try { await graph(`/users/${encodeURIComponent(b)}/mailFolders/inbox?$select=id`); ok.push(b); } catch { /* no mailbox */ } }
+  return ok;
 }
 
 const MAIL_SCHEMA = {
