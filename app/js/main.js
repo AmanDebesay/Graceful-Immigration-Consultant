@@ -20,6 +20,7 @@ const NAV = [
   { path: '/guide', label: 'How it works', icon: 'book', show: () => isStaff() },
   { path: '/updates', label: 'System updates', icon: 'sparkle', show: () => isStaff() },
   { path: '/assistant', label: 'AI Assistant', icon: 'sparkle', show: () => isStaff() },
+  { path: '/agent', label: 'AI Agent', icon: 'sparkle', show: () => state.profile?.role === 'owner', count: 'agent_waiting', red: true },
   { path: '/intake', label: 'AI Intake', icon: 'upload', show: () => state.profile?.role === 'owner' },
   { path: '/email', label: 'Email', icon: 'mail', show: () => isStaff() },
   { path: '/calendar', label: 'Calendar', icon: 'calendar', show: () => isStaff() },
@@ -94,7 +95,7 @@ const SUBTITLE = {
   '/': 'Your practice at a glance: what needs you, money and cases.', '/overview': 'Clients, cases, money and team in one view.',
   '/today': 'Everything that needs you today, most urgent first.', '/board': 'Every active case by stage. Drag a card to move it.',
   '/health': 'How the practice is doing, with the numbers behind it.', '/guide': 'How each part of the Practice Hub works.',
-  '/updates': 'What is new in the Practice Hub.', '/assistant': 'Ask questions and draft work with AI.', '/intake': 'Turn documents into a client file with AI.',
+  '/updates': 'What is new in the Practice Hub.', '/assistant': 'Ask questions and draft work with AI.', '/intake': 'Turn documents into a client file with AI.', '/agent': 'Your AI agent proposes; you approve each action, with its reasons and evidence.',
   '/email': 'Your mailboxes, conversations and sent mail.', '/calendar': 'Appointments, consultations and deadlines.',
   '/web-bookings': 'Manage consultations, appointments and client bookings.', '/chat': 'Talk with your team.', '/worktime': 'Hours worked and time sheets.',
   '/goals': 'Targets, results and progress for the team.', '/pd': 'Your learning, courses and CPD hours.', '/meetings': 'Team meetings, agendas and minutes.',
@@ -129,6 +130,7 @@ const ROUTES = [
   [/^\/resources$/, 'resources', 'Legal & Research Resources'],
   [/^\/assistant$/, 'assistant', 'AI Assistant'],
   [/^\/intake$/, 'intake', 'AI Intake'],
+  [/^\/agent$/, 'agent', 'AI Agent'],
   [/^\/updates$/, 'updates', 'System updates'],
   [/^\/updates\/([\w-]+)$/, 'updates', 'System update'],
   [/^\/chat$/, 'chat', 'Team Chat'],
@@ -523,7 +525,7 @@ export async function refreshCounts() {
   try {
     const me = state.profile.id;
     const soon = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-CA');
-    const [s, u, cl, ar, pm, dl, bd, mt, ds, rp, dc, nt, ci, ka, et, mn, bw, im] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
+    const [s, u, cl, ar, pm, dl, bd, mt, ds, rp, dc, nt, ci, ka, et, mn, bw, im, ag] = await Promise.all([db.rpc('dashboard_stats'), db.rpc('chat_unread'),
       db.from('case_checklists').select('id', { count: 'exact', head: true }).eq('assigned_to', me).neq('stage', 'approved'),
       can('agreements.manage') ? db.from('agreements').select('id', { count: 'exact', head: true }).eq('status', 'draft').eq('reviewer_id', me).not('review_requested_at', 'is', null) : { count: 0 },
       can('crm.view') ? db.from('portal_messages').select('id', { count: 'exact', head: true }).eq('from_client', true).is('read_by_staff_at', null) : { count: 0 },
@@ -544,10 +546,12 @@ export async function refreshCounts() {
       state.profile.role === 'owner' ? db.from('billing_charges').select('id', { count: 'exact', head: true }).eq('status', 'ready')
         : can('billing.prepare') ? db.from('billing_charges').select('id', { count: 'exact', head: true }).eq('status', 'todo').eq('assigned_to', me) : { count: 0 },
       // IRCC emails waiting for a client or to be logged
-      can('crm.view') ? db.from('ircc_mail').select('id', { count: 'exact', head: true }).in('status', ['needs_client', 'linked']) : { count: 0 }]);
+      can('crm.view') ? db.from('ircc_mail').select('id', { count: 'exact', head: true }).in('status', ['needs_client', 'linked']) : { count: 0 },
+      // AI agent proposals waiting for the owner
+      state.profile.role === 'owner' ? db.from('agent_proposals').select('id', { count: 'exact', head: true }).eq('status', 'pending') : { count: 0 }]);
     state.isContractor = state.isContractor || !!(ka.data || []).length;
     unreadComments = dc.data || []; myNotes = nt.data || [];
-    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: (mt.count || 0) + (mn.count || 0), docs_to_sign: ds.count || 0, receipts_pending: (rp.count || 0) + (et.count || 0), goal_comments: unreadComments.filter((x) => x.entity === 'goal').length, script_comments: unreadComments.filter((x) => x.entity === 'script').length, ci_new: ci.count || 0, bill_work: bw?.count || 0, ircc_mail: im?.count || 0 };
+    counts = { ...(s.data || {}), chat_unread: (u.data || []).reduce((n, r) => n + Number(r.unread), 0), my_checklists: cl.count || 0, agr_review: ar.count || 0, portal_unread: pm.count || 0, deadlines_due: dl.count || 0, bizdocs_due: bd.count || 0, meetings_new: (mt.count || 0) + (mn.count || 0), docs_to_sign: ds.count || 0, receipts_pending: (rp.count || 0) + (et.count || 0), goal_comments: unreadComments.filter((x) => x.entity === 'goal').length, script_comments: unreadComments.filter((x) => x.entity === 'script').length, ci_new: ci.count || 0, bill_work: bw?.count || 0, ircc_mail: im?.count || 0, agent_waiting: ag?.count || 0 };
   } catch { counts = {}; }
   if (shellBuilt) {
     renderNav();

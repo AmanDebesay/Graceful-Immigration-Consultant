@@ -1,0 +1,215 @@
+// AI Agent (owner only). The agent reads the practice's records and proposes actions; nothing changes until the owner
+// approves each proposal, one by one. Every proposal shows the full reasoning, the evidence it relied on (each record
+// with its date and a link to open it) and what to check before approving. The owner can edit what approving does.
+// Master switch and permission switches at the top; every read, proposal and decision is in the Activity tab.
+import { db, state, esc, icon, toast, fail, callFn, fmtDate, fmtDateTime, timeAgo, kpis, modal } from '../core.js';
+
+const KIND = { task: ['Task', 'checksq'], deadline: ['Deadline', 'clock'], note: ['File note', 'note'], milestone: ['Timeline stage', 'flag'], case_update: ['Case update', 'briefcase'],
+  new_client: ['New client', 'user'], email_reply: ['Email reply', 'mail'], file_email: ['File email', 'folder'], save_document: ['Save document', 'folder'],
+  record_payment: ['Record payment', 'dollar'], invoice: ['Invoice', 'file'], journal: ['Accounting entry', 'coins'], draft: ['Draft', 'pen'], request_docs: ['Request documents', 'upload'], other: ['Other', 'sparkle'] };
+const DL = { ircc_letter: 'IRCC letter response', medical: 'Medical', biometrics: 'Biometrics', passport: 'Passport / ID', imm5744: 'IMM 5744', status_check: 'Status check', court: 'Federal Court', internal: 'Internal', agreement_end: 'Agreement end', other: 'Other' };
+const AFTER = { open: 'Opened', in_progress: 'Preparing', submitted: 'Submitted to IRCC', decision_pending: 'Awaiting decision' };
+const PERMS = [
+  ['can_cases', 'Read client and case files', 'Cases, checklists, deadlines, tasks, notes, history, document names'],
+  ['can_email', 'Read company email', 'Step 2: matching emails to clients, flags, reply drafts'],
+  ['can_files', 'Read document contents', 'Opening uploaded files to check them'],
+  ['can_money', 'Read invoices and books', 'Invoices and payments; propose accounting entries'],
+  ['can_web', 'Look up public sources', 'IRCC and law pages only; no client details are ever sent'],
+];
+const CONF = { high: ['High confidence', 'ok'], medium: ['Medium confidence', 'wait'], low: ['Low confidence', 'hi'] };
+
+export async function render(el) {
+  if (state.profile.role !== 'owner') { el.innerHTML = `<div class="card"><div class="empty">${icon('lock')}<div>The agent is for the owner only.</div></div></div>`; return; }
+  let tab = sessionStorage.getItem('gi_agent_tab') || 'queue';
+  let cfg = null, props = [], cases = [];
+
+  const load = async () => {
+    const [s, p] = await Promise.all([
+      db.from('agent_settings').select('*').eq('id', 1).maybeSingle(),
+      db.from('agent_proposals').select('*, cases(case_number, title), contacts(full_name)').order('created_at', { ascending: false }).limit(400)]);
+    if (s.error) throw s.error;
+    cfg = s.data; props = p.data || [];
+  };
+
+  const draw = async () => {
+    const waiting = props.filter((p) => p.status === 'pending');
+    const since = Date.now() - 30 * 864e5, recent = props.filter((p) => p.decided_at && Date.parse(p.decided_at) > since);
+    el.innerHTML = `${CSS}
+      <div class="card ag-ctl"><div class="ag-sw">
+          <button class="ag-big ${cfg?.enabled ? 'on' : ''}" id="agOn" role="switch" aria-checked="${!!cfg?.enabled}"><span></span></button>
+          <div><b>The agent is ${cfg?.enabled ? 'ON' : 'OFF'}</b><small>${cfg?.enabled ? 'It can review what you allow below and propose actions. It never acts on its own.' : 'It reads nothing and proposes nothing. Proposals already waiting can still be approved or rejected.'}</small></div></div>
+        <div class="ag-perms">${PERMS.map(([k, label, hint]) => `<label class="ag-perm"><input type="checkbox" data-perm="${k}" ${cfg?.[k] ? 'checked' : ''}><span><b>${label}</b><small>${hint}</small></span></label>`).join('')}</div>
+        <p class="ag-priv">${icon('lock')} Only you can open this page. For a review, the case's records are sent to the AI service (Anthropic) without contact details or ID numbers. Every read, proposal and decision is logged under Activity.</p></div>
+      ${kpis([
+        { icon: 'alert', label: 'Waiting for you', value: waiting.length, tone: 'amber', key: 'queue' },
+        { icon: 'checksq', label: 'Approved (30 days)', value: recent.filter((p) => p.status === 'done').length, tone: 'green', key: 'done' },
+        { icon: 'x', label: 'Rejected (30 days)', value: recent.filter((p) => p.status === 'rejected').length, tone: 'rose', key: 'done' },
+        { icon: 'alert', label: 'Could not be done', value: props.filter((p) => p.status === 'failed').length, tone: 'violet', key: 'done' }])}
+      <div class="seg ag-tabs" id="agTab"><button data-k="queue">Waiting for approval${waiting.length ? ` (${waiting.length})` : ''}</button><button data-k="review">Review a case</button><button data-k="done">Decided</button><button data-k="log">Activity</button></div>
+      <div id="agBody"></div>`;
+    el.querySelectorAll('#agTab button').forEach((b) => { b.classList.toggle('on', b.dataset.k === tab); b.onclick = () => { tab = b.dataset.k; sessionStorage.setItem('gi_agent_tab', tab); draw(); }; });
+    el.querySelectorAll('[data-kp]').forEach((b) => (b.onclick = () => { tab = b.dataset.kp; draw(); }));
+    el.querySelector('#agOn').onclick = () => setCfg({ enabled: !cfg?.enabled });
+    el.querySelectorAll('[data-perm]').forEach((c) => (c.onchange = () => setCfg({ [c.dataset.perm]: c.checked })));
+    const body = el.querySelector('#agBody');
+    if (tab === 'queue') queue(body, waiting);
+    else if (tab === 'review') await review(body);
+    else if (tab === 'done') decided(body);
+    else await activity(body);
+  };
+
+  const setCfg = async (patch) => {
+    try {
+      const { error } = await db.from('agent_settings').update(patch).eq('id', 1);
+      if (error) throw error;
+      Object.assign(cfg, patch);
+      toast('enabled' in patch ? (patch.enabled ? 'The agent is on' : 'The agent is off') : 'Saved');
+      draw();
+    } catch (e) { fail(e); draw(); }
+  };
+
+  // ---- Waiting for approval: one card per proposal, with the full reasoning and evidence
+  const queue = (body, list) => {
+    if (!list.length) { body.innerHTML = `<div class="card"><div class="empty">${icon('checksq')}<div>Nothing is waiting for you.</div><small>Open <b>Review a case</b> to ask the agent to go through a file.</small></div></div>`; return; }
+    body.innerHTML = list.map(card).join('');
+    body.querySelectorAll('[data-ok]').forEach((b) => (b.onclick = () => decide(b.dataset.ok, true, b)));
+    body.querySelectorAll('[data-no]').forEach((b) => (b.onclick = () => reject(b.dataset.no)));
+    body.querySelectorAll('[data-why]').forEach((b) => (b.onclick = () => b.closest('.ag-card').classList.toggle('open')));
+  };
+
+  const tagged = (s) => esc(s).replace(/\[([A-Z]\d+)\]/g, '<span class="ag-ref">$1</span>');
+  const card = (p) => {
+    const [kl, ki] = KIND[p.kind] || KIND.other, [cl, cc] = CONF[p.confidence] || CONF.medium;
+    const ev = Array.isArray(p.evidence) ? p.evidence : [], checks = Array.isArray(p.checks) ? p.checks : [];
+    return `<div class="card ag-card open" data-id="${p.id}">
+      <div class="ag-h"><span class="ag-ic">${icon(ki)}</span><div class="ag-t"><small>${kl}${p.cases ? ` · <a href="#/cases/${p.case_id}">${esc(p.cases.case_number)}</a>` : ''}${p.contacts ? ` · ${esc(p.contacts.full_name)}` : ''} · ${timeAgo(p.created_at)}</small>
+        <b>${esc(p.title)}</b></div><span class="cv-chip ${cc}">${cl}</span></div>
+      <p class="ag-sum">${esc(p.summary)}</p>
+      <button class="btn btn-ghost btn-sm" data-why>${icon('info')} Why the agent proposes this</button>
+      <div class="ag-why">
+        <h4>How it came to this</h4><p class="ag-reason">${tagged(p.reasoning)}</p>
+        <h4>Evidence it relied on (${ev.length})</h4>
+        ${ev.length ? `<ul class="ag-ev">${ev.map((e) => `<li><span class="ag-ref">${esc(e.ref)}</span><div><b>${esc(e.source)}${e.label ? `: ${esc(e.label)}` : ''}</b>${e.date ? ` <small>${fmtDate(e.date)}</small>` : ''}
+          ${e.unknown ? ' <span class="cv-chip hi">Not found in the file: check this</span>' : ''}<div>${esc(e.detail)}</div></div>${e.link ? `<a class="btn btn-ghost btn-sm" href="${esc(e.link)}">Open</a>` : ''}</li>`).join('')}</ul>`
+          : `<p class="ag-warn">${icon('alert')} The agent gave no evidence. Don't approve unless you have checked it yourself.</p>`}
+        ${checks.length ? `<h4>Check before approving</h4><ul class="ag-chk">${checks.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
+      </div>
+      <div class="ag-do"><h4>What approving does <small>(you can change it)</small></h4>${editor(p)}</div>
+      <div class="ag-act"><button class="btn" data-no="${p.id}">${icon('x')} Reject</button><button class="btn btn-gold" data-ok="${p.id}">${icon('check')} Approve</button></div></div>`;
+  };
+
+  const editor = (p) => {
+    const v = p.payload || {}, f = (k, label, html) => `<div class="field"><label>${label}</label>${html}</div>`;
+    const inp = (k, val, type = 'text') => `<input class="input" data-f="${k}" type="${type}" value="${esc(val ?? '')}">`;
+    const sel = (k, opts, val) => `<select class="input" data-f="${k}">${Object.entries(opts).map(([o, l]) => `<option value="${o}" ${o === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+    if (p.kind === 'task') return `<div class="ag-grid">${f('title', 'Task', inp('title', v.title))}${f('date', 'Due', inp('date', v.date, 'date'))}${f('priority', 'Priority', sel('priority', { low: 'Low', normal: 'Normal', high: 'High', urgent: 'Urgent' }, v.priority))}</div>${f('details', 'Details', `<textarea class="input" data-f="details" rows="2">${esc(v.details)}</textarea>`)}<small class="dk-muted">Assigned to you.</small>`;
+    if (p.kind === 'deadline') return `<div class="ag-grid">${f('title', 'Deadline', inp('title', v.title))}${f('date', 'Date', inp('date', v.date, 'date'))}${f('deadline_kind', 'Kind', sel('deadline_kind', DL, v.deadline_kind))}${f('owner', 'Who must act', sel('owner', { us: 'Us', client: 'The client', ircc: 'IRCC' }, v.owner))}</div>`;
+    if (p.kind === 'note') return f('body', 'Note added to the client file', `<textarea class="input" data-f="body" rows="4">${esc(v.body)}</textarea>`);
+    if (p.kind === 'milestone') return `<div class="ag-grid">${f('title', 'Stage', inp('title', v.title))}${f('date', 'Date', inp('date', v.date, 'date'))}${f('after', 'Comes after', sel('after', AFTER, v.after))}</div>
+      <label class="check"><input type="checkbox" data-f="done" ${v.done !== false ? 'checked' : ''}><span>Already happened</span></label>`;
+    return `<pre class="ag-pre">${esc(JSON.stringify(v, null, 2))}</pre>`;
+  };
+
+  const edits = (id) => {
+    const out = {};
+    el.querySelectorAll(`.ag-card[data-id="${id}"] [data-f]`).forEach((i) => (out[i.dataset.f] = i.type === 'checkbox' ? i.checked : i.value));
+    return out;
+  };
+
+  const decide = async (id, approve, btn, note = '') => {
+    if (btn) btn.disabled = true;
+    try {
+      await callFn('agent', { action: 'decide', id, approve, note, payload: approve ? edits(id) : undefined });
+      toast(approve ? 'Approved and done' : 'Rejected');
+      await load(); draw();
+    } catch (e) { fail(e); await load(); draw(); }
+  };
+  const reject = (id) => modal({ title: 'Reject this proposal', icon: 'x', sub: 'Optional: say why, so the log shows it.',
+    body: `<div class="field"><label>Reason</label><textarea class="input" id="rjN" rows="3" placeholder="e.g. Already done by phone; wrong date"></textarea></div>`,
+    actions: [{ label: 'Cancel' }, { label: 'Reject', cls: 'btn-danger', onClick: async (m) => { await decide(id, false, null, m.querySelector('#rjN').value); } }] });
+
+  // ---- Review a case
+  const review = async (body) => {
+    if (!cases.length) cases = (await db.from('cases').select('id, case_number, title, application_type, status, contacts(full_name)').not('status', 'in', '(closed,withdrawn)').order('created_at', { ascending: false }).limit(2000)).data || [];
+    body.innerHTML = `<div class="card"><div class="card-b">
+      <h3 class="ag-h3">${icon('sparkle')} Ask the agent to review a case</h3>
+      <p class="dk-muted">It reads the case: checklist, deadlines, tasks, notes, emails and calls logged, and document names. Then it proposes tasks, deadlines, notes and timeline stages, each with its reasons and evidence, for you to approve one by one.</p>
+      <div class="ag-row"><input class="input" id="agQ" list="agCases" placeholder="Type a case number or client name" style="flex:1"><datalist id="agCases">${cases.map((c) => `<option value="${esc(`${c.case_number} · ${c.contacts?.full_name || ''} · ${c.application_type || c.title || ''}`)}">`).join('')}</datalist>
+        <button class="btn btn-gold" id="agGo" ${cfg?.enabled ? '' : 'disabled'}>${icon('sparkle')} Review this case</button></div>
+      ${cfg?.enabled ? '' : `<p class="ag-warn">${icon('alert')} Turn the agent on at the top first.</p>`}
+      <div id="agOut"></div></div></div>`;
+    body.querySelector('#agGo').onclick = async (e) => {
+      const q = body.querySelector('#agQ').value.trim(), c = cases.find((x) => q.startsWith(x.case_number + ' ') || q === x.case_number);
+      if (!c) { toast('Pick a case from the list'); return; }
+      const out = body.querySelector('#agOut'), btn = e.currentTarget;
+      btn.disabled = true; out.innerHTML = `<p class="dk-muted ag-busy">${icon('sparkle')} Reading ${esc(c.case_number)}… this can take a minute.</p>`;
+      try {
+        const r = await callFn('agent', { action: 'review_case', case_id: c.id });
+        out.innerHTML = `<div class="ag-over"><h4>Where ${esc(c.case_number)} stands</h4><p>${esc(r.overview)}</p>
+          <p><b>${r.count} proposal${r.count === 1 ? '' : 's'}</b> ${r.count ? 'are waiting for your approval.' : ': nothing needs doing right now.'}</p>
+          ${r.count ? '<button class="btn btn-primary" id="agSee">See the proposals</button>' : ''}</div>`;
+        await load();
+        const see = out.querySelector('#agSee'); if (see) see.onclick = () => { tab = 'queue'; draw(); };
+      } catch (er) { out.innerHTML = ''; fail(er); }
+      finally { btn.disabled = false; }
+    };
+  };
+
+  // ---- Decided
+  const decided = (body) => {
+    const list = props.filter((p) => p.status !== 'pending');
+    if (!list.length) { body.innerHTML = `<div class="card"><div class="empty">${icon('history')}<div>No decisions yet.</div></div></div>`; return; }
+    const ST = { done: ['Approved, done', 'ok'], rejected: ['Rejected', 'na'], failed: ['Approved, could not be done', 'hi'], approved: ['Approved', 'blue'] };
+    body.innerHTML = `<div class="card"><table class="table"><thead><tr><th>Proposal</th><th>Case</th><th>Decision</th><th>When</th><th>Note</th></tr></thead><tbody>
+      ${list.map((p) => { const [l, c] = ST[p.status] || ['', 'na']; return `<tr><td><small class="dk-muted">${(KIND[p.kind] || KIND.other)[0]}</small><div>${esc(p.title)}</div></td>
+        <td>${p.cases ? `<a href="#/cases/${p.case_id}">${esc(p.cases.case_number)}</a>` : '—'}</td><td><span class="cv-chip ${c}">${l}</span></td>
+        <td>${fmtDateTime(p.decided_at)}</td><td>${esc(p.error || p.decision_note || '')}</td></tr>`; }).join('')}</tbody></table></div>`;
+  };
+
+  // ---- Activity log
+  const activity = async (body) => {
+    const { data, error } = await db.from('agent_log').select('*, cases(case_number)').order('at', { ascending: false }).limit(300);
+    if (error) throw error;
+    const AC = { read: 'Read', propose: 'Proposed', approve: 'You approved', reject: 'You rejected', fail: 'Could not be done', setting: 'Settings changed', run: 'Run' };
+    body.innerHTML = `<div class="card"><table class="table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Case</th><th>Detail</th></tr></thead><tbody>
+      ${(data || []).map((r) => `<tr><td>${fmtDateTime(r.at)}</td><td>${r.actor === 'agent' ? 'Agent' : 'You'}</td><td>${AC[r.action] || esc(r.action)}</td>
+        <td>${r.cases ? `<a href="#/cases/${r.case_id}">${esc(r.cases.case_number)}</a>` : '—'}</td><td>${esc(r.detail)}</td></tr>`).join('') || '<tr><td colspan="5" class="dk-muted">Nothing yet.</td></tr>'}</tbody></table></div>`;
+  };
+
+  try { await load(); await draw(); } catch (e) { fail(e); el.innerHTML = `<div class="card"><div class="empty">${icon('alert')}<div>The agent page could not load.</div></div></div>`; }
+}
+
+const CSS = `<style>
+.ag-ctl{padding:16px 18px;margin-bottom:14px}
+.ag-sw{display:flex;align-items:center;gap:14px}.ag-sw b{font-size:1.05rem;display:block}.ag-sw small{color:var(--muted)}
+.ag-big{width:64px;height:34px;border-radius:20px;border:0;background:#cbd2dc;position:relative;cursor:pointer;flex:none;transition:.2s}
+.ag-big span{position:absolute;top:4px;left:4px;width:26px;height:26px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.ag-big.on{background:#1f9d55}.ag-big.on span{left:34px}
+.ag-perms{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:14px}
+.ag-perm{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line,#e3e7ee);border-radius:10px;padding:8px 10px;cursor:pointer}
+.ag-perm b{display:block;font-size:.9rem}.ag-perm small{color:var(--muted);font-size:.8rem}
+.ag-priv{margin:12px 0 0;color:var(--muted);font-size:.85rem;display:flex;gap:6px;align-items:center}
+.ag-tabs{margin:14px 0}
+.cv-chip{display:inline-block;font-size:12px;font-weight:600;border-radius:99px;padding:2px 10px;background:#F4EBFF;color:#6941C6;white-space:nowrap}
+.cv-chip.ok{background:#ECFDF3;color:#067647}.cv-chip.wait{background:#FFFAEB;color:#B54708}.cv-chip.na{background:#F2F4F7;color:#667085}.cv-chip.hi{background:#FEF3F2;color:#B42318}.cv-chip.blue{background:#EFF8FF;color:#175CD3}
+.ag-card{padding:16px 18px;margin-bottom:12px}
+.ag-h{display:flex;gap:12px;align-items:flex-start}.ag-t{flex:1}.ag-t small{color:var(--muted)}.ag-t b{display:block;font-size:1.02rem;margin-top:2px}
+.ag-ic{width:38px;height:38px;border-radius:10px;background:#fff4e0;color:#c77d00;display:grid;place-items:center;flex:none}
+.ag-sum{margin:10px 0}
+.ag-why{display:none;border-left:3px solid #e8b04a;padding:4px 0 4px 14px;margin:8px 0 12px}.ag-card.open .ag-why{display:block}
+.ag-why h4,.ag-do h4{font-size:.85rem;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);margin:12px 0 6px}.ag-do h4 small{text-transform:none;letter-spacing:0}
+.ag-reason{white-space:pre-wrap;margin:0}
+.ag-ref{display:inline-block;font:600 .72rem/1.5 ui-monospace,monospace;background:#eef2f8;color:#2b4a7a;border-radius:5px;padding:0 5px;margin:0 1px}
+.ag-ev{list-style:none;padding:0;margin:0;display:grid;gap:6px}.ag-ev li{display:flex;gap:10px;align-items:flex-start;background:#f8fafc;border-radius:8px;padding:8px 10px}.ag-ev li>div{flex:1}.ag-ev small{color:var(--muted)}
+.ag-chk{margin:0;padding-left:20px}
+.ag-warn{color:#b45309;display:flex;gap:6px;align-items:center}
+.ag-do{background:#fbfaf6;border:1px solid #efe6cf;border-radius:10px;padding:4px 12px 10px}
+.ag-grid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:8px}.ag-grid .field{margin:0}
+.ag-pre{white-space:pre-wrap;font-size:.8rem}
+.ag-act{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.ag-h3{display:flex;gap:8px;align-items:center;margin:0 0 6px}
+.ag-row{display:flex;gap:8px;margin-top:10px}
+.ag-over{margin-top:14px;background:#f5f8fc;border-radius:10px;padding:10px 14px}
+.ag-busy{margin-top:12px}
+@media (max-width:760px){.ag-grid{grid-template-columns:1fr}.ag-row{flex-direction:column}}
+</style>`;

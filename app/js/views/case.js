@@ -180,6 +180,11 @@ export async function render(el, [id], { setTitle }) {
   el.querySelector('#hMore').onclick = (e) => menu(e.currentTarget, [
     ...(edit ? [[`${icon('pen')} Update case details`, () => editCase(c)]] : []),
     ...(owner ? [[`${icon('shield')} AI risk check`, () => el.querySelector('#risk')?.click()]] : []),
+    ...(owner ? [[`${icon('sparkle')} Ask the AI agent to review`, async () => {
+      toast('The agent is reading the case… this can take a minute.');
+      try { const r = await callFn('agent', { action: 'review_case', case_id: id }); toast(r.count ? `${r.count} proposal${r.count === 1 ? '' : 's'} waiting in AI Agent` : 'The agent found nothing to do right now'); if (r.count) location.hash = '#/agent'; }
+      catch (er) { fail(er); }
+    }]] : []),
     ...(formBtns.length ? ['-', ...formBtns.map(([k, n, t]) => [`${icon('file')} ${n} · ${t}`, form(FORMKEY[k])])] : []),
     '-',
     ...(canDraftAgreements() ? [[`${icon('file')} Retainer agreement`, async () => (await import('./agreements.js')).newAgreement({ contactId: c.contact_id, caseId: id, type: 'retainer' })]] : []),
