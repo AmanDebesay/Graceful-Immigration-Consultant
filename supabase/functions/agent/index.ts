@@ -43,7 +43,11 @@ async function askAI(admin: any, userId: string | null, system: string, content:
             output_config: { effort: "medium", format: { type: "json_schema", schema } }, system, messages: [{ role: "user", content }] } as any).finalMessage();
     } catch (e) { console.error("Claude error", attempt, e); if (attempt === 1) return { thrown: e }; why = String((e as any)?.message ?? e).slice(0, 200); continue; }
     await admin.from("ai_usage").insert({ kind: "agent", user_id: userId, model: String(msg.model ?? MODEL), input_tokens: msg.usage?.input_tokens ?? 0, output_tokens: msg.usage?.output_tokens ?? 0 });
-    if (msg.stop_reason === "refusal") return { error: "The AI declined to review this. Nothing was changed." };
+    if (msg.stop_reason === "refusal") {   // say which kind, so it can be put right (e.g. reasoning_extraction = our wording)
+      const d = msg.stop_details ?? {};
+      console.error("agent refusal", attempt, msg.id, JSON.stringify(d));
+      return { error: `The AI service declined this request (category: ${d.category ?? "not given"}${d.explanation ? `; ${String(d.explanation).slice(0, 200)}` : ""}). Nothing was changed.` };
+    }
     const text = ((msg.content ?? []) as any[]).filter((b) => b.type === "text").map((b) => b.text).join("");
     try { return { out: JSON.parse(text) }; } catch {
       why = `stop reason ${msg.stop_reason}; ${(msg.content ?? []).map((b: any) => b.type).join(", ") || "no content"}; ${msg.usage?.output_tokens ?? 0} tokens out`;
@@ -107,11 +111,11 @@ const SCHEMA = {
     overview: S("Three to five sentences for the RCIC: where this case stands, what is urgent, what is missing"),
     proposals: { type: "array", description: "At most 8. Only actions clearly supported by the file. Empty if nothing is needed.", items: {
       type: "object", additionalProperties: false,
-      required: ["kind", "title", "summary", "reasoning", "evidence", "confidence", "checks", "payload"], properties: {
+      required: ["kind", "title", "summary", "explanation", "evidence", "confidence", "checks", "payload"], properties: {
         kind: { type: "string", enum: ["task", "deadline", "note", "milestone"] },
         title: S("One line: the action, e.g. 'Add deadline: biometrics by 2027-01-14'"),
         summary: S("Two sentences: what approving does and why it matters"),
-        reasoning: S("The full reasoning, step by step, in plain English: what the file shows, how the date or conclusion was worked out (the rule or count used), and what would happen if nothing is done. Cite records by their tags, e.g. [K12]"),
+        explanation: S("A short justification for the RCIC, in plain English: the facts in the file that support the action, the rule or count behind any date, and the consequence of doing nothing. Cite records by their tags, e.g. [K12]"),
         evidence: { type: "array", description: "Every record relied on", items: { type: "object", additionalProperties: false, required: ["ref", "detail"], properties: {
           ref: S("A tag from the file, e.g. A7"), detail: S("What that record says that supports the action (quote short wording, dates, amounts)") } } },
         confidence: { type: "string", enum: ["high", "medium", "low"] },
@@ -132,7 +136,7 @@ and propose concrete next actions for the RCIC to approve one by one. You never 
 Rules:
 - Propose only what the file clearly supports. No guesses presented as facts. If something is unclear, say so in "checks" or propose a task to find out.
 - Do not repeat what is already there: no task or deadline that already exists (same subject, similar date), no stage already on the timeline.
-- Every proposal must explain itself fully: the reasoning cites the records by tag, says how any date was calculated
+- Every proposal must be justified to the RCIC: the explanation cites the records by tag, gives the basis for any date
   (e.g. "IRCC letter dated 2026-12-10 [A4] gives 30 days, so 2027-01-09"), and evidence lists each record relied on.
 - Deadlines: only real dates from IRCC letters, expiries, or the RCIC's own notes. Tasks: practical work for the office.
   Notes: a short factual summary worth keeping. Milestones: events that already happened (AOR, biometrics, medical…) found in the file but missing from the timeline.
@@ -176,10 +180,10 @@ const MAIL_SCHEMA = {
       client_ref: S("The client tag (P…) this email is about, or \"\" if none of the listed clients fits for sure"),
       case_ref: S("The case tag (C…) it is about, or \"\""),
       proposals: { type: "array", description: "Only what the email clearly calls for; often none for fyi", items: { type: "object", additionalProperties: false,
-        required: ["kind", "title", "summary", "reasoning", "evidence", "confidence", "checks", "payload"], properties: {
+        required: ["kind", "title", "summary", "explanation", "evidence", "confidence", "checks", "payload"], properties: {
           kind: { type: "string", enum: ["file_email", "deadline", "task", "email_reply"], description: "file_email: save this email on the client's file (only when client_ref is set)" },
           title: S("One line: the action"), summary: S("Two sentences: what approving does and why"),
-          reasoning: S("Full reasoning, step by step: what the email says (quote short wording), how the client was identified (which tag and why), how any date was worked out, what happens if nothing is done. Cite tags"),
+          explanation: S("A short justification for the RCIC: what the email says (quote short wording), what identifies the client (which tag), the basis for any date, and the consequence of doing nothing. Cite tags"),
           evidence: { type: "array", items: { type: "object", additionalProperties: false, required: ["ref", "detail"], properties: { ref: S("A tag, e.g. E2 or P5"), detail: S("What it shows") } } },
           confidence: { type: "string", enum: ["high", "medium", "low"] },
           checks: { type: "array", items: { type: "string" } },
@@ -299,7 +303,7 @@ async function scanMail(admin: any, cfg: any, userId: string | null) {
       const rows = (Array.isArray(e.proposals) ? e.proposals : []).slice(0, 5)
         .filter((x: any) => !(x.kind === "file_email" && !cid) && !(x.kind === "email_reply" && (!String(x.payload?.reply ?? "").trim() || BULK.test(m.sender) || /\.gc\.ca$/i.test(m.sender))))
         .map((x: any) => ({
-          kind: x.kind, title: cut(x.title, 300), summary: cut(x.summary, 1500), reasoning: cut(x.reasoning, 8000),
+          kind: x.kind, title: cut(x.title, 300), summary: cut(x.summary, 1500), reasoning: cut(x.explanation, 8000),
           evidence: (Array.isArray(x.evidence) ? x.evidence : []).slice(0, 20).map((ev: any) => { const k = String(ev.ref ?? "").replace(/[\[\]\s]/g, ""), rr = refs[k];
             return { ref: k, source: rr?.source ?? "Record", label: rr?.label ?? "", date: rr?.date ?? "", link: rr?.link ?? "", detail: cut(ev.detail, 800), unknown: !rr }; }),
           confidence: x.confidence, checks: (Array.isArray(x.checks) ? x.checks : []).slice(0, 8).map((c: unknown) => cut(c, 300)),
@@ -433,7 +437,7 @@ Deno.serve(async (req) => {
     }
     const out = r.out;
     const rows = (Array.isArray(out.proposals) ? out.proposals : []).slice(0, 8).map((x: any) => ({
-      kind: x.kind, title: cut(x.title, 300), summary: cut(x.summary, 1500), reasoning: cut(x.reasoning, 8000),
+      kind: x.kind, title: cut(x.title, 300), summary: cut(x.summary, 1500), reasoning: cut(x.explanation, 8000),
       evidence: (Array.isArray(x.evidence) ? x.evidence : []).slice(0, 20).map((e: any) => {
         const k = String(e.ref ?? "").replace(/[\[\]\s]/g, ""), r = f.refs[k];
         return { ref: k, source: r?.source ?? "Record", label: r?.label ?? "", date: r?.date ?? "", link: r?.link ?? "", detail: cut(e.detail, 800), unknown: !r };
