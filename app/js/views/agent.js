@@ -2,7 +2,8 @@
 // approves each proposal, one by one. Every proposal shows the full reasoning, the evidence it relied on (each record
 // with its date and a link to open it) and what to check before approving. The owner can edit what approving does.
 // Master switch and permission switches at the top; every read, proposal and decision is in the Activity tab.
-import { db, state, esc, icon, toast, fail, callFn, fmtDate, fmtDateTime, timeAgo, kpis, modal } from '../core.js';
+import { db, state, esc, icon, toast, fail, callFn, rpc, fmtDate, fmtDateTime, timeAgo, kpis, modal, confirmBox } from '../core.js';
+import { money } from '../fin.js';
 
 const KIND = { task: ['Task', 'checksq'], deadline: ['Deadline', 'clock'], note: ['File note', 'note'], milestone: ['Timeline stage', 'flag'], case_update: ['Case update', 'briefcase'],
   new_client: ['New client', 'user'], email_reply: ['Email reply', 'mail'], file_email: ['File email', 'folder'], save_document: ['Save document', 'folder'],
@@ -20,8 +21,8 @@ const CONF = { high: ['High confidence', 'ok'], medium: ['Medium confidence', 'w
 
 export async function render(el) {
   if (state.profile.role !== 'owner') { el.innerHTML = `<div class="card"><div class="empty">${icon('lock')}<div>The agent is for the owner only.</div></div></div>`; return; }
-  let tab = sessionStorage.getItem('gi_agent_tab') || 'queue';
-  let cfg = null, props = [], cases = [], mails = {}, people = null;
+  let tab = sessionStorage.getItem('gi_agent_tab') || 'clients';
+  let running = false, cfg = null, props = [], cases = [], mails = {}, people = null;
 
   const load = async () => {
     const [s, p] = await Promise.all([
@@ -44,20 +45,21 @@ export async function render(el) {
           <button class="ag-big ${cfg?.enabled ? 'on' : ''}" id="agOn" role="switch" aria-checked="${!!cfg?.enabled}"><span></span></button>
           <div><b>The agent is ${cfg?.enabled ? 'ON' : 'OFF'}</b><small>${cfg?.enabled ? 'It can review what you allow below and propose actions. It never acts on its own.' : 'It reads nothing and proposes nothing. Proposals already waiting can still be approved or rejected.'}</small></div></div>
         <div class="ag-perms">${PERMS.map(([k, label, hint]) => `<label class="ag-perm"><input type="checkbox" data-perm="${k}" ${cfg?.[k] ? 'checked' : ''}><span><b>${label}</b><small>${hint}</small></span></label>`).join('')}</div>
-        <p class="ag-priv">${icon('lock')} Only you can open this page. For a review, the case's records are sent to the AI service (Anthropic) without contact details or ID numbers. Every read, proposal and decision is logged under Activity.</p></div>
+        <p class="ag-priv">${icon('lock')} Only you can open this page. For a review, the client's records, including names, are sent to the AI service (Anthropic). Email addresses, phone and ID numbers are taken out first. Every read, proposal and decision is logged under Activity.</p></div>
       ${kpis([
         { icon: 'alert', label: 'Waiting for you', value: waiting.length, tone: 'amber', key: 'queue' },
         { icon: 'checksq', label: 'Approved (30 days)', value: recent.filter((p) => p.status === 'done').length, tone: 'green', key: 'done' },
-        { icon: 'x', label: 'Rejected (30 days)', value: recent.filter((p) => p.status === 'rejected').length, tone: 'rose', key: 'done' },
-        { icon: 'alert', label: 'Could not be done', value: props.filter((p) => p.status === 'failed').length, tone: 'violet', key: 'done' }])}
-      <div class="seg ag-tabs" id="agTab"><button data-k="queue">Waiting for approval${waiting.length ? ` (${waiting.length})` : ''}</button><button data-k="mail">Email</button><button data-k="review">Review a case</button><button data-k="done">Decided</button><button data-k="log">Activity</button></div>
+        { icon: 'x', label: 'Rejected (30 days)', value: recent.filter((p) => p.status === 'rejected').length, tone: 'red', key: 'done' },
+        { icon: 'alert', label: 'Could not be done', value: props.filter((p) => p.status === 'failed').length, tone: 'purple', key: 'done' }])}
+      <div class="seg ag-tabs" id="agTab"><button data-k="clients">Clients: to-do and flags</button><button data-k="queue">Waiting for approval${waiting.length ? ` (${waiting.length})` : ''}</button><button data-k="mail">Email</button><button data-k="review">Review a case</button><button data-k="done">Decided</button><button data-k="log">Activity</button></div>
       <div id="agBody"></div>`;
     el.querySelectorAll('#agTab button').forEach((b) => { b.classList.toggle('on', b.dataset.k === tab); b.onclick = () => { tab = b.dataset.k; sessionStorage.setItem('gi_agent_tab', tab); draw(); }; });
     el.querySelectorAll('[data-kp]').forEach((b) => (b.onclick = () => { tab = b.dataset.kp; draw(); }));
     el.querySelector('#agOn').onclick = () => setCfg({ enabled: !cfg?.enabled });
     el.querySelectorAll('[data-perm]').forEach((c) => (c.onchange = () => setCfg({ [c.dataset.perm]: c.checked })));
     const body = el.querySelector('#agBody');
-    if (tab === 'queue') queue(body, waiting);
+    if (tab === 'clients') await clientsTab(body);
+    else if (tab === 'queue') queue(body, waiting);
     else if (tab === 'review') await review(body);
     else if (tab === 'mail') await mailTab(body);
     else if (tab === 'done') decided(body);
@@ -72,6 +74,69 @@ export async function render(el) {
       toast('enabled' in patch ? (patch.enabled ? 'The agent is on' : 'The agent is off') : 'Saved');
       draw();
     } catch (e) { fail(e); draw(); }
+  };
+
+  // ---- Clients: exact flags from the records, plus the agent's short review and to-do list for each client
+  let onlyRed = false, cq = '', opened = new Set();
+  const WHO = { us: ['Us', 'blue'], client: ['Client', 'wait'], ircc: ['IRCC', 'na'] };
+  const noTags = (s) => String(s || '').replace(/\s*\[[A-Z]\d+\]/g, '');
+  const clientsTab = async (body) => {
+    if (!body.innerHTML) body.innerHTML = '<div class="card"><p class="dk-muted" style="padding:16px">Checking every file…</p></div>';
+    const [flags, rv] = await Promise.all([rpc('agent_client_flags'), db.from('agent_client_reviews').select('*')]);
+    if (rv.error) throw rv.error;
+    const R = Object.fromEntries((rv.data || []).map((r) => [r.contact_id, r]));
+    const red = (c) => c.flags.filter((f) => f.level === 'red').length;
+    const rows = (flags || []).sort((a, b) => red(b) - red(a) || b.flags.length - a.flags.length || a.client.localeCompare(b.client));
+    const open = (r) => (r?.todo || []).filter((t) => t.state === 'open');
+    const waitN = (rv.data || []).filter((r) => r.status === 'queued' || r.status === 'running').length;
+    const card = (c) => {
+      const r = R[c.contact_id], busy = r && (r.status === 'queued' || r.status === 'running'), todo = (r?.todo || []).filter((t) => t.state !== 'dismissed'), op = opened.has(c.contact_id);
+      return `<div class="card cl-card"><div class="cl-h"><div class="cl-n"><a href="#/contacts/${c.contact_id}">${esc(c.client)}</a><small>${c.active_cases} active case${c.active_cases === 1 ? '' : 's'} · Agreed ${money(c.agreed)} · Paid ${money(c.paid)} · <span class="${+c.owing > 0 ? 'cl-bad' : ''}">Owing ${money(c.owing)}</span> · In trust ${money(c.trust)}</small></div>
+          <button class="btn btn-sm" data-rv="${c.contact_id}" ${busy || !cfg?.enabled ? 'disabled' : ''}>${icon('sparkle')} ${busy ? (r.status === 'running' ? 'Reading…' : 'Waiting…') : r?.reviewed_at ? 'Review again' : 'Review'}</button></div>
+        <div class="cl-g"><div><h4>Flags</h4>${c.flags.length ? `<ul class="cl-f">${c.flags.map((f) => `<li class="${f.level}"><a href="${esc(f.link)}">${esc(f.text)}</a></li>`).join('')}</ul>` : '<p class="dk-muted">Nothing flagged.</p>'}</div>
+          <div><h4>To do</h4>${r?.status === 'failed' ? `<p class="ag-warn">${icon('alert')} ${esc(r.error || 'The review failed.')}</p>` : ''}
+            ${todo.length ? `<ul class="cl-t">${todo.map((t) => `<li class="${t.state}"><div class="cl-tx"><b>${esc(t.text)}</b> <span class="cv-chip ${WHO[t.who]?.[1] || 'na'}">${WHO[t.who]?.[0] || ''}</span>${t.urgent ? ' <span class="cv-chip hi">Urgent</span>' : ''}${t.due ? ` <small>by ${fmtDate(t.due)}</small>` : ''}
+                <details><summary>Why?</summary><p>${esc(noTags(t.why))}</p>${(t.evidence || []).map((e) => `<div class="cl-e">${e.link ? `<a href="${esc(e.link)}"${/^https/.test(e.link) ? ' target="_blank" rel="noopener"' : ''}>${esc(e.source)}${e.label ? `: ${esc(e.label)}` : ''}</a>` : `<b>${esc(e.source)}</b>`}${e.date ? ` · ${fmtDate(e.date)}` : ''}${e.unknown ? ' <span class="cv-chip hi">Not found in the file: check this</span>' : ''}<br>${esc(e.detail)}</div>`).join('')}</details></div>
+                ${t.state === 'added' ? `<small class="cl-in">${icon('check')} In Tasks</small>` : `<span class="cl-bt"><button class="btn btn-sm btn-gold" data-add="${t.id}" data-cid="${c.contact_id}">Add to Tasks</button><button class="btn btn-ghost btn-sm" data-dis="${t.id}" data-cid="${c.contact_id}">Not needed</button></span>`}</li>`).join('')}</ul>`
+              : `<p class="dk-muted">${r?.reviewed_at ? 'Nothing to do.' : busy ? 'The agent will read this file shortly.' : 'Not reviewed yet.'}</p>`}</div></div>
+        ${r?.reviewed_at ? `<details class="cl-m" data-more="${c.contact_id}" ${op ? 'open' : ''}><summary>What happened, the agreement, what we know <small>· reviewed ${timeAgo(r.reviewed_at)}</small></summary>
+          <div class="cl-g3"><div><h4>So far</h4><p>${esc(noTags(r.situation))}</p></div><div><h4>Agreement</h4><p>${esc(noTags(r.agreement))}</p></div>
+          <div><h4>What we know</h4><ul>${(r.known || []).map((x) => `<li>${esc(noTags(x))}</li>`).join('')}</ul></div><div><h4>Still missing</h4><ul>${(r.missing || []).map((x) => `<li>${esc(noTags(x))}</li>`).join('') || '<li>Nothing noted</li>'}</ul></div></div></details>` : ''}</div>`;
+    };
+    const list = () => {
+      const show = rows.filter((c) => (!onlyRed || red(c) || open(R[c.contact_id]).some((t) => t.urgent)) && (!cq || c.client.toLowerCase().includes(cq)));
+      const box = body.querySelector('#clL'); box.innerHTML = show.map(card).join('') || '<div class="card"><p class="dk-muted" style="padding:16px">No client matches.</p></div>';
+      box.querySelectorAll('[data-more]').forEach((d) => (d.ontoggle = () => (d.open ? opened.add(d.dataset.more) : opened.delete(d.dataset.more))));
+      box.querySelectorAll('[data-rv]').forEach((b) => (b.onclick = () => start(b.dataset.rv)));
+      const act = (b, add, due) => { b.disabled = true; return callFn('agent', { action: 'todo', contact_id: b.dataset.cid, id: b.dataset.add || b.dataset.dis, add, due }).then(() => { toast(add ? 'Added to your tasks' : 'Removed from the list'); return clientsTab(body); }); };
+      box.querySelectorAll('[data-dis]').forEach((b) => (b.onclick = () => act(b, false).catch((e) => { fail(e); b.disabled = false; })));
+      box.querySelectorAll('[data-add]').forEach((b) => (b.onclick = () => { const t = R[b.dataset.cid].todo.find((x) => x.id === b.dataset.add);
+        modal({ title: 'Add to Tasks', icon: 'checksq', body: `<p style="margin-top:0"><b>${esc(t.text)}</b></p><div class="field"><label>Due date <small class="dk-muted">(optional)</small></label><input class="input" type="date" id="tdD" value="${esc(t.due || '')}"></div>`,
+          actions: [{ label: 'Cancel' }, { label: 'Add to Tasks', cls: 'btn-gold', onClick: (m) => act(b, true, m.querySelector('#tdD').value) }] }); }));
+    };
+    const nRed = rows.reduce((n, c) => n + red(c), 0), nTodo = rows.reduce((n, c) => n + open(R[c.contact_id]).length, 0);
+    body.innerHTML = `<div class="card ag-ctl"><div class="cl-top"><div><b>${rows.length} client files with something going on</b><small>${nRed} red flag${nRed === 1 ? '' : 's'} · ${nTodo} to-do${nTodo === 1 ? '' : 's'} for you to decide${waitN ? ` · <span id="clW">${waitN} waiting to be read</span>` : ''}</small></div>
+        <button class="btn btn-gold" id="clAll" ${cfg?.enabled && cfg?.can_cases && !waitN ? '' : 'disabled'}>${icon('sparkle')} ${waitN ? 'Reading files…' : `Review all ${rows.length} clients`}</button></div>
+      <p class="dk-muted" style="margin:8px 0 0">Flags come straight from your books and records and are always current. The to-do lists are written by the agent; nothing becomes a task until you click <b>Add to Tasks</b>.</p>
+      ${cfg?.enabled ? '' : `<p class="ag-warn">${icon('alert')} Turn the agent on at the top to get to-do lists.</p>`}
+      <div class="ag-row"><input class="input" id="clQ" placeholder="Find a client…" value="${esc(cq)}" style="flex:1"><label class="check"><input type="checkbox" id="clR" ${onlyRed ? 'checked' : ''}><span>Only files that need attention now</span></label></div></div><div id="clL"></div>`;
+    list();
+    body.querySelector('#clQ').oninput = (e) => { cq = e.target.value.trim().toLowerCase(); list(); };
+    body.querySelector('#clR').onchange = (e) => { onlyRed = e.target.checked; list(); };
+    body.querySelector('#clAll').onclick = async () => { if (await confirmBox('Review all clients', `The agent will read ${rows.length} client files, one by one. This uses AI credit and takes several minutes. You can keep working; if you close this page it carries on in the background, more slowly.`, 'Start')) start(); };
+    const start = async (cid) => {
+      try { await callFn('agent', { action: 'queue_reviews', contact_id: cid }); await clientsTab(body); run(); } catch (e) { fail(e); }
+    };
+    // Two at a time while the page is open; the server carries on every 15 minutes if it is closed
+    const run = async () => {
+      if (running) return; running = true;
+      const worker = async () => { while (document.body.contains(body) && tab === 'clients') {
+        const r = await callFn('agent', { action: 'review_next' }); if (!r.result) return;
+        if (document.body.contains(body) && !document.querySelector('.overlay')) await clientsTab(body); } };
+      try { await Promise.all([worker(), worker()]); } catch (e) { fail(e); }
+      running = false; if (document.body.contains(body) && !document.querySelector('.overlay')) clientsTab(body).catch(fail);
+    };
+    if (waitN && cfg?.enabled) run();
   };
 
   // ---- Waiting for approval: one card per proposal, with the full reasoning and evidence
@@ -230,7 +295,16 @@ const CSS = `<style>
 .ag-perm{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line,#e3e7ee);border-radius:10px;padding:8px 10px;cursor:pointer}
 .ag-perm b{display:block;font-size:.9rem}.ag-perm small{color:var(--muted);font-size:.8rem}
 .ag-priv{margin:12px 0 0;color:var(--muted);font-size:.85rem;display:flex;gap:6px;align-items:center}
-.ag-tabs{margin:14px 0}
+.ag-tabs{margin:14px 0;flex-wrap:wrap}
+.cl-top{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.cl-top b{display:block;font-size:1.05rem}.cl-top small{color:var(--muted)}
+.cl-card{padding:14px 18px;margin-bottom:12px}.cl-h{display:flex;gap:12px;align-items:flex-start}.cl-n{flex:1;min-width:0}.cl-n a{font-weight:700;font-size:1.05rem}.cl-n small{display:block;color:var(--muted);margin-top:2px}.cl-bad{color:#B42318;font-weight:600}
+.cl-card h4{font-size:.8rem;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);margin:10px 0 6px}
+.cl-g{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:20px}.cl-f,.cl-t{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.cl-f li{border-left:3px solid #F0B429;padding:2px 0 2px 9px;font-size:.92rem}.cl-f li.red{border-color:#D92D20}.cl-f a{color:inherit}.cl-f a:hover{text-decoration:underline}
+.cl-t li{display:flex;gap:10px;align-items:flex-start;border-bottom:1px solid var(--line,#eef1f5);padding-bottom:6px}.cl-t li.added b{color:var(--muted);font-weight:500}.cl-tx{flex:1;min-width:0}.cl-bt{display:flex;gap:4px;flex:none}.cl-in{color:#067647;white-space:nowrap;display:flex;gap:4px;align-items:center}.cl-in svg{width:14px;height:14px}
+.cl-t details{font-size:.88rem;margin-top:2px}.cl-t summary,.cl-m summary{cursor:pointer;color:#175CD3}.cl-t details p{margin:4px 0}.cl-e{background:#f8fafc;border-radius:8px;padding:6px 9px;margin-top:4px}
+.cl-m{margin-top:10px;border-top:1px solid var(--line,#eef1f5);padding-top:8px}.cl-g3{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:4px 20px}.cl-g3 p,.cl-g3 ul{margin:0}.cl-g3 ul{padding-left:18px}
+@media (max-width:860px){.cl-g{grid-template-columns:minmax(0,1fr);gap:0}.cl-t li{flex-direction:column}}
 .cv-chip{display:inline-block;font-size:12px;font-weight:600;border-radius:99px;padding:2px 10px;background:#F4EBFF;color:#6941C6;white-space:nowrap}
 .cv-chip.ok{background:#ECFDF3;color:#067647}.cv-chip.wait{background:#FFFAEB;color:#B54708}.cv-chip.na{background:#F2F4F7;color:#667085}.cv-chip.hi{background:#FEF3F2;color:#B42318}.cv-chip.blue{background:#EFF8FF;color:#175CD3}
 .ag-card{padding:16px 18px;margin-bottom:12px}
