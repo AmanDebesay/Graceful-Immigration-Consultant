@@ -26,6 +26,7 @@ const NAV = [
   { path: '/calendar', label: 'Calendar', icon: 'calendar', show: () => isStaff() },
   { path: '/web-bookings', label: 'Online Bookings', icon: 'calendar', show: () => can('finance.view') || can('crm.view') },
   { path: '/chat', label: 'Team Chat', icon: 'chat', show: () => isStaff(), count: 'chat_unread' },
+  { path: '/teams', label: 'Microsoft Teams', icon: 'users', show: () => isStaff() },
   { path: '/worktime', label: 'Work Time', icon: 'clock', show: () => isStaff() },
   { path: '/goals', label: 'Goals & KPIs', icon: 'award', show: () => isStaff(), count: 'goal_comments', red: true },
   { path: '/pd', label: 'My Development', icon: 'trend', show: () => isStaff() },
@@ -95,7 +96,7 @@ const SUBTITLE = {
   '/': 'Your practice at a glance: what needs you, money and cases.', '/overview': 'Clients, cases, money and team in one view.',
   '/today': 'Everything that needs you today, most urgent first.', '/board': 'Every active case by stage. Drag a card to move it.',
   '/health': 'How the practice is doing, with the numbers behind it.', '/guide': 'How each part of the Practice Hub works.',
-  '/updates': 'What is new in the Practice Hub.', '/assistant': 'Ask questions and draft work with AI.', '/intake': 'Turn documents into a client file with AI.', '/agent': 'Your AI agent proposes; you approve each action, with its reasons and evidence.',
+  '/updates': 'What is new in the Practice Hub.', '/assistant': 'Ask questions and draft work with AI.', '/intake': 'Turn documents into a client file with AI.', '/teams': 'Your own Microsoft Teams chats: read and reply here.', '/agent': 'Your AI agent proposes; you approve each action, with its reasons and evidence.',
   '/email': 'Your mailboxes, conversations and sent mail.', '/calendar': 'Appointments, consultations and deadlines.',
   '/web-bookings': 'Manage consultations, appointments and client bookings.', '/chat': 'Talk with your team.', '/worktime': 'Hours worked and time sheets.',
   '/goals': 'Targets, results and progress for the team.', '/pd': 'Your learning, courses and CPD hours.', '/meetings': 'Team meetings, agendas and minutes.',
@@ -120,7 +121,7 @@ const SUBTITLE = {
 };
 
 // Pages the marketing role sees (everything else is hidden and redirected to Marketing).
-const MARKETING_PAGES = new Set(['/marketing', '/marketing-files', '/assistant', '/updates', '/guide', '/chat', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents', '/scripts', '/pd', '/my-invoices']);
+const MARKETING_PAGES = new Set(['/marketing', '/marketing-files', '/assistant', '/updates', '/guide', '/chat', '/teams', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents', '/scripts', '/pd', '/my-invoices']);
 const marketingAllowed = (p) => MARKETING_PAGES.has(p) || [...MARKETING_PAGES].some((x) => p.startsWith(x + '/'));
 const isMarketingOnly = () => state.profile?.role === 'marketing';
 
@@ -131,6 +132,7 @@ const ROUTES = [
   [/^\/assistant$/, 'assistant', 'AI Assistant'],
   [/^\/intake$/, 'intake', 'AI Intake'],
   [/^\/agent$/, 'agent', 'AI Agent'],
+  [/^\/teams$/, 'teams', 'Microsoft Teams'],
   [/^\/updates$/, 'updates', 'System updates'],
   [/^\/updates\/([\w-]+)$/, 'updates', 'System update'],
   [/^\/chat$/, 'chat', 'Team Chat'],

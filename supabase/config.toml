@@ -506,3 +506,9 @@ verify_jwt = false
 
 [functions.ircc-mail]
 verify_jwt = false
+
+[functions.teams]
+verify_jwt = false
+
+[functions.agent]
+verify_jwt = false
