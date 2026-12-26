@@ -9,16 +9,26 @@
 //   action "scan_mail": reads new emails in the chosen company mailboxes (every 15 minutes by cron, or "Check email now").
 //     Each email is matched to a client without AI first (sender address, our numbers, IRCC numbers); bulk mail is not
 //     sent to the AI. The AI summarises, flags and proposes: link the email to the client file, deadlines, tasks, a reply.
+//   action "scan_money": payments without a receipt, new clients who paid, charges to invoice, invoices payable from trust (money.ts).
+//   action "draft_letter": a first draft of a submission letter (draft.ts) · "move_mail": one filed email to the client's Outlook folder
+//   action "library": reads the public laws and IRCC pages (library.ts), every night by cron.
+// Money is recorded only through the Hub's own accounting functions with the owner's own sign-in (their two-step session), so
+// every rule of the books still applies; an e-Transfer receipt is completed by the owner in the normal receipt form.
 import Anthropic from "npm:@anthropic-ai/sdk";
 import { adminClient, callerProfile, corsHeaders, escapeHtml, isCompanyEmail, json } from "../_shared/common.ts";
 import { graph, graphConfigured, graphReply } from "../_shared/m365.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
+import { APP_TYPES, cad, cut, d10, hideIds, isDate, Ref, S, today, words } from "./shared.ts";
+import { paymentRow, scanMoney } from "./money.ts";
+import { attachmentsOf, markAnswered, moveToClient, saveAttachments } from "./mailbox.ts";
+import { readLibrary } from "./library.ts";
+import { draftLetter } from "./draft.ts";
 
 const MODEL = Deno.env.get("AI_STAFF_MODEL") ?? "claude-opus-5-5";
 const DL_KINDS = ["ircc_letter", "medical", "biometrics", "passport", "imm5744", "status_check", "court", "internal", "agreement_end", "other"];
 const FLOW = ["open", "in_progress", "submitted", "decision_pending"];
-const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" });
-const cut = (x: unknown, n: number) => String(x ?? "").replace(/\s+\n/g, "\n").slice(0, n);
-const d10 = (x: unknown) => String(x ?? "").slice(0, 10);
+class Fix extends Error {}   // a missing or wrong answer in the owner's form: the proposal stays open
+const CASE_FLOW = ["in_progress", "submitted", "decision_pending", "approved", "refused"];
 
 function aiFail(req: Request, e: unknown) {
   if (e instanceof Anthropic.AuthenticationError) return json(req, { error: "The AI key is not valid any more. Create a new key at console.anthropic.com and save it in Supabase (ANTHROPIC_API_KEY)." }, 503);
@@ -29,7 +39,7 @@ function aiFail(req: Request, e: unknown) {
 
 // One AI call with structured output. If the answer can't be read it tries once more in a simpler way, and otherwise
 // says why (stop reason), so a failure is never silent.
-async function askAI(admin: any, userId: string | null, system: string, content: string, schema: unknown, effort: string):
+async function askAI(admin: any, userId: string | null, system: string, content: any, schema: unknown, effort: string):
   Promise<{ out?: any; thrown?: unknown; error?: string }> {
   const client = new Anthropic();
   let why = "";
@@ -56,17 +66,6 @@ async function askAI(admin: any, userId: string | null, system: string, content:
   }
   return { error: `The agent's answer could not be read (${why}). Try again.` };
 }
-
-type Ref = { source: string; label: string; date: string; link: string };
-
-// ID numbers and email addresses are taken out before anything goes to the AI (application numbers, UCI, passport, SIN,
-// phone). Dates, year ranges, money and our own numbers (GI-…, INV-…) stay.
-const hideIds = (t: string) => t
-  .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]")
-  .replace(/\b[A-Z]{1,2}\d{6,10}\b/g, "[ID]")
-  .replace(/(?<![A-Za-z\d-])(\d{2}-?\d{4}-?\d{4}|\d{4}-\d{4}|\d{3}[ -]\d{3}[ -]\d{3})(?![\d-])/g, (m) => /^(19|20)\d{2}-(19|20)\d{2}$/.test(m) ? m : "[ID]")
-  .replace(/(?<![\d.,$-])\d{8,}(?![\d.,-]*\d)/g, "[number]")
-  .replace(/\+?\d(?:[\s().-]{0,2}\d){9,}/g, (m) => /^(19|20)\d{2}-\d{2}-\d{2}/.test(m) ? m : "[number]");
 
 // One case, as numbered records the AI must cite. Contact details and ID numbers are left out: the review doesn't need them.
 async function caseFile(admin: any, caseId: string, money: boolean) {
@@ -114,14 +113,17 @@ async function caseFile(admin: any, caseId: string, money: boolean) {
   return { cs, ct, text: t, refs };
 }
 
-const S = (description: string) => ({ type: "string", description });
+// The case fields a "case_update" may change ("" = leave as it is)
+const CASE_FIELDS = { status: { type: "string", enum: ["", ...CASE_FLOW], description: "case_update: the new case status, only if the record clearly shows it" }, ircc_status: S("case_update: IRCC's own status wording, else \"\""),
+  submitted_on: S("case_update: YYYY-MM-DD the application was submitted, else \"\""), decision_on: S("case_update: YYYY-MM-DD of the decision, else \"\""),
+  next_action: S("case_update: the next step for the office, else \"\""), next_action_on: S("case_update: YYYY-MM-DD, else \"\"") };
 const SCHEMA = {
   type: "object", additionalProperties: false, required: ["overview", "proposals"], properties: {
     overview: S("Three to five sentences for the RCIC: where this case stands, what is urgent, what is missing"),
     proposals: { type: "array", description: "At most 8. Only actions clearly supported by the file. Empty if nothing is needed.", items: {
       type: "object", additionalProperties: false,
       required: ["kind", "title", "summary", "explanation", "evidence", "confidence", "checks", "payload"], properties: {
-        kind: { type: "string", enum: ["task", "deadline", "note", "milestone"] },
+        kind: { type: "string", enum: ["task", "deadline", "note", "milestone", "case_update"] },
         title: S("One line: the action, e.g. 'Add deadline: biometrics by 2027-01-14'"),
         summary: S("Two sentences: what approving does and why it matters"),
         explanation: S("A short justification for the RCIC, in plain English: the facts in the file that support the action, the rule or count behind any date, and the consequence of doing nothing. Cite records by their tags, e.g. [K12]"),
@@ -129,7 +131,8 @@ const SCHEMA = {
           ref: S("A tag from the file, e.g. A7"), detail: S("What that record says that supports the action (quote short wording, dates, amounts)") } } },
         confidence: { type: "string", enum: ["high", "medium", "low"] },
         checks: { type: "array", items: { type: "string" }, description: "What the RCIC should check before approving, short" },
-        payload: { type: "object", additionalProperties: false, required: ["title", "details", "date", "priority", "deadline_kind", "owner", "body", "after", "done"], properties: {
+        payload: { type: "object", additionalProperties: false, required: ["title", "details", "date", "priority", "deadline_kind", "owner", "body", "after", "done", ...Object.keys(CASE_FIELDS)], properties: {
+          ...CASE_FIELDS,
           title: S("task/deadline title, or the stage label for milestone; \"\" for note"),
           details: S("task details; \"\" otherwise"),
           date: S("YYYY-MM-DD: task due date, deadline date or stage date; \"\" if none"),
@@ -149,6 +152,7 @@ Rules:
   (e.g. "IRCC letter dated 2026-12-10 [A4] gives 30 days, so 2027-01-09"), and evidence lists each record relied on.
 - Deadlines: only real dates from IRCC letters, expiries, or the RCIC's own notes. Tasks: practical work for the office.
   Notes: a short factual summary worth keeping. Milestones: events that already happened (AOR, biometrics, medical…) found in the file but missing from the timeline.
+  Case updates (case_update): the case record itself is out of date, e.g. notes show it was submitted or decided but the status or date was never changed. Fill only the fields that change.
 - Plain, professional English. Never legal advice to the client; this is for the RCIC.`;
 
 // ================= Client reviews: one client at a time, everything on file, a short to-do list
@@ -275,7 +279,6 @@ const BULK = /^(no-?reply|do-?not-?reply|donotreply|newsletters?|news|notificati
 const FILE_NO = /\bGIC-\d{4}-\d{4,}\b/gi, CASE_NO = /\bGI-\d{4}-\d{4,}\b/gi;
 const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 const digits = (s: string) => s.replace(/\D/g, "");
-const words = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
 const ACTIVE = ["open", "in_progress", "submitted", "decision_pending"];
 
 async function agentMailboxes(admin: any, cfg: any): Promise<string[]> {
@@ -303,13 +306,13 @@ const MAIL_SCHEMA = {
       case_ref: S("The case tag (C…) it is about, or \"\""),
       proposals: { type: "array", description: "Only what the email clearly calls for; often none for fyi", items: { type: "object", additionalProperties: false,
         required: ["kind", "title", "summary", "explanation", "evidence", "confidence", "checks", "payload"], properties: {
-          kind: { type: "string", enum: ["file_email", "deadline", "task", "email_reply"], description: "file_email: save this email on the client's file (only when client_ref is set)" },
+          kind: { type: "string", enum: ["file_email", "deadline", "task", "email_reply", "case_update"], description: "file_email: save this email on the client's file (only when client_ref is set); case_update: IRCC or the client reports a change to the case (only when case_ref is set)" },
           title: S("One line: the action"), summary: S("Two sentences: what approving does and why"),
           explanation: S("A short justification for the RCIC: what the email says (quote short wording), what identifies the client (which tag), the basis for any date, and the consequence of doing nothing. Cite tags"),
           evidence: { type: "array", items: { type: "object", additionalProperties: false, required: ["ref", "detail"], properties: { ref: S("A tag, e.g. E2 or P5"), detail: S("What it shows") } } },
           confidence: { type: "string", enum: ["high", "medium", "low"] },
           checks: { type: "array", items: { type: "string" } },
-          payload: { type: "object", additionalProperties: false, required: ["title", "details", "date", "priority", "deadline_kind", "owner", "reply"], properties: {
+          payload: { type: "object", additionalProperties: false, required: ["title", "details", "date", "priority", "deadline_kind", "owner", "reply", ...Object.keys(CASE_FIELDS)], properties: { ...CASE_FIELDS,
             title: S("task or deadline title; \"\" otherwise"), details: S("task details; \"\" otherwise"), date: S("YYYY-MM-DD or \"\""),
             priority: { type: "string", enum: ["low", "normal", "high", "urgent"] }, deadline_kind: { type: "string", enum: DL_KINDS },
             owner: { type: "string", enum: ["us", "client", "ircc"] },
@@ -327,6 +330,8 @@ Rules:
 - email_reply: when someone waits for an answer. Write a short, polite, professional reply that does NOT give legal advice, promise
   outcomes, or confirm facts not in the email; for questions needing the RCIC's judgment, acknowledge and say the RCIC will follow up.
   Never reply to IRCC or government senders, no-reply addresses, or newsletters.
+- case_update: only when the email itself proves it (acknowledgement of receipt, submission confirmation, decision). Fill only the fields that change.
+- An email marked "ALREADY ANSWERED" needs no email_reply, and no task to answer it.
 - Never translate client messages. If an email is not in English, say so in the summary and propose a task for the RCIC.
 - Evidence must cite the email tag and any client or case tag used.`;
 
@@ -381,6 +386,8 @@ async function scanMail(admin: any, cfg: any, userId: string | null) {
   }
   await admin.from("agent_settings").update({ mail_checked_at: new Date().toISOString(), mail_errors: Object.keys(errors).length ? errors : null }).eq("id", 1);
 
+  await markAnswered(admin);   // replies already sent from Outlook
+
   // The AI reads the new emails, a few at a time (oldest first); any left over are read on the next run
   const { data: todo } = await admin.from("agent_mail").select("*").eq("status", "new").order("received_at").limit(18);
   let proposed = 0, reviewed = 0;
@@ -406,7 +413,7 @@ async function scanMail(admin: any, cfg: any, userId: string | null) {
     for (const m of batch) {
       const k = `E${++n}`; mailRef[k] = m; refs[k] = { source: "Email", label: m.subject || "(no subject)", date: d10(m.received_at), link: m.web_link || "" };
       const pk = Object.keys(pRef).find((x) => pRef[x] === m.contact_id);
-      t += `### [${k}] received ${String(m.received_at).slice(0, 16).replace("T", " ")} UTC in ${m.mailbox}\nFrom: ${m.sender_name || ""} <${m.sender}>${pk ? ` (system match: ${pk}, by ${m.matched_by})` : ""}\nSubject: ${m.subject}\n${m.has_attachments ? "Has attachments.\n" : ""}${hideIds(cut(m.preview, 6000))}\n\n`;
+      t += `### [${k}] received ${String(m.received_at).slice(0, 16).replace("T", " ")} UTC in ${m.mailbox}\nFrom: ${m.sender_name || ""} <${m.sender}>${pk ? ` (system match: ${pk}, by ${m.matched_by})` : ""}\nSubject: ${m.subject}\n${m.answered_at ? `ALREADY ANSWERED by our office on ${d10(m.answered_at)}.\n` : ""}${m.has_attachments ? "Has attachments.\n" : ""}${hideIds(cut(m.preview, 6000))}\n\n`;
     }
     const r = await askAI(admin, userId, MAIL_SYSTEM, `${t}\nSummarise, flag and propose actions for each email.`, MAIL_SCHEMA, "medium");
     if (!r.out) {
@@ -423,13 +430,23 @@ async function scanMail(admin: any, cfg: any, userId: string | null) {
         matched_by: m.contact_id ? m.matched_by : cid ? "agent" : null }).eq("id", m.id);
       reviewed++;
       const rows = (Array.isArray(e.proposals) ? e.proposals : []).slice(0, 5)
-        .filter((x: any) => !(x.kind === "file_email" && !cid) && !(x.kind === "email_reply" && (!String(x.payload?.reply ?? "").trim() || BULK.test(m.sender) || /\.gc\.ca$/i.test(m.sender))))
+        .filter((x: any) => !(x.kind === "file_email" && !cid) && !(x.kind === "case_update" && !caseId) && !(x.kind === "email_reply" && (m.answered_at || !String(x.payload?.reply ?? "").trim() || BULK.test(m.sender) || /\.gc\.ca$/i.test(m.sender))))
         .map((x: any) => ({
           kind: x.kind, title: cut(x.title, 300), summary: cut(x.summary, 1500), reasoning: cut(x.explanation, 8000),
           evidence: (Array.isArray(x.evidence) ? x.evidence : []).slice(0, 20).map((ev: any) => { const k = String(ev.ref ?? "").replace(/[\[\]\s]/g, ""), rr = refs[k];
             return { ref: k, source: rr?.source ?? "Record", label: rr?.label ?? "", date: rr?.date ?? "", link: rr?.link ?? "", detail: cut(ev.detail, 800), unknown: !rr }; }),
           confidence: x.confidence, checks: (Array.isArray(x.checks) ? x.checks : []).slice(0, 8).map((c: unknown) => cut(c, 300)),
           contact_id: cid, case_id: caseId, payload: { ...(x.payload ?? {}), mail_id: m.id }, run_id: runId }));
+      // Files the client sent: offer to save them on the file (IRCC emails and emails with our file number are already saved by IRCC Emails)
+      if (m.has_attachments && cid && !/\.gc\.ca$|@cic\.gc\.ca$/i.test(m.sender) && !new RegExp(FILE_NO.source, "i").test(m.subject)) {
+        const files = await attachmentsOf(m).catch(() => []);
+        const who = (contacts ?? []).find((x: any) => x.id === cid)?.full_name ?? "the client", tagE = String(e.ref).replace(/[\[\]\s]/g, "");
+        if (files.length) rows.push({ kind: "save_document", title: `Save ${files.length} file${files.length > 1 ? "s" : ""} from ${m.sender_name || m.sender} to ${who}'s documents`,
+          summary: `The email "${cut(m.subject, 120)}" has ${files.length} attachment${files.length > 1 ? "s" : ""}. Approving copies the ticked files to the client's documents in OneDrive.`,
+          reasoning: `The email received on ${d10(m.received_at)} [${tagE}] is about ${who}${m.contact_id ? " (matched by the system)" : " (suggested by the agent)"} and carries: ${files.map((f) => f.name).join(", ")}. The files themselves were not opened or sent to the AI.`,
+          evidence: [{ ref: tagE, source: "Email", label: m.subject || "(no subject)", date: d10(m.received_at), link: m.web_link || "", detail: files.map((f) => `${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`).join("; ").slice(0, 800), unknown: false }],
+          confidence: m.contact_id ? "high" : "medium", checks: ["The files belong to this client"], contact_id: cid, case_id: caseId, payload: { files, mail_id: m.id }, run_id: runId } as any);
+      }
       if (rows.length) { const { error } = await admin.from("agent_proposals").insert(rows); if (!error) proposed += rows.length; else console.error(error); }
     }
   }
@@ -447,12 +464,18 @@ Deno.serve(async (req) => {
   // The 15-minute email check (cron, with the shared secret): only that action, and only when the owner allowed it
   const secret = Deno.env.get("IRCC_ALERT_SECRET");
   if (secret && req.headers.get("x-alert-secret") === secret) {
-    if (body.action !== "scan_mail") return json(req, { error: "Not allowed" }, 403);
+    if (body.action !== "scan_mail" && body.action !== "library") return json(req, { error: "Not allowed" }, 403);
     if (!cfg?.enabled || !Deno.env.get("ANTHROPIC_API_KEY")) return json(req, { ok: true, skipped: true });
-    // Emails, then up to two clients still waiting for a review the owner asked for (when the page was closed midway)
+    if (body.action === "library") {
+      // @ts-ignore EdgeRuntime is provided by Supabase
+      if (cfg.can_web) EdgeRuntime.waitUntil(readLibrary(admin, null, askAI).catch((e) => console.error("library", e)));
+      return json(req, { ok: true, started: !!cfg.can_web });
+    }
+    // Emails, money, then up to two clients still waiting for a review the owner asked for (when the page was closed midway)
     // @ts-ignore EdgeRuntime is provided by Supabase
     EdgeRuntime.waitUntil((async () => {
       if (cfg.can_email && graphConfigured()) await scanMail(admin, cfg, null).catch((e) => console.error("scanMail", e));
+      await scanMoney(admin, cfg, null, askAI).catch((e) => console.error("scanMoney", e));
       if (cfg.can_cases) for (let i = 0; i < 2; i++) if (!(await reviewNext(admin, cfg, null))) break;
     })().catch((e) => console.error("agent cron", e)));
     return json(req, { ok: true, started: true });
@@ -477,12 +500,14 @@ Deno.serve(async (req) => {
     const { data: claimed } = await admin.from("agent_proposals").update({ status: "approved", decided_by: caller.id, decided_at: new Date().toISOString() })
       .eq("id", p.id).eq("status", "pending").select("id").maybeSingle();
     if (!claimed) return json(req, { error: "This proposal was already decided." }, 409);
-    const edited = body.payload && typeof body.payload === "object" ? { ...p.payload, ...body.payload, mail_id: p.payload?.mail_id } : p.payload;
+    const edited = body.payload && typeof body.payload === "object" ? { ...p.payload, ...body.payload, ...Object.fromEntries(["mail_id", "mail_ids", "key", "etransfer_id", "charge_id", "invoice_id", "data", "type", "files"].map((k) => [k, p.payload?.[k]])) } : p.payload;
     const pl = edited as Record<string, any>;
+    // Case, client and money changes run as the owner (their own two-step session), so every permission, audit entry and accounting rule applies
+    const mine = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: req.headers.get("authorization")! } }, auth: { persistSession: false, autoRefreshToken: false } });
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(pl.date ?? "")) ? pl.date : null;
     let result: Record<string, unknown> = {}, error: string | null = null;
     try {
-      const { data: cs } = p.case_id ? await admin.from("cases").select("id, case_number, contact_id, milestones").eq("id", p.case_id).maybeSingle() : { data: null };
+      const { data: cs } = p.case_id ? await admin.from("cases").select("id, case_number, contact_id, milestones, status, submitted_on").eq("id", p.case_id).maybeSingle() : { data: null };
       let contactId = p.contact_id ?? cs?.contact_id ?? null;
       if (pl.contact_id && pl.contact_id !== contactId) {   // the owner chose another client
         const { data: other } = await admin.from("contacts").select("id").eq("id", String(pl.contact_id)).maybeSingle();
@@ -491,14 +516,14 @@ Deno.serve(async (req) => {
       }
       if (p.kind === "task") {
         const title = cut(pl.title, 300).trim();
-        if (!title) throw new Error("The task has no title.");
+        if (!title) throw new Fix("The task has no title.");
         const { data, error: e } = await admin.from("tasks").insert({ contact_id: contactId, title, details: cut([pl.details, cs ? `Case ${cs.case_number}` : ""].filter(Boolean).join("\n"), 4000),
           due_date: date, priority: ["low", "normal", "high", "urgent"].includes(pl.priority) ? pl.priority : "normal", assigned_to: caller.id, created_by: caller.id, link: cs ? `#/cases/${cs.id}` : null }).select("id").single();
         if (e) throw e;
         result = { task_id: data.id };
       } else if (p.kind === "deadline") {
         const title = cut(pl.title, 300).trim();
-        if (title.length < 2 || !date) throw new Error("The deadline needs a title and a date.");
+        if (title.length < 2 || !date) throw new Fix("The deadline needs a title and a date.");
         const { data, error: e } = await admin.from("deadlines").insert({ contact_id: contactId, case_id: p.case_id, title, due_on: date,
           kind: DL_KINDS.includes(pl.deadline_kind) ? pl.deadline_kind : "other", owner: ["us", "client", "ircc"].includes(pl.owner) ? pl.owner : "us",
           source: "agent", note: cut(p.summary, 1000), assigned_to: caller.id, created_by: caller.id }).select("id").single();
@@ -506,13 +531,13 @@ Deno.serve(async (req) => {
         result = { deadline_id: data.id };
       } else if (p.kind === "note") {
         const text = cut(pl.body, 8000).trim();
-        if (!text || !contactId) throw new Error("The note is empty or has no client.");
+        if (!text || !contactId) throw new Fix("The note is empty or has no client.");
         const { data, error: e } = await admin.from("notes").insert({ contact_id: contactId, author_id: caller.id, body: cs ? `Case ${cs.case_number}: ${text}` : text }).select("id").single();
         if (e) throw e;
         result = { note_id: data.id };
       } else if (p.kind === "milestone") {
         const label = cut(pl.title, 80).trim();
-        if (!cs || !label) throw new Error("The stage needs a case and a name.");
+        if (!cs || !label) throw new Fix("The stage needs a case and a name.");
         const m = { id: crypto.randomUUID(), label, after: FLOW.includes(pl.after) ? pl.after : "submitted", date, done: pl.done !== false };
         const { error: e } = await admin.from("cases").update({ milestones: [...(Array.isArray(cs.milestones) ? cs.milestones : []), m] }).eq("id", cs.id);
         if (e) throw e;
@@ -521,24 +546,118 @@ Deno.serve(async (req) => {
         const { data: m } = await admin.from("agent_mail").select("*").eq("id", String(pl.mail_id ?? "")).maybeSingle();
         if (!m) throw new Error("The email is no longer in the agent's list.");
         if (p.kind === "file_email") {
-          if (!contactId) throw new Error("Choose the client first.");
+          if (!contactId) throw new Fix("Choose the client first.");
           const { data, error: e } = await admin.from("activities").insert({ type: "email", direction: "inbound", subject: cut(m.subject || "(no subject)", 300),
             body: cut(`${m.sender_name || ""} <${m.sender}>\n\n${m.preview || ""}`, 8000), occurred_at: m.received_at, contact_id: contactId, author_id: caller.id }).select("id").single();
           if (e) throw e;
           await admin.from("agent_mail").update({ linked: true, contact_id: contactId, case_id: contactId === p.contact_id ? p.case_id ?? m.case_id : null, matched_by: contactId !== m.contact_id || m.matched_by === "agent" ? "owner" : m.matched_by }).eq("id", m.id);
           result = { activity_id: data.id };
+          if (pl.move === true) {   // the email is on the file; a problem in Outlook doesn't undo that
+            try { result.moved_to = await moveToClient(admin, m, contactId); } catch (e) { result.move_error = String((e as Error).message ?? e).slice(0, 300); }
+          }
         } else {
           const text = String(pl.reply ?? "").trim();
-          if (!text) throw new Error("The reply is empty.");
+          if (!text) throw new Fix("The reply is empty.");
           if (!graphConfigured()) throw new Error("Microsoft 365 isn't connected.");
+          await markAnswered(admin, m.id);
+          const { data: now } = await admin.from("agent_mail").select("answered_at").eq("id", m.id).single();
+          if (now?.answered_at) throw new Error("This email was already answered from Outlook. Nothing was sent.");
           const html = text.split(/\n{2,}/).map((para) => `<p>${escapeHtml(para).replace(/\n/g, "<br>")}</p>`).join("");
           await graphReply(m.mailbox, m.message_id, html);
+          await admin.from("agent_mail").update({ answered_at: new Date().toISOString() }).eq("id", m.id);
           if (contactId) await admin.from("activities").insert({ type: "email", direction: "outbound", subject: cut(`Re: ${m.subject || ""}`, 300), body: cut(text, 8000),
             occurred_at: new Date().toISOString(), contact_id: contactId, author_id: caller.id });
           result = { sent_to: m.sender };
         }
+      } else if (p.kind === "case_update") {
+        if (!cs) throw new Error("The case was not found.");
+        const row: Record<string, unknown> = {};
+        if (CASE_FLOW.includes(pl.status) && pl.status !== cs.status) row.status = pl.status;
+        for (const k of ["submitted_on", "decision_on", "next_action_on"]) if (isDate(pl[k])) row[k] = pl[k];
+        for (const k of ["ircc_status", "next_action"]) if (String(pl[k] ?? "").trim()) row[k] = cut(pl[k], 300).trim();
+        if (row.ircc_status) row.ircc_checked_on = today();
+        if (row.status === "submitted" && !row.submitted_on && !cs.submitted_on) throw new Fix("Add the date it was submitted.");
+        if (["approved", "refused"].includes(String(row.status)) && !row.decision_on) throw new Fix("Add the decision date.");
+        if (!Object.keys(row).length) throw new Fix("There is nothing to change: the case already says this.");
+        const { data, error: e } = await mine.from("cases").update(row).eq("id", cs.id).select("id").maybeSingle();
+        if (e || !data) throw e ?? new Error("The case could not be changed.");
+        result = { changed: row };
+      } else if (p.kind === "open_case") {
+        if (!contactId || !APP_TYPES.includes(pl.application_type)) throw new Fix("Choose the application type.");
+        const { data, error: e } = await mine.from("cases").insert({ contact_id: contactId, application_type: pl.application_type, title: cut(pl.title, 200).trim() || pl.application_type, status: "open", description: cut(pl.description, 4000).trim() || null,
+          assigned_to: caller.id, created_by: caller.id }).select("id, case_number").single();
+        if (e) throw e;
+        await mine.from("contacts").update({ stage: "retained" }).eq("id", contactId);
+        result = { case_id: data.id, case_number: data.case_number };
+      } else if (p.kind === "new_client") {
+        const full_name = cut(pl.full_name, 120).trim(), email = String(pl.email ?? "").trim().toLowerCase() || null;
+        if (full_name.length < 3) throw new Fix("Enter the client's full name.");
+        const { data: all } = await admin.from("contacts").select("id, full_name, email, file_no").limit(5000);
+        const same = ((all ?? []) as any[]).find((c) => words(c.full_name ?? "") === words(full_name) || (email && String(c.email ?? "").toLowerCase() === email));
+        if (same) {   // the payment is then proposed for the client who is already there
+          const { data: et } = pl.etransfer_id ? await admin.from("etransfers").select("*").eq("id", pl.etransfer_id).maybeSingle() : { data: null };
+          if (et?.status === "new") await admin.from("agent_proposals").insert(paymentRow(et, same, { confidence: "medium", run_id: p.run_id, checks: ["The money shows in that bank account", `It is for ${same.full_name}, who was already on file`] }));
+          throw new Error(`${same.full_name} is already on file (${same.file_no}). No new file was created${et?.status === "new" ? "; the receipt is now proposed for that client" : ""}.`);
+        }
+        const { data: c, error: e } = await mine.from("contacts").insert({ full_name, email, phone: cut(pl.phone, 40).trim() || null, citizenship: cut(pl.citizenship, 80).trim() || null, country: cut(pl.country, 80).trim() || null, language: cut(pl.language, 60).trim() || null,
+          source: email ? "email" : "other", stage: "new", assigned_to: caller.id, created_by: caller.id }).select("id, full_name, file_no").single();
+        if (e) throw e;
+        result = { contact_id: c.id, file_no: c.file_no };
+        await admin.from("agent_proposals").update({ contact_id: c.id }).eq("id", p.id);
+        if (String(pl.note ?? "").trim()) await mine.from("notes").insert({ contact_id: c.id, author_id: caller.id, body: cut(pl.note, 6000).trim() });
+        // The next steps, each waiting for its own approval: the receipt, the emails, the case
+        const next: any[] = [], link = { ref: "S1", source: "You approved", label: `Client file ${c.file_no}`, date: today(), link: `#/contacts/${c.id}`, detail: `You approved the new client file for ${c.full_name}`, unknown: false };
+        const { data: et } = pl.etransfer_id ? await admin.from("etransfers").select("*").eq("id", pl.etransfer_id).maybeSingle() : { data: null };
+        if (et?.status === "new") { await admin.from("etransfers").update({ contact_id: c.id }).eq("id", et.id); next.push(paymentRow(et, c, { reasoning: p.reasoning, evidence: [...(p.evidence ?? []), link], run_id: p.run_id })); }
+        for (const id of (pl.mail_ids ?? []).slice(0, 8)) {
+          const { data: m } = await admin.from("agent_mail").select("*").eq("id", id).maybeSingle(); if (!m || m.linked) continue;
+          await admin.from("agent_mail").update({ contact_id: c.id, matched_by: "owner" }).eq("id", id);
+          await admin.from("agent_proposals").update({ status: "expired", decision_note: "Replaced: the client file exists now." }).eq("status", "pending").in("kind", ["file_email", "save_document"]).eq("payload->>mail_id", id);
+          const ev = { ref: "E1", source: "Email", label: m.subject || "(no subject)", date: d10(m.received_at), link: m.web_link || "", detail: cut(m.summary || m.preview, 400), unknown: false };
+          const base = { contact_id: c.id, confidence: "high", evidence: [ev, link], run_id: p.run_id };
+          next.push({ ...base, kind: "file_email", title: `File "${cut(m.subject, 120)}" on ${c.full_name}'s file`, summary: "Saves this email in the new client's history.", reasoning: `This email [E1] is part of what led to the new client file [S1].`, checks: [], payload: { mail_id: id } });
+          const files = m.has_attachments ? await attachmentsOf(m).catch(() => []) : [];
+          if (files.length) next.push({ ...base, kind: "save_document", title: `Save ${files.length} file${files.length > 1 ? "s" : ""} to ${c.full_name}'s documents`, summary: "Copies the ticked attachments to the client's documents in OneDrive.", reasoning: `The email [E1] carries: ${files.map((f) => f.name).join(", ")}.`, checks: ["The files belong to this client"], payload: { mail_id: id, files } });
+        }
+        next.push({ kind: "open_case", contact_id: c.id, title: `Open a case for ${c.full_name}${pl.application_type ? `: ${pl.application_type}` : ""}`, summary: `Creates the case under the new client file${pl.application_type ? "" : ". The emails don't say clearly which application it is: choose it below"}.`,
+          reasoning: `${c.full_name} paid ${cad(pl.amount)} on ${pl.date} and now has a client file [S1]. ${pl.note ? `They told us: ${cut(pl.note, 1500)}` : ""}`, evidence: [link], confidence: pl.application_type ? "medium" : "low", checks: ["You agreed to act for this client", "The agreement is prepared or signed"],
+          payload: { application_type: pl.application_type || "", title: "", description: cut(pl.note, 3000) }, run_id: p.run_id });
+        let made = 0; for (const n of next) { const { error: ne } = await admin.from("agent_proposals").insert(n); if (!ne) made++; else console.error("next", ne.message); }
+        result.next = made;
+      } else if (p.kind === "save_document") {
+        const { data: m } = await admin.from("agent_mail").select("*").eq("id", String(pl.mail_id ?? "")).maybeSingle();
+        if (!m || !contactId) throw new Error("The email or the client was not found.");
+        result = { saved: await saveAttachments(admin, m, contactId, contactId === p.contact_id ? p.case_id : null, pl.files ?? [], (Array.isArray(pl.skip) ? pl.skip : []).map(String), caller.id) };
+      } else if (p.kind === "record_payment") {
+        // The receipt itself is made by the owner in the Hub's receipt form; here we only check that it exists
+        const { data: et } = await admin.from("etransfers").select("status, receipted_amount, receipts, contact_id").eq("id", String(pl.etransfer_id ?? "")).maybeSingle();
+        if (!et || !(et.status === "receipted" || Number(et.receipted_amount) > Number(String(p.payload?.key ?? "").split(":")[2] || 0))) throw new Fix("No receipt was issued yet.");
+        contactId = et.contact_id;
+        await admin.from("agent_proposals").update({ contact_id: et.contact_id }).eq("id", p.id);
+        result = { receipts: et.receipts };
+      } else if (p.kind === "invoice") {
+        const { data, error: e } = await mine.rpc("billing_approve", { p_id: pl.charge_id, p_from_trust: pl.from_trust !== false });
+        if (e) throw e;
+        result = data;
+      } else if (p.kind === "trust_payment") {
+        const { data: inv } = await admin.from("invoices").select("id, number, contact_id, balance, status").eq("id", pl.invoice_id).maybeSingle();
+        if (!inv || !["open", "partial"].includes(inv.status) || Math.abs(Number(inv.balance) - Number(p.payload.amount)) > 0.005) throw new Error("The invoice changed since this was proposed. Nothing was recorded.");
+        const { data, error: e } = await mine.rpc("receive_payment", { p_contact: inv.contact_id, p_date: today(), p_method: "trust", p_deposit_account: null, p_reference: inv.number, p_memo: `Earned fees from trust: ${inv.number}`,
+          p_applications: [{ invoice_id: inv.id, amount: Number(inv.balance) }] });
+        if (e) throw e;
+        result = { payment_id: data };
+      } else if (p.kind === "draft") {
+        const { data, error: e } = await mine.from("submission_letters").insert({ contact_id: contactId, case_id: p.case_id, type: pl.type, title: cut(pl.title, 200).trim() || "Submission letter", data: pl.data }).select("id, number").single();
+        if (e) throw e;
+        result = { letter_id: data.id, number: data.number };
       } else throw new Error("This kind of action can't be carried out yet.");
-    } catch (e) { error = String((e as any)?.message ?? e).slice(0, 500); }
+    } catch (e) {
+      error = String((e as any)?.message ?? e).slice(0, 500);
+      if (e instanceof Fix) {   // something to fill in: nothing was done, so it goes back to the waiting list
+        await admin.from("agent_proposals").update({ status: "pending", decided_by: null, decided_at: null, payload: edited }).eq("id", p.id);
+        return json(req, { error }, 400);
+      }
+    }
     await admin.from("agent_proposals").update({ status: error ? "failed" : "done", decided_by: caller.id, decided_at: new Date().toISOString(),
       decision_note: note, payload: edited, result, error }).eq("id", p.id);
     await log({ actor: "owner", action: error ? "fail" : "approve", detail: `${p.title}${error ? ` — failed: ${error}` : ""}`, contact_id: p.contact_id, case_id: p.case_id, proposal_id: p.id });
@@ -562,6 +681,18 @@ Deno.serve(async (req) => {
     await admin.from("agent_client_reviews").update({ todo: list }).eq("contact_id", cid);
     await log({ actor: "owner", action: body.add ? "approve" : "reject", detail: `To-do: ${it.text}`, contact_id: cid });
     return json(req, { ok: true });
+  }
+
+  // ---- An email already on a client's file: move it to the client's folder in Outlook (the owner clicked it)
+  if (body.action === "move_mail") {
+    const { data: m } = await admin.from("agent_mail").select("*").eq("id", String(body.id ?? "")).maybeSingle();
+    if (!m?.linked || !m.contact_id) return json(req, { error: "File this email on a client first." }, 400);
+    if (m.moved_to) return json(req, { error: `Already in ${m.moved_to}.` }, 409);
+    try {
+      const to = await moveToClient(admin, m, m.contact_id);
+      await log({ actor: "owner", action: "approve", detail: `Moved "${cut(m.subject, 120)}" to ${to} in Outlook`, contact_id: m.contact_id });
+      return json(req, { ok: true, moved_to: to });
+    } catch (e) { return json(req, { error: String((e as Error).message ?? e).slice(0, 300) }, 400); }
   }
 
   // ---- Reviews: need the agent switched on
@@ -615,6 +746,30 @@ Deno.serve(async (req) => {
     const rows = ids.filter((x) => !skip.has(x)).map((x, i) => ({ contact_id: x, status: "queued", queued_at: new Date(t0 + i).toISOString() }));
     if (rows.length) { const { error } = await admin.from("agent_client_reviews").upsert(rows); if (error) return json(req, { error: error.message }, 400); }
     return json(req, { ok: true, queued: rows.length });
+  }
+
+  // ---- Payments, new clients who paid, charges to invoice, invoices payable from trust
+  if (body.action === "scan_money") {
+    if (!cfg.can_money) return json(req, { error: "Reading invoices and books is switched off in the agent's permissions." }, 403);
+    return json(req, { ok: true, ...(await scanMoney(admin, cfg, caller.id, askAI)) });
+  }
+
+  if (body.action === "library") {
+    if (!cfg.can_web) return json(req, { error: "Looking up public sources is switched off in the agent's permissions." }, 403);
+    // @ts-ignore EdgeRuntime is provided by Supabase
+    EdgeRuntime.waitUntil(readLibrary(admin, caller.id, askAI).catch((e) => console.error("library", e)));
+    return json(req, { ok: true, started: true });
+  }
+
+  // ---- A first draft of a letter: runs in the background, the page watches for the proposal (run_id)
+  if (body.action === "draft_letter") {
+    if (!cfg.can_cases) return json(req, { error: "Reading client files is switched off in the agent's permissions." }, 403);
+    if (!body.contact_id || !body.type || !body.letter) return json(req, { error: "Choose the client and the kind of letter." }, 400);
+    if ((body.document_ids ?? []).length && !cfg.can_files) return json(req, { error: "Reading document contents is switched off in the agent's permissions." }, 403);
+    const runId = crypto.randomUUID();
+    // @ts-ignore EdgeRuntime is provided by Supabase
+    EdgeRuntime.waitUntil(draftLetter(admin, cfg, caller.id, body, askAI, clientText, runId));
+    return json(req, { ok: true, run_id: runId });
   }
 
   if (body.action === "scan_mail") {

@@ -656,7 +656,7 @@ function netOf(total, rate) {
   return base;
 }
 
-export async function issueReceipt(pre = {}) {
+export async function issueReceipt(pre = {}, { onSaved } = {}) {
   const [contacts, accs, items, s] = await Promise.all([contactsList(), accounts(), itemsList(), orgSettings()]);
   let rate = s.gst_number ? Number(s.gst_rate || 5) : 0;
   const opBank = accs.find((a) => a.system_key === 'operating_bank')?.id;
@@ -749,6 +749,7 @@ export async function issueReceipt(pre = {}) {
       }
       clearFinCache(); toast(acct === 'trust' ? 'Retainer recorded in the client (trust) account' : 'Payment recorded as income'); changed();
       window.dispatchEvent(new Event('refresh-counts'));
+      if (onSaved) await onSaved();   // e.g. the AI agent's proposal for this payment is then done
       location.hash = group ? `#/client-receipts/combined/${kind}:${ids.join(',')}` : `#/client-receipts/${kind}/${id}`;
     } }],
   });
