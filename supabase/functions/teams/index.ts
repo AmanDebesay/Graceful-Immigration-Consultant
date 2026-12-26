@@ -50,32 +50,50 @@ async function tokenCall(params: Record<string, string>) {
   const r = await fetch(`https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: CLIENT, client_secret: SECRET, redirect_uri: REDIRECT, scope: SCOPE, ...params }) });
   const d = await r.json();
-  if (!r.ok || !d.access_token) throw new Error(d.error_description?.split("\r\n")[0] ?? d.error ?? `Microsoft sign-in failed (${r.status})`);
+  if (!r.ok || !d.access_token) throw Object.assign(new Error(d.error_description?.split("\r\n")[0] ?? d.error ?? `Microsoft sign-in failed (${r.status})`), { ended: d.error === "invalid_grant" || d.error === "interaction_required" });
   return d as { access_token: string; refresh_token?: string; expires_in: number };
 }
-async function save(admin: any, uid: string, tok: { access_token: string; refresh_token?: string; expires_in: number }, email?: string, oldRefresh?: string) {
-  const row: Record<string, unknown> = { user_id: uid, access_enc: await seal(tok.access_token), expires_at: new Date(Date.now() + (tok.expires_in - 120) * 1000).toISOString(), updated_at: new Date().toISOString() };
+async function save(admin: any, uid: string, tok: { access_token: string; refresh_token?: string; expires_in: number }, email?: string, oldRefresh?: string, msId?: string) {
+  const row: Record<string, unknown> = { user_id: uid, access_enc: await seal(tok.access_token), expires_at: new Date(Date.now() + (tok.expires_in - 120) * 1000).toISOString(), updated_at: new Date().toISOString(), problem: null };
   if (tok.refresh_token || oldRefresh) row.refresh_enc = await seal(tok.refresh_token ?? oldRefresh!);
   if (email) row.ms_email = email;
-  await admin.from("teams_tokens").upsert(row);
+  if (msId) row.ms_id = msId;
+  // A renewal updates the existing row only, so it can never undo a Disconnect made meanwhile
+  const { error } = email ? await admin.from("teams_tokens").upsert(row) : await admin.from("teams_tokens").update(row).eq("user_id", uid);
+  if (error) throw new Error(`The Teams sign-in could not be saved: ${error.message}`);
 }
-async function accessToken(admin: any, uid: string): Promise<string | null> {
-  const { data: t } = await admin.from("teams_tokens").select("*").eq("user_id", uid).maybeSingle();
-  if (!t) return null;
-  if (Date.parse(t.expires_at) > Date.now()) return await open(t.access_enc);
-  const refresh = await open(t.refresh_enc);
-  try {
-    const tok = await tokenCall({ grant_type: "refresh_token", refresh_token: refresh });
-    await save(admin, uid, tok, undefined, refresh);
-    return tok.access_token;
-  } catch (e) {
-    console.error("teams refresh", e);
-    await admin.from("teams_tokens").delete().eq("user_id", uid);   // must connect again
-    return null;
+type Session = { token: string; me: string };
+/** The person's Microsoft session, renewed when needed. null = they must connect (again). A passing problem throws and
+ *  keeps the connection; only Microsoft ending the sign-in does not, and then the reason is kept. */
+async function session(admin: any, uid: string): Promise<Session | null> {
+  const read = async () => (await admin.from("teams_tokens").select("*").eq("user_id", uid).maybeSingle()).data;
+  let t = await read();
+  if (!t || t.problem) return null;
+  let token = "";
+  if (Date.parse(t.expires_at) > Date.now()) token = await open(t.access_enc);
+  else {
+    const refresh = await open(t.refresh_enc);
+    try {
+      const tok = await tokenCall({ grant_type: "refresh_token", refresh_token: refresh });
+      await save(admin, uid, tok, undefined, refresh);
+      token = tok.access_token;
+    } catch (e) {
+      console.error("teams refresh", e);
+      const now = await read();   // another request may have renewed it at the same moment
+      if (now && !now.problem && Date.parse(now.expires_at) > Date.now()) { t = now; token = await open(now.access_enc); }
+      else if ((e as any).ended) { await admin.from("teams_tokens").update({ problem: String((e as Error).message).slice(0, 400) }).eq("user_id", uid); return null; }
+      else throw new Error("Microsoft could not be reached for a moment. Still connected; trying again.");
+    }
   }
+  if (!t.ms_id) { t.ms_id = (await g(token, "/me?$select=id")).id; await admin.from("teams_tokens").update({ ms_id: t.ms_id }).eq("user_id", uid); }
+  return { token, me: t.ms_id };
 }
 async function g(token: string, path: string, init: RequestInit = {}) {
-  const r = await fetch(`https://graph.microsoft.com/v1.0${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init.headers ?? {}) } });
+  const url = path.startsWith("https://graph.microsoft.com/v1.0/") ? path : `https://graph.microsoft.com/v1.0${path}`;
+  const call = () => fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init.headers ?? {}) } });
+  let r = await call();
+  // "Too many requests": wait as asked and try once more (429 means it was not carried out, so a message is never sent twice)
+  if (r.status === 429 || (r.status === 503 && !init.method)) { await new Promise((ok) => setTimeout(ok, Math.min(6000, (Number(r.headers.get("Retry-After")) || 2) * 1000))); r = await call(); }
   if (!r.ok) { let m = `${r.status}`; try { m = (await r.json()).error?.message ?? m; } catch { /* none */ } throw new Error(`Microsoft Teams: ${m}`); }
   return r.status === 204 ? null : r.json();
 }
@@ -95,13 +113,13 @@ Deno.serve(async (req) => {
     if (!uid) return redirect("error=" + encodeURIComponent("The sign-in link expired. Click Connect again."));
     try {
       const tok = await tokenCall({ grant_type: "authorization_code", code: u.searchParams.get("code") ?? "" });
-      const me = await g(tok.access_token, "/me?$select=mail,userPrincipalName");
+      const me = await g(tok.access_token, "/me?$select=id,mail,userPrincipalName");
       const { data: p } = await admin.from("profiles").select("email, role, active").eq("id", uid).maybeSingle();
       const ms = String(me?.mail || me?.userPrincipalName || "").toLowerCase();
       if (!p?.active || p.role === "client") return redirect("error=" + encodeURIComponent("Only staff can connect Teams."));
       if (ms !== String(p.email).toLowerCase()) return redirect("error=" + encodeURIComponent(`That Microsoft account (${ms}) is not your Hub email. Sign in to Microsoft as ${p.email}.`));
       if (!tok.refresh_token) return redirect("error=" + encodeURIComponent("Microsoft did not allow staying connected (offline_access). Ask the administrator to grant it."));
-      await save(admin, uid, tok, ms);
+      await save(admin, uid, tok, ms, undefined, me.id);
       return redirect("connected=1");
     } catch (e) { return redirect("error=" + encodeURIComponent(String((e as Error).message ?? e).slice(0, 300))); }
   }
@@ -114,8 +132,8 @@ Deno.serve(async (req) => {
   try {
     switch (body.action) {
       case "status": {
-        const { data: t } = await admin.from("teams_tokens").select("ms_email").eq("user_id", caller.id).maybeSingle();
-        return json(req, { configured, connected: !!t, email: t?.ms_email ?? null });
+        const { data: t } = await admin.from("teams_tokens").select("ms_email, problem").eq("user_id", caller.id).maybeSingle();
+        return json(req, { configured, connected: !!t && !t.problem, email: t?.ms_email ?? null, problem: t?.problem ?? null });
       }
       case "connect": {
         if (!configured) return json(req, { error: "Microsoft 365 isn't connected to the Hub yet." }, 503);
@@ -127,16 +145,18 @@ Deno.serve(async (req) => {
         await admin.from("teams_tokens").delete().eq("user_id", caller.id);
         return json(req, { ok: true });
     }
-    const token = await accessToken(admin, caller.id);
-    if (!token) return json(req, { error: "Teams is not connected. Click Connect Microsoft Teams.", reconnect: true }, 409);
+    const ses = await session(admin, caller.id);
+    if (!ses) return json(req, { error: "Teams is not connected. Click Connect Microsoft Teams.", reconnect: true }, 409);
+    const { token, me } = ses;
     if (body.action === "chats") {
-      const sel = "$expand=members,lastMessagePreview&$top=50";
-      const d = await g(token, `/me/chats?${sel}&$orderby=${encodeURIComponent("lastMessagePreview/createdDateTime desc")}`).catch(() => g(token, `/me/chats?${sel}`));
-      const me = await g(token, "/me?$select=id");
-      const chats = ((d?.value ?? []) as any[]).map((c) => ({
+      // Newest first; Microsoft may split the list over several pages
+      const all: any[] = [];
+      let next: string | null = `/me/chats?$expand=members,lastMessagePreview&$top=50&$orderby=${encodeURIComponent("lastMessagePreview/createdDateTime desc")}`;
+      for (let i = 0; i < 4 && next; i++) { const d: any = await g(token, next); all.push(...(d?.value ?? [])); next = d?.["@odata.nextLink"] ?? null; }
+      const chats = all.map((c) => ({
         id: c.id, type: c.chatType, topic: c.topic,
-        members: ((c.members ?? []) as any[]).filter((m) => m.userId !== me.id).map((m) => ({ name: m.displayName, email: m.email })),
-        last: c.lastMessagePreview ? { at: c.lastMessagePreview.createdDateTime, from: c.lastMessagePreview.from?.user?.displayName ?? "", mine: c.lastMessagePreview.from?.user?.id === me.id,
+        members: ((c.members ?? []) as any[]).filter((m) => m.userId !== me).map((m) => ({ name: m.displayName, email: m.email })),
+        last: c.lastMessagePreview ? { at: c.lastMessagePreview.createdDateTime, from: c.lastMessagePreview.from?.user?.displayName ?? "", mine: c.lastMessagePreview.from?.user?.id === me,
           text: htmlToText(c.lastMessagePreview.body?.content ?? "").slice(0, 120) } : null,
         web: c.webUrl,
       })).sort((a, b) => String(b.last?.at ?? "").localeCompare(String(a.last?.at ?? "")));
@@ -145,13 +165,17 @@ Deno.serve(async (req) => {
     if (body.action === "messages") {
       const id = String(body.chat_id ?? "");
       if (!id) return json(req, { error: "Choose a chat." }, 400);
-      const [d, me] = await Promise.all([g(token, `/me/chats/${encodeURIComponent(id)}/messages?$top=50`), g(token, "/me?$select=id")]);
+      // By time written (Microsoft's own default is "last changed", which brings old messages back). "older" = the next page,
+      // accepted only for this same chat.
+      const base = `/me/chats/${encodeURIComponent(id)}/messages?$top=50&$orderby=${encodeURIComponent("createdDateTime desc")}`;
+      const d = await g(token, body.older ? `${base}&$skiptoken=${encodeURIComponent(String(body.older).slice(0, 4000))}` : base);
+      const link = d?.["@odata.nextLink"] ? new URL(d["@odata.nextLink"]).searchParams.get("$skiptoken") : null;
       const msgs = ((d?.value ?? []) as any[]).filter((m) => m.messageType === "message" && !m.deletedDateTime).map((m) => ({
-        id: m.id, at: m.createdDateTime, edited: !!m.lastEditedDateTime, from: m.from?.user?.displayName ?? m.from?.application?.displayName ?? "", mine: m.from?.user?.id === me.id,
+        id: m.id, at: m.createdDateTime, edited: !!m.lastEditedDateTime, from: m.from?.user?.displayName ?? m.from?.application?.displayName ?? "", mine: m.from?.user?.id === me,
         text: m.body?.contentType === "html" ? htmlToText(m.body.content) : String(m.body?.content ?? ""),
         files: ((m.attachments ?? []) as any[]).filter((a) => a.contentType === "reference").map((a) => ({ name: a.name, url: a.contentUrl })),
-      })).reverse();
-      return json(req, { messages: msgs });
+      })).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      return json(req, { messages: msgs, older: link });
     }
     if (body.action === "send") {
       const id = String(body.chat_id ?? ""), text = String(body.text ?? "").trim().slice(0, 4000);
