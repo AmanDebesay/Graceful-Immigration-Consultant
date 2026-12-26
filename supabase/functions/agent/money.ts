@@ -53,6 +53,13 @@ export function paymentRow(e: any, contact: { id: string; full_name: string } | 
     payload: { key: `et:${e.id}:${Number(e.receipted_amount ?? 0)}`, etransfer_id: e.id, amount: left, from: e.sender_name, date: when, account: e.account, reference: e.reference, message: e.message }, run_id: extra.run_id ?? null };
 }
 
+/** The latest date named in an invoice's lines, e.g. "30-Minute Consultation, Dec 30, 2026": trust money is not earned before it. */
+export function serviceDate(text: string) {
+  const M = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], out: string[] = text.match(/\b20\d{2}-\d{2}-\d{2}\b/g) ?? [];
+  for (const m of text.matchAll(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2}),? (20\d{2})\b/gi)) out.push(`${m[3]}-${String(M.indexOf(m[1].toLowerCase()) + 1).padStart(2, "0")}-${m[2].padStart(2, "0")}`);
+  return out.sort().pop() ?? "";
+}
+
 export async function scanMoney(admin: any, cfg: any, userId: string | null, askAI: AskAI) {
   await expireStale(admin);
   if (!cfg.can_money) return { proposed: 0 };
@@ -124,18 +131,24 @@ export async function scanMoney(admin: any, cfg: any, userId: string | null, ask
   }
 
   // ---- Open invoices the client's own trust money can pay
-  const [{ data: open }, { data: flags }] = await Promise.all([admin.from("invoices").select("id, number, contact_id, case_id, issue_date, balance, contacts(full_name)").in("status", ["open", "partial"]).gt("balance", 0.004).order("issue_date"), admin.rpc("_client_flags", {})]);
+  const [{ data: open }, { data: flags }] = await Promise.all([admin.from("invoices").select("id, number, contact_id, case_id, issue_date, balance, contacts(full_name), invoice_lines(description)").in("status", ["open", "partial"]).gt("balance", 0.004).order("issue_date"), admin.rpc("_client_flags", {})]);
   const left = new Map(((flags ?? []) as any[]).map((f) => [f.contact_id, Number(f.trust)]));
   for (const i of (open ?? []) as any[]) {
     const b = Number(i.balance), has = left.get(i.contact_id) ?? 0;
     if (has < b - 0.004) continue;
     left.set(i.contact_id, has - b);
+    const what = ((i.invoice_lines ?? []) as any[]).map((l) => l.description).filter(Boolean).join("; "), on = serviceDate(what);
+    if (on >= today()) {   // not done yet: ask after that day (the key is changed so it can be proposed again)
+      if (seen.has(`tp:${i.id}:${b}`)) await admin.from("agent_proposals").update({ status: "expired", decision_note: `Too early: the service is on ${on}.`, decided_at: new Date().toISOString(), payload: { key: `tp:${i.id}:${b}:early`, invoice_id: i.id, number: i.number, amount: b } })
+        .eq("payload->>key", `tp:${i.id}:${b}`).eq("status", "pending");
+      continue;
+    }
     if (seen.has(`tp:${i.id}:${b}`)) continue;
     proposed += await insert(admin, [{ kind: "trust_payment", title: `Pay ${i.number} (${cad(b)}) from ${i.contacts?.full_name ?? "the client"}'s trust money`,
       summary: `Records that invoice ${i.number} is paid from the money the client already has in trust. You still make the bank transfer from the trust account to operating yourself.`,
       reasoning: `Invoice ${i.number} of ${i.issue_date} still has ${cad(b)} owing [I1], and ${cad(has)} of this client's money is available in trust [T2]. Trust money becomes income only once the work is done and invoiced.`,
-      evidence: [{ ref: "I1", source: "Invoice", label: i.number, date: i.issue_date, link: `#/invoices/${i.id}`, detail: `${cad(b)} owing` }, { ref: "T2", source: "Trust ledger", label: i.contacts?.full_name ?? "", date: today(), link: "#/trust", detail: `${cad(has)} available for this invoice` }],
-      confidence: "medium", checks: ["The invoiced work is done", "The agreement lets you take this fee from trust"], contact_id: i.contact_id, case_id: i.case_id, run_id: runId,
+      evidence: [{ ref: "I1", source: "Invoice", label: i.number, date: i.issue_date, link: `#/invoices/${i.id}`, detail: `${cad(b)} owing for: ${cut(what, 300) || "no description"}` }, { ref: "T2", source: "Trust ledger", label: i.contacts?.full_name ?? "", date: today(), link: "#/trust", detail: `${cad(has)} available for this invoice` }],
+      confidence: "medium", checks: [`This work is done: ${cut(what, 200) || "open the invoice to see"}`, "The agreement lets you take this fee from trust"], contact_id: i.contact_id, case_id: i.case_id, run_id: runId,
       payload: { key: `tp:${i.id}:${b}`, invoice_id: i.id, number: i.number, amount: b } }]);
   }
   if (proposed) await admin.from("agent_log").insert({ actor: "agent", action: "propose", detail: `Money check: ${proposed} proposal(s)`, run_id: runId, user_id: userId });
