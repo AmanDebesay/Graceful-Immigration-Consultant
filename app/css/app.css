@@ -2121,3 +2121,7 @@ html[data-theme="dark"] .fl-menu{filter:invert(.9) hue-rotate(180deg)!important}
 .pro .sb-head,.sb-head{color:#FFC21A;font-size:13px;font-weight:800;padding:8px 12px}
 @media (max-width:900px){.layout{--tabh:42px}.toptabs{padding:0 8px;gap:0}.tt{padding:0 12px;font-size:14px}}
 @media print{.toptabs{display:none!important}.layout{--tabh:0px}}
+
+/* Meetings: the month on the date tile is white on blue; on phones the card's buttons go under the text */
+.pf-date small,.pro .pf-date small{color:#fff!important}
+@media (max-width:640px){.pf-mt .card-b{flex-wrap:wrap}.pf-mt .grow{flex:1 1 60%}}

@@ -58,8 +58,10 @@ export async function render(el, params = []) {
       return `<a class="card pf-mt" href="#/meetings/${m.id}" style="color:inherit"><div class="card-b"><span class="pf-date"><small>${new Date(m.starts_at).toLocaleDateString('en-CA', { month: 'short', timeZone: TZ }).toUpperCase()}</small><b>${new Date(m.starts_at).toLocaleDateString('en-CA', { day: 'numeric', timeZone: TZ })}</b></span>
         <div class="grow"><h4>${esc(m.title)} ${mine && !mine.read_at && m.status === 'published' ? '<span class="pf-st at_risk">New</span>' : ''}${m.minutes_posted_at ? (mine && !mine.minutes_read_at ? ' <span class="pf-st at_risk">New minutes</span>' : ' <span class="badge b-GREEN">Minutes</span>') : ''}</h4><p>${esc(whenText(m.starts_at, m.duration_min))}</p>
           <p>${(m.agenda || []).length} topic${(m.agenda || []).length === 1 ? '' : 's'} · ${att.length} invited${boss && m.status !== 'draft' ? ` · <b style="color:${read === att.length ? '#067647' : '#B54708'}">${read}/${att.length} read the agenda</b>` : ''}${m.teams ? ' · Teams' : m.location ? ' · ' + esc(m.location) : ''}</p></div>
+        ${boss && tab === 'past' ? `<button type="button" class="btn btn-sm" data-copy="${m.id}" title="Start the next meeting with this agenda">${icon('copy')} Copy for next meeting</button>` : ''}
         <span class="badge ${ST[m.status][1]}">${ST[m.status][0]}</span></div></a>`; }).join('')}</div>`
       : `<div class="card"><div class="empty">${icon('calendar')}<div>${tab === 'upcoming' ? 'No upcoming meetings.' : tab === 'past' ? 'No past meetings yet.' : 'No drafts.'}</div>${boss && tab !== 'past' ? `<button class="btn btn-gold" id="first">${icon('plus')} New meeting</button>` : ''}</div></div>`;
+    el.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); const m = data.find((x) => x.id === b.dataset.copy); copyMeeting(m, (m.meeting_attendees || []).map((a) => a.user_id)); }));
     $('#first')?.addEventListener('click', () => $('#new').click());
   }
   load();
@@ -73,7 +75,8 @@ async function detail(el, id) {
   const A = att || [], mine = A.find((a) => a.user_id === me.id), sl = slots(m), total = (m.agenda || []).reduce((n, a) => n + (Number(a.minutes) || 0), 0);
   el.innerHTML = `<div class="toolbar"><a class="btn" href="#/meetings">${icon('arrowL')} All meetings</a><div class="grow"></div>
       <button class="btn" id="pdf">${icon('file')} PDF</button>
-      ${boss ? `${m.status !== 'cancelled' ? `<button class="btn" id="edit">${icon('edit')} Edit</button>` : ''}
+      ${boss ? `<button class="btn" id="copy" title="Start a new meeting with this agenda">${icon('copy')} Copy for next meeting</button>
+        ${m.status !== 'cancelled' ? `<button class="btn" id="edit">${icon('edit')} Edit</button>` : ''}
         ${m.status === 'draft' ? `<button class="btn btn-gold" id="pub">${icon('bell')} Publish & send to attendees</button>` : ''}
         ${m.status === 'published' ? `<button class="btn" id="resend">${icon('bell')} Notify again</button><button class="btn btn-gold" id="done">${icon('check')} Mark as held</button>` : ''}
         ${m.status !== 'cancelled' && m.status !== 'done' ? `<button class="btn btn-danger" id="cancel">${icon('x')} Cancel meeting</button>` : ''}
@@ -118,6 +121,7 @@ async function detail(el, id) {
   });
   if (!boss) return;
   $('#writeMin')?.addEventListener('click', () => writeMinutes(m, A, reload));
+  $('#copy').onclick = () => copyMeeting(m, A.map((a) => a.user_id));
   $('#edit')?.addEventListener('click', () => editMeeting(m, reload, A.map((a) => a.user_id)));
   $('#pub')?.addEventListener('click', async (e) => { e.currentTarget.disabled = true; await publish(m, A.map((a) => a.user_id), false); reload(); });
   $('#resend')?.addEventListener('click', async (e) => {
@@ -166,14 +170,24 @@ async function publish(m, userIds, again) {
   window.dispatchEvent(new Event('refresh-counts'));
 }
 
+/** A new meeting from an existing one: same title, purpose, length, place, topics, presenters and people, on the same weekday
+ *  and time of the next week that is still to come. Replies, minutes, action items and the Teams link are not copied. */
+function copyMeeting(m, userIds) {
+  const [day, time] = abLocal(m.starts_at).split('T'), d = new Date(day + 'T12:00:00Z');
+  let next; do { d.setUTCDate(d.getUTCDate() + 7); next = fromAb(`${d.toISOString().slice(0, 10)}T${time.slice(0, 5)}`); } while (Date.parse(next) < Date.now());
+  editMeeting({ title: m.title, purpose: m.purpose, duration_min: m.duration_min, teams: m.teams, location: m.location, agenda: m.agenda, starts_at: next, copy_of: { when: m.starts_at, people: userIds } },
+    (id) => (location.hash = `#/meetings/${id}`));
+}
+
 export function editMeeting(m0 = {}, after, invited) {
   const isNew = !m0.id, team = staffList();
   const start = m0.starts_at ? abLocal(m0.starts_at) : (() => { const d = new Date(Date.now() + 86400000); return abLocal(d).slice(0, 11) + '10:00:00'; })();
   let agenda = (m0.agenda && m0.agenda.length ? m0.agenda : isNew ? TEMPLATE.map(([title, minutes]) => ({ title, minutes })) : []).map((a) => ({ ...a }));
-  const who = new Set(invited || (isNew ? team.map((s) => s.id) : []));
+  const who = new Set(invited || m0.copy_of?.people || (isNew ? team.map((s) => s.id) : []));
   const ownerOpts = (v) => `<option value="">Presenter…</option>${team.map((s) => `<option value="${s.id}" ${s.id === v ? 'selected' : ''}>${esc(s.full_name || s.email)}</option>`).join('')}`;
   modal({
-    title: isNew ? 'New meeting' : 'Edit meeting', wide: true,
+    title: m0.copy_of ? 'New meeting from a past one' : isNew ? 'New meeting' : 'Edit meeting', wide: true,
+    sub: m0.copy_of ? `Copied from ${fmtDate(m0.copy_of.when)}. Check the date, then change any topic.` : '',
     body: `<div class="field"><label>Meeting title</label><input class="input" id="m_t" maxlength="200" value="${esc(m0.title || 'Weekly team meeting')}"></div>
       <div class="pf-g3"><div class="field"><label>Date</label><input class="input" type="date" id="m_d" value="${start.slice(0, 10)}"></div>
         <div class="field"><label>Start time (Alberta)</label><input class="input" type="time" id="m_s" value="${start.slice(11, 16)}" step="300"></div>
