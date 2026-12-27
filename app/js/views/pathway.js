@@ -31,7 +31,7 @@ export async function render(el, [id], { setTitle }) {
         <button class="btn btn-sm btn-gold" id="sumUse">Use in client summary</button></div>
       <div id="sumBody" hidden style="margin-top:12px;white-space:pre-wrap;line-height:1.55;font-size:14px;max-height:340px;overflow:auto;border-top:1px solid var(--line,#E4E7EC);padding-top:12px"></div>
       <small class="dk-muted" style="display:block;margin-top:8px">Drafted automatically from the results. Read it and edit it before giving it to the client.</small></div></div>
-    <iframe id="pm" title="Pathway map" style="width:100%;height:calc(100vh - 190px);min-height:620px;border:1px solid var(--line,#E4E7EC);border-radius:12px;background:#fff"></iframe>
+    <iframe id="pm" title="Pathway map" style="width:100%;height:calc(100vh - var(--tabh,0px) - 190px);min-height:620px;border:1px solid var(--line,#E4E7EC);border-radius:12px;background:#fff"></iframe>
     <p style="color:var(--muted);font-size:12px;margin-top:8px">Decision support for the RCIC, not legal advice. Confirm every authority, time limit and policy on the official source before advising or filing.</p>`;
 
   const frame = el.querySelector('#pm'), stateEl = el.querySelector('#saveState');

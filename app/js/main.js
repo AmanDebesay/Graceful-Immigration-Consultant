@@ -301,7 +301,7 @@ function buildShell() {
     };
     h.ondblclick = () => { lay.style.removeProperty('--sbw'); localStorage.removeItem('gi-sbw'); };
   });
-  const sbw = Math.min(420, Math.max(200, Number(localStorage.getItem('gi-sbw')) || 0)) || null;
+  const saved = Number(localStorage.getItem('gi-sbw')), sbw = saved ? Math.min(420, Math.max(200, saved)) : null;
   app.innerHTML = `<div class="layout${classic ? '' : ' pro'}"${pal ? ` data-pal="${pal}"` : ''}${sbw ? ` style="--sbw:${sbw}px"` : ''}>
     <aside class="sidebar" id="sidebar"><div class="sb-resize" id="sbResize" role="separator" aria-orientation="vertical" aria-label="Drag to resize the menu" title="Drag to make the menu wider or narrower · double-click to reset"></div>
       <a class="sb-brand" href="#/"><img src="../public/img/logo-emblem.png" alt=""><b>GRACEFUL</b><span>Immigration Consultant Inc.</span><em class="sb-lic" title="Regulated Canadian Immigration Consultant, licensed to appear before the Immigration and Refugee Board">RCIC-IRB</em></a>
@@ -310,6 +310,7 @@ function buildShell() {
         <a class="sb-site" href="../public/index.html" target="_blank" rel="noopener">View website ↗</a></div>
     </aside>
     <div class="main${classic ? ' themed' : ''}">
+      <nav class="toptabs" id="topTabs" aria-label="Menu sections"></nav>
       <header class="topbar">
         <button class="menu-btn btn btn-ghost btn-sm" id="menuBtn" aria-label="Menu">${icon('menu')}</button>
         <button type="button" class="tb-back" id="backBtn" hidden title="Back to the previous page (Alt+←)">${icon('arrowL')}<span>Back</span></button>
@@ -329,6 +330,9 @@ function buildShell() {
   shellBuilt = true;
   renderNav();
   document.getElementById('menuBtn').onclick = () => document.getElementById('sidebar').classList.toggle('open');
+  // Phones: with the menu open, a tap on the page closes it
+  document.querySelector('.main').addEventListener('click', (e) => { const sb = document.getElementById('sidebar');
+    if (sb.classList.contains('open') && !e.target.closest('#menuBtn, #topTabs')) { e.preventDefault(); e.stopPropagation(); sb.classList.remove('open'); } }, true);
   document.getElementById('userChip').onclick = (e) => {
     e.stopPropagation();
     const old = document.querySelector('.dropdown'); if (old) return old.remove();
@@ -478,45 +482,37 @@ async function setupNewMenu() {
   };
 }
 
-// Side menu: each group (Overview, IRCC, CRM…) opens and closes with + / −, drawn as a tree; closed groups are
-// remembered on this computer. The group holding the open page always shows, and a closed group shows its counts.
-const navClosed = () => { try { return new Set(JSON.parse(localStorage.getItem('gi-sbc') || '[]')); } catch { return new Set(); } };
+// Menu: the groups (Overview, IRCC, CRM…) are tabs along the top; the left side lists the pages of the chosen tab.
+// Clicking a tab only changes the list; opening a page goes back to that page's own tab. Tabs show their counts.
+let navPick = '', navLast = '';
 function renderNav() {
-  const cur = location.hash.replace(/^#/, '') || '/', closed = navClosed();
-  const groups = []; let g = null;
+  const cur = (location.hash.replace(/^#/, '') || '/').split('?')[0];
+  const groups = [];
   for (const n of NAV) {
-    if (n.group) { g = { name: n.group, items: [] }; groups.push(g); continue; }
+    if (n.group) { groups.push({ name: n.group, items: [] }); continue; }
     if (!n.show() || (isMarketingOnly() && !MARKETING_PAGES.has(n.path))) continue;
-    if (!g) { g = { name: '', items: [] }; groups.push(g); }
-    g.items.push(n);
+    groups[groups.length - 1].items.push(n);
   }
-  let html = '';
-  for (const grp of groups.filter((x) => x.items.length)) {
-    let hasActive = false, total = 0, red = false;
-    const links = grp.items.map((n) => {
-      const active = n.path === '/' ? cur === '/' : cur.startsWith(n.path); if (active) hasActive = true;
-      const k = n.count && counts[n.count] ? counts[n.count] : 0; if (k) { total += Number(k) || 0; red = red || !!n.red; }
-      const c = k ? `<span class="count${n.red ? ' red' : ''}">${k}</span>` : '';
-      const soon = n.soon ? '<span class="count" style="background:rgba(255,255,255,.15);color:#fff">Soon</span>' : '';
-      return `<a class="sb-link${active ? ' active' : ''}" href="#${n.path}">${icon(n.icon)}<span>${n.label}</span>${c}${soon}</a>`;
-    }).join('');
-    if (!grp.name) { html += links; continue; }
-    const shut = closed.has(grp.name) && !hasActive;
-    html += `<div class="sb-sec${shut ? ' shut' : ''}" data-g="${esc(grp.name)}">
-      <button type="button" class="sb-group sb-tog" aria-expanded="${!shut}" title="${shut ? 'Show' : 'Hide'} ${esc(grp.name)}"><span>${esc(grp.name)}</span>${shut && total ? `<span class="count${red ? ' red' : ''}">${total}</span>` : ''}<i aria-hidden="true">${shut ? '+' : '−'}</i></button>
-      <div class="sb-items">${links}</div></div>`;
-  }
-  const nav = document.getElementById('sbNav');
-  nav.innerHTML = html;
+  const list = groups.filter((x) => x.items.length), isOn = (n) => cur === n.path || (n.path !== '/' && cur.startsWith(n.path + '/'));
+  const here = list.find((g) => g.items.some(isOn)); if (here) navLast = here.name;   // e.g. My profile is in no tab: the last one stays
+  const open = list.find((g) => g.name === navPick) || here || list.find((g) => g.name === navLast) || list[0];
+  const tabs = document.getElementById('topTabs'), nav = document.getElementById('sbNav');
+  const badge = (k, red) => (k ? `<span class="count${red ? ' red' : ''}">${k}</span>` : '');
+  tabs.innerHTML = list.map((g) => {
+    const waiting = g.items.filter((n) => n.count && Number(counts[n.count]));
+    return `<button type="button" class="tt${g === open ? ' on' : ''}" data-g="${esc(g.name)}" aria-pressed="${g === open}"><span>${esc(g.name)}</span>${badge(waiting.reduce((t, n) => t + Number(counts[n.count]), 0), waiting.some((n) => n.red))}</button>`;
+  }).join('');
+  nav.innerHTML = !open ? '' : `<div class="sb-group sb-head">${esc(open.name)}</div>` + open.items.map((n) =>
+    `<a class="sb-link${isOn(n) ? ' active' : ''}" href="#${n.path}"${isOn(n) ? ' aria-current="page"' : ''}>${icon(n.icon)}<span>${n.label}</span>${badge(n.count && counts[n.count], n.red)}</a>`).join('');
+  tabs.onclick = (e) => {
+    const t = e.target.closest('.tt'); if (!t) return;
+    navPick = t.dataset.g; renderNav(); nav.scrollTop = 0;
+    const b = [...tabs.children].find((x) => x.dataset.g === navPick); b?.focus({ preventScroll: true }); b?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (matchMedia('(max-width:900px)').matches) document.getElementById('sidebar').classList.add('open');   // phones: the list slides in
+  };
   // The menu never scrolls sideways (a long label or a focused link could push it left and cut the headings off)
   nav.onscroll = () => { if (nav.scrollLeft) nav.scrollLeft = 0; };
   const side = document.getElementById('sidebar'); if (side) side.onscroll = () => { if (side.scrollLeft) side.scrollLeft = 0; };
-  nav.onclick = (e) => {
-    const t = e.target.closest('.sb-tog'); if (!t) return;
-    const sec = t.closest('.sb-sec'), name = sec.dataset.g, set = navClosed();
-    if (set.has(name)) set.delete(name); else set.add(name);
-    localStorage.setItem('gi-sbc', JSON.stringify([...set])); renderNav();
-  };
   nav.onmouseover = (e) => {
     const a = e.target.closest('a.sb-link'); if (!a || a.dataset.pre) return; a.dataset.pre = '1';
     const path = a.getAttribute('href').slice(1), r = ROUTES.find(([re]) => re.test(path)); if (r) import(`./views/${r[1]}.js`).catch(() => {});
@@ -634,7 +630,7 @@ async function route() {
   document.querySelector('.topbar').classList.toggle('tb-home', path === '/overview');
   document.querySelector('.main').classList.toggle('home', path === '/overview');
   document.title = `${title} · Graceful Practice Hub`;
-  renderNav();
+  navPick = ''; renderNav();
   // Each visit renders into its own container, so a slow page that finishes after the user
   // has moved on writes into a detached element instead of over the current page.
   const seq = ++routeSeq;

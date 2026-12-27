@@ -3,7 +3,7 @@
 //     from someone not on file → the AI compares the sender with the clients and recent emails: an existing client's payer, or a new client
 //   Charge prepared in Billing    → "Invoice" · Open invoice the client's trust money covers → "Pay from trust"
 // Amounts, dates and references come from the bank's emails and the books, never from the AI.
-import { APP_TYPES, AskAI, cad, cut, d10, evidenceOf, hideIds, Ref, S, today, words } from "./shared.ts";
+import { APP_TYPES, AskAI, cad, cut, d10, evidenceOf, hideIds, lessons, Ref, S, today, words } from "./shared.ts";
 
 const PERSON = { type: "object", additionalProperties: false, required: ["full_name", "citizenship", "country", "language", "application_type", "asked_for"], properties: {
   full_name: S("The client's full name as written in the emails or by the bank. The client may differ from the person who paid"), citizenship: S("Only if stated, else \"\""), country: S("Where they live, only if stated, else \"\""),
@@ -100,7 +100,8 @@ export async function scanMoney(admin: any, cfg: any, userId: string | null, ask
       for (const m of near) { const k = `E${++n}`, on = m.contact_id && C.find((c) => c.id === m.contact_id); E[k] = m; refs[k] = { source: "Email", label: m.subject || "(no subject)", date: d10(m.received_at), link: m.web_link || "" };
         t += `[${k}] ${d10(m.received_at)} from ${m.sender_name || "?"}${on ? ` (already on file as ${on.full_name})` : " (not on file)"}: ${m.subject}\n${cut(m.preview, 3000)}\n\n`; }
       if (!near.length) t += "(none)\n";
-      const r = await askAI(admin, userId, WHO_SYSTEM, hideIds(t), WHO_SCHEMA, "medium");
+      const taught = await lessons(admin, Object.fromEntries(Object.entries(P).map(([k, id]) => [id, `client [${k}]`])));
+      const r = await askAI(admin, userId, WHO_SYSTEM + taught, hideIds(t), WHO_SCHEMA, "medium");
       if (!r.out) { await admin.from("agent_log").insert({ actor: "agent", action: "fail", detail: `Payment from ${e.sender_name || "?"}: ${r.error ?? "the AI could not be reached"}`, run_id: runId, user_id: userId }); continue; }
       const o = r.out, ev = evidenceOf(o.evidence, refs, 12), clean = (k: unknown) => String(k ?? "").replace(/[\[\]\s]/g, "");
       if (!ev.some((x: any) => x.ref === "B1")) ev.unshift(base.evidence[0] as any);

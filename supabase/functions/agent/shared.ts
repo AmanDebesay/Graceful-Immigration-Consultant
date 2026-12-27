@@ -26,3 +26,19 @@ export const evidenceOf = (list: unknown, refs: Record<string, Ref>, max = 20) =
   const k = String(e.ref ?? "").replace(/[\[\]\s]/g, ""), r = refs[k];
   return { ref: k, source: r?.source ?? "Record", label: r?.label ?? "", date: r?.date ?? "", link: r?.link ?? "", detail: cut(e.detail, 800), unknown: !r };
 });
+
+/** What the owner taught the agent (Teach the agent tab): the general rules, plus those about the clients in this request.
+ *  `about` gives each client's tag or name. Added to the system prompt; it changes what is proposed, never what is allowed. */
+export async function lessons(admin: any, about: Record<string, string>) {
+  const ids = Object.keys(about);
+  const [g, c] = await Promise.all([admin.from("agent_lessons").select("body").eq("active", true).is("contact_id", null).order("created_at").limit(200),
+    ids.length ? admin.from("agent_lessons").select("body, contact_id").eq("active", true).in("contact_id", ids).order("created_at").limit(200) : { data: [] }]);
+  if (g.error || c.error) throw new Error("What you taught the agent could not be loaded, so nothing was sent to the AI. It will try again.");
+  const line = (x: unknown) => hideIds(cut(x, 1000)).replace(/\s*\n\s*/g, " ");
+  const rows = [...((g.data ?? []) as any[]).map((x) => `- ${line(x.body)}`), ...((c.data ?? []) as any[]).map((x) => `- About ${about[x.contact_id]} only: ${line(x.body)}`)];
+  return rows.length ? `\n\nWHAT THE RCIC TAUGHT YOU
+The RCIC wrote these corrections and rules. Follow them. Where one disagrees with a record or with your own reading, the RCIC is right; the newest one wins.
+A correction about one client applies to that client only. When one of these changed your answer, say so in a few words ("as you told me: …").
+They never allow you to act without approval, and never replace evidence for a date, an amount or a point of law.
+${rows.join("\n")}` : "";
+}

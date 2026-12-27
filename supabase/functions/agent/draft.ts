@@ -1,7 +1,7 @@
 // Step 4: first drafts of submission letters (H&C, reconsideration, …) from the client's file, the documents the owner picks and the
 // current text of the law. The result is a proposal; approving it creates a DRAFT in Submission Letters. The RCIC reviews, finalizes and files it.
 import { driveConfig, getItem } from "../_shared/drive.ts";
-import { AskAI, cut, d10, evidenceOf, hideIds, Ref, S, today } from "./shared.ts";
+import { AskAI, cut, d10, evidenceOf, hideIds, lessons, Ref, S, today } from "./shared.ts";
 import { LAW_FOR } from "./library.ts";
 
 const SCHEMA = { type: "object", additionalProperties: false, required: ["summary", "explanation", "evidence", "confidence", "checks", "opening", "sections", "conclusion", "enclosures", "particulars"], properties: {
@@ -67,7 +67,7 @@ ${hideIds(cut(body.instructions, 4000)) || "(nothing added)"}
 ${f.text}
 
 Write the first draft now.` });
-    const r = await askAI(admin, userId, SYSTEM, content, SCHEMA, "medium");
+    const r = await askAI(admin, userId, SYSTEM + await lessons(admin, { [cid]: "this client" }), content, SCHEMA, "medium");
     if (!r.out) return await fail(r.error ?? String((r.thrown as any)?.message ?? "The AI could not be reached"));
     const o = r.out, data = body.base && typeof body.base === "object" ? structuredClone(body.base) : {};
     const used = (Array.isArray(o.sections) ? o.sections : []).slice(0, 20).map((x: any, i: number) => ({ key: cut(x.key, 40) || `ai${i}`, heading: cut(x.heading, 200), text: cut(x.text, 20000), on: true }));

@@ -11,6 +11,7 @@
 //     sent to the AI. The AI summarises, flags and proposes: link the email to the client file, deadlines, tasks, a reply.
 //   action "scan_money": payments without a receipt, new clients who paid, charges to invoice, invoices payable from trust (money.ts).
 //   action "draft_letter": a first draft of a submission letter (draft.ts) · "move_mail": one filed email to the client's Outlook folder
+//   What the owner taught it (agent_lessons, "Teach the agent" tab) is added to every request except the public-page reading.
 //   action "library": reads the public laws and IRCC pages (library.ts), every night by cron.
 // Money is recorded only through the Hub's own accounting functions with the owner's own sign-in (their two-step session), so
 // every rule of the books still applies; an e-Transfer receipt is completed by the owner in the normal receipt form.
@@ -18,7 +19,7 @@ import Anthropic from "npm:@anthropic-ai/sdk";
 import { adminClient, callerProfile, corsHeaders, escapeHtml, isCompanyEmail, json } from "../_shared/common.ts";
 import { graph, graphConfigured, graphReply } from "../_shared/m365.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { APP_TYPES, cad, cut, d10, hideIds, isDate, Ref, S, today, words } from "./shared.ts";
+import { APP_TYPES, cad, cut, d10, hideIds, isDate, lessons, Ref, S, today, words } from "./shared.ts";
 import { paymentRow, scanMoney } from "./money.ts";
 import { attachmentsOf, markAnswered, moveToClient, saveAttachments } from "./mailbox.ts";
 import { readLibrary } from "./library.ts";
@@ -250,7 +251,7 @@ async function reviewNext(admin: any, cfg: any, userId: string | null): Promise<
     const f = await clientText(admin, cid, cfg, dismissed.map((x) => x.text));
     if (!f) return await stop("Client not found.");
     await admin.from("agent_log").insert({ actor: "agent", action: "read", detail: `Read the client file (${Object.keys(f.refs).length} records)`, contact_id: cid, run_id: runId, user_id: userId });
-    const r = await askAI(admin, userId, REVIEW_SYSTEM, `${f.text}\n\nReview this client's file.`, REVIEW_SCHEMA, "medium");
+    const r = await askAI(admin, userId, REVIEW_SYSTEM + await lessons(admin, { [cid]: "this client" }), `${f.text}\n\nReview this client's file.`, REVIEW_SCHEMA, "medium");
     if (!r.out) return await stop(r.error ?? String((r.thrown as any)?.message ?? "The AI could not be reached"));
     const list = (x: unknown) => (Array.isArray(x) ? x : []).slice(0, 5).map((v) => cut(v, 200));
     const todo = (Array.isArray(r.out.todo) ? r.out.todo : []).slice(0, 6).map((x: any) => {
@@ -415,7 +416,8 @@ async function scanMail(admin: any, cfg: any, userId: string | null) {
       const pk = Object.keys(pRef).find((x) => pRef[x] === m.contact_id);
       t += `### [${k}] received ${String(m.received_at).slice(0, 16).replace("T", " ")} UTC in ${m.mailbox}\nFrom: ${m.sender_name || ""} <${m.sender}>${pk ? ` (system match: ${pk}, by ${m.matched_by})` : ""}\nSubject: ${m.subject}\n${m.answered_at ? `ALREADY ANSWERED by our office on ${d10(m.answered_at)}.\n` : ""}${m.has_attachments ? "Has attachments.\n" : ""}${hideIds(cut(m.preview, 6000))}\n\n`;
     }
-    const r = await askAI(admin, userId, MAIL_SYSTEM, `${t}\nSummarise, flag and propose actions for each email.`, MAIL_SCHEMA, "medium");
+    const taught = await lessons(admin, Object.fromEntries(Object.entries(pRef).map(([k, id]) => [id, `client [${k}]`])));
+    const r = await askAI(admin, userId, MAIL_SYSTEM + taught, `${t}\nSummarise, flag and propose actions for each email.`, MAIL_SCHEMA, "medium");
     if (!r.out) {
       await admin.from("agent_mail").update({ status: "failed", skip_reason: r.error ?? "The AI could not be reached" }).in("id", batch.map((m) => m.id));
       await admin.from("agent_log").insert({ actor: "agent", action: "fail", detail: `Email review failed: ${r.error ?? String((r.thrown as any)?.message ?? "AI error").slice(0, 200)}`, run_id: runId, user_id: userId });
@@ -703,9 +705,10 @@ Deno.serve(async (req) => {
     if (!Deno.env.get("ANTHROPIC_API_KEY")) return json(req, { error: "The AI isn't set up yet." }, 503);
     const f = await caseFile(admin, String(body.case_id ?? ""), !!cfg.can_money);
     if (!f) return json(req, { error: "Case not found." }, 404);
-    const runId = crypto.randomUUID();
+    const runId = crypto.randomUUID(), taught = await lessons(admin, { [f.cs.contact_id]: "this client" }).catch(() => null);
+    if (taught === null) return json(req, { error: "What you taught the agent could not be loaded. Try again." }, 503);
     await log({ actor: "agent", action: "read", detail: `Read case ${f.cs.case_number} (${Object.keys(f.refs).length} records)`, contact_id: f.cs.contact_id, case_id: f.cs.id, run_id: runId });
-    const r = await askAI(admin, caller.id, SYSTEM, `${f.text}\n\nReview this case and propose the next actions.`, SCHEMA, "high");
+    const r = await askAI(admin, caller.id, SYSTEM + taught, `${f.text}\n\nReview this case and propose the next actions.`, SCHEMA, "high");
     if (r.thrown) return aiFail(req, r.thrown);
     if (!r.out) {
       await log({ actor: "agent", action: "fail", detail: `Case ${f.cs.case_number}: ${r.error}`, contact_id: f.cs.contact_id, case_id: f.cs.id, run_id: runId });

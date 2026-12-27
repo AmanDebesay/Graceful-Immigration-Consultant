@@ -763,11 +763,11 @@ const CSS = `<style>
    Sized by the room the page has (container query), so the script never gets squeezed. */
 .content:has(.vs-cq){max-width:none}.vs-cq{container-type:inline-size}
 @container (min-width:1150px){.vs-wrap.ro{grid-template-columns:minmax(0,1fr) minmax(380px,560px);grid-template-areas:"mid side"}
-  .vs-wrap.ro .vs-side{position:sticky;top:12px;max-height:calc(100vh - 110px);overflow:auto}}
+  .vs-wrap.ro .vs-side{position:sticky;top:12px;max-height:calc(100vh - var(--tabh,0px) - 110px);overflow:auto}}
 @container (min-width:1500px){.vs-wrap{grid-template-columns:minmax(300px,380px) minmax(0,1fr) minmax(380px,520px);grid-template-areas:"form mid side"}
   .vs-wrap.ro{grid-template-columns:minmax(0,1fr) minmax(420px,620px)}
-  .vs-side{position:sticky;top:12px;max-height:calc(100vh - 150px);overflow:auto;padding-right:2px}}
-.vs-form{background:#FFFDF8;border:1px solid #E7DFCC;border-radius:14px;padding:16px;max-height:calc(100vh - 150px);overflow:auto;color:#1C2333}
+  .vs-side{position:sticky;top:12px;max-height:calc(100vh - var(--tabh,0px) - 150px);overflow:auto;padding-right:2px}}
+.vs-form{background:#FFFDF8;border:1px solid #E7DFCC;border-radius:14px;padding:16px;max-height:calc(100vh - var(--tabh,0px) - 150px);overflow:auto;color:#1C2333}
 .vs-big{font-size:17px !important;font-weight:600}.vs-hook{background:#FFF8E8 !important;font-weight:600;font-size:15px !important;border:1.5px solid #E2AE45 !important}
 .vs-body-in{font-size:13.5px !important;line-height:1.55}
 .vs-qrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}.vs-qrow>span{width:24px;height:24px;border-radius:50%;background:#0B2A5C;color:#fff;display:grid;place-items:center;font-size:11.5px;font-weight:700;flex:none}
@@ -777,7 +777,7 @@ const CSS = `<style>
 .vs-sc{background:#fff;border:1px solid #EADFC8;border-radius:12px;padding:10px;margin-bottom:10px}
 .vs-sc-h{display:flex;gap:6px;align-items:center;margin-bottom:8px}.vs-sc-h>span{width:26px;height:26px;border-radius:50%;background:#0B2A5C;color:#fff;display:grid;place-items:center;font-size:12px;font-weight:700;flex:none}
 .vs-sc-h small{color:#667085}
-.vs-sheet{background:#fff;border-radius:12px;padding:34px 38px;box-shadow:0 10px 30px rgba(3,12,32,.25);max-height:calc(100vh - 150px);overflow:auto}
+.vs-sheet{background:#fff;border-radius:12px;padding:34px 38px;box-shadow:0 10px 30px rgba(3,12,32,.25);max-height:calc(100vh - var(--tabh,0px) - 150px);overflow:auto}
 .vs-wrap.ro .vs-sheet{max-height:none}
 .vs-drop{display:flex;flex-direction:column;align-items:center;gap:4px;border:2px dashed #D9CBA8;border-radius:14px;padding:18px;cursor:pointer;background:#FFFCF4;color:#0B2A5C;text-align:center}
 .vs-drop.on{border-color:#0B2A5C;background:#EEF2F8}.vs-drop svg{width:22px;height:22px;color:#B8861F}.vs-drop small{color:#667085}

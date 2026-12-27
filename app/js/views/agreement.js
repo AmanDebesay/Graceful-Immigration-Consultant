@@ -499,7 +499,7 @@ async function editor(el, a, setTitle) {
     const first = marks.find((m) => !m.classList.contains('glance')) || marks[0];
     if (scroll && first && matchMedia('(min-width:1181px)').matches) {
       const r = first.getBoundingClientRect();
-      if (r.top < 90 || r.top > innerHeight * 0.6) scrollTo({ top: scrollY + r.top - 110, behavior: 'smooth' });
+      if (r.top < 136 || r.top > innerHeight * 0.6) scrollTo({ top: scrollY + r.top - 156, behavior: 'smooth' });
     }
   };
   el.querySelector('.agr-form').addEventListener('focusin', (e) => { const k = keyOf(e.target); if (k && k !== active) { active = k; highlight(true); } });

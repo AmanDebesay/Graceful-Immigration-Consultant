@@ -79,11 +79,11 @@ const contractorForm = (d) => `${group('Contractor and role', true, `${F.text('r
 const group = (title, open, html) => `<details class="sa-g" ${open ? 'open' : ''}><summary>${title}</summary><div class="sa-gb">${html}</div></details>`;
 const CSS = `<style>
 .sa-wrap{display:grid;grid-template-columns:minmax(330px,420px) minmax(0,1fr);gap:16px;align-items:start}
-.sa-form{max-height:calc(100vh - 150px);overflow:auto;padding:4px}
+.sa-form{max-height:calc(100vh - var(--tabh,0px) - 150px);overflow:auto;padding:4px}
 .sa-g{background:#FFFDF8;border:1px solid #E7DFCC;border-radius:12px;margin-bottom:10px;color:#1C2333}
 .sa-g summary{cursor:pointer;padding:11px 14px;font-weight:700;color:#0B2A5C;font-family:var(--serif,Georgia);font-size:15.5px}
 .sa-gb{padding:0 14px 8px}.sa-gb .field{margin-bottom:10px}.sa-gb textarea{font-size:13px;line-height:1.45}
-.sa-prev{background:#fff;border-radius:12px;padding:34px 38px;box-shadow:0 10px 30px rgba(3,12,32,.25);max-height:calc(100vh - 150px);overflow:auto;color:#1C2333}
+.sa-prev{background:#fff;border-radius:12px;padding:34px 38px;box-shadow:0 10px 30px rgba(3,12,32,.25);max-height:calc(100vh - var(--tabh,0px) - 150px);overflow:auto;color:#1C2333}
 .sa-prev[contenteditable=true]{outline:3px dashed #C9A24A;outline-offset:-3px}
 .sa-miss{font-size:13px}
 .sx-panel{margin-bottom:14px}.sx-steps{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}

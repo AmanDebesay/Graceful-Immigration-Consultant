@@ -53,7 +53,7 @@ export async function render(el) {
         { icon: 'checksq', label: 'Approved (30 days)', value: recent.filter((p) => p.status === 'done').length, tone: 'green', key: 'done' },
         { icon: 'x', label: 'Rejected (30 days)', value: recent.filter((p) => p.status === 'rejected').length, tone: 'red', key: 'done' },
         { icon: 'alert', label: 'Could not be done', value: props.filter((p) => p.status === 'failed').length, tone: 'purple', key: 'done' }])}
-      <div class="seg ag-tabs" id="agTab"><button data-k="today">Today</button><button data-k="clients">Clients: to-do and flags</button><button data-k="queue">Waiting for approval${waiting.length ? ` (${waiting.length})` : ''}</button><button data-k="mail">Email</button><button data-k="draft">Draft a letter</button><button data-k="review">Review a case</button><button data-k="library">Laws and IRCC pages</button><button data-k="done">Decided</button><button data-k="log">Activity</button></div>
+      <div class="seg ag-tabs" id="agTab"><button data-k="today">Today</button><button data-k="clients">Clients: to-do and flags</button><button data-k="queue">Waiting for approval${waiting.length ? ` (${waiting.length})` : ''}</button><button data-k="mail">Email</button><button data-k="draft">Draft a letter</button><button data-k="review">Review a case</button><button data-k="library">Laws and IRCC pages</button><button data-k="teach">Teach the agent</button><button data-k="done">Decided</button><button data-k="log">Activity</button></div>
       <div id="agBody"></div>`;
     el.querySelectorAll('#agTab button').forEach((b) => { b.classList.toggle('on', b.dataset.k === tab); b.onclick = () => { tab = b.dataset.k; sessionStorage.setItem('gi_agent_tab', tab); draw(); }; });
     el.querySelectorAll('[data-kp]').forEach((b) => (b.onclick = () => { tab = b.dataset.kp; draw(); }));
@@ -67,6 +67,7 @@ export async function render(el) {
     else if (tab === 'queue') queue(body, waiting);
     else if (tab === 'review') await review(body);
     else if (tab === 'mail') await mailTab(body);
+    else if (tab === 'teach') await teachTab(body);
     else if (tab === 'done') decided(body);
     else await activity(body);
   };
@@ -198,6 +199,7 @@ export async function render(el) {
     const card = (c) => {
       const r = R[c.contact_id], busy = r && (r.status === 'queued' || r.status === 'running'), todo = (r?.todo || []).filter((t) => t.state !== 'dismissed'), op = opened.has(c.contact_id);
       return `<div class="card cl-card"><div class="cl-h"><div class="cl-n"><a href="#/contacts/${c.contact_id}">${esc(c.client)}</a><small>${c.active_cases} active case${c.active_cases === 1 ? '' : 's'} · Agreed ${money(c.agreed)} · Paid ${money(c.paid)} · <span class="${+c.owing > 0 ? 'cl-bad' : ''}">Owing ${money(c.owing)}</span> · In trust ${money(c.trust)}</small></div>
+          <button class="btn btn-ghost btn-sm" data-fix="${c.contact_id}" title="Tell the agent what it got wrong about this client">${icon('pen')} Correct it</button>
           <button class="btn btn-sm" data-rv="${c.contact_id}" ${busy || !cfg?.enabled ? 'disabled' : ''}>${icon('sparkle')} ${busy ? (r.status === 'running' ? 'Reading…' : 'Waiting…') : r?.reviewed_at ? 'Review again' : 'Review'}</button></div>
         <div class="cl-g"><div><h4>Flags</h4>${c.flags.length ? `<ul class="cl-f">${c.flags.map((f) => `<li class="${f.level}"><a href="${esc(f.link)}">${esc(f.text)}</a></li>`).join('')}</ul>` : '<p class="dk-muted">Nothing flagged.</p>'}</div>
           <div><h4>To do</h4>${r?.status === 'failed' ? `<p class="ag-warn">${icon('alert')} ${esc(r.error || 'The review failed.')}</p>` : ''}
@@ -214,6 +216,8 @@ export async function render(el) {
       const box = body.querySelector('#clL'); box.innerHTML = show.map(card).join('') || '<div class="card"><p class="dk-muted" style="padding:16px">No client matches.</p></div>';
       box.querySelectorAll('[data-more]').forEach((d) => (d.ontoggle = () => (d.open ? opened.add(d.dataset.more) : opened.delete(d.dataset.more))));
       box.querySelectorAll('[data-rv]').forEach((b) => (b.onclick = () => start(b.dataset.rv)));
+      box.querySelectorAll('[data-fix]').forEach((b) => (b.onclick = () => teachForm({ contact_id: b.dataset.fix, title: 'What did it get wrong?' },   // then it reads this client again with the correction
+        (row) => (cfg?.enabled && cfg?.can_cases && row.contact_id && document.body.contains(body) && tab === 'clients' ? start(row.contact_id) : null)).catch(fail)));
       const act = (b, add, due) => { b.disabled = true; return callFn('agent', { action: 'todo', contact_id: b.dataset.cid, id: b.dataset.add || b.dataset.dis, add, due }).then(() => { toast(add ? 'Added to your tasks' : 'Removed from the list'); return clientsTab(body); }); };
       box.querySelectorAll('[data-dis]').forEach((b) => (b.onclick = () => act(b, false).catch((e) => { fail(e); b.disabled = false; })));
       box.querySelectorAll('[data-add]').forEach((b) => (b.onclick = () => { const t = R[b.dataset.cid].todo.find((x) => x.id === b.dataset.add);
@@ -339,9 +343,47 @@ export async function render(el) {
       await load(); draw();
     } catch (e) { fail(e); await load(); if (props.find((x) => x.id === id)?.status === 'pending' && btn) btn.disabled = false; else draw(); }
   };
-  const reject = (id) => modal({ title: 'Reject this proposal', icon: 'x', sub: 'Optional: say why, so the log shows it.',
-    body: `<div class="field"><label>Reason</label><textarea class="input" id="rjN" rows="3" placeholder="e.g. Already done by phone; wrong date"></textarea></div>`,
-    actions: [{ label: 'Cancel' }, { label: 'Reject', cls: 'btn-danger', onClick: async (m) => { await decide(id, false, null, m.querySelector('#rjN').value); } }] });
+  const reject = (id) => { const p = props.find((x) => x.id === id), who = p?.contacts?.full_name;
+    modal({ title: 'Reject this proposal', icon: 'x', sub: 'Say what was wrong, and choose if the agent should remember it.',
+      body: `<div class="field"><label>What was wrong? <small class="dk-muted">(optional if it is just this once)</small></label><textarea class="input" id="rjN" rows="3" maxlength="1000" placeholder="e.g. Do not suggest a reply to IRCC notices. We only log them."></textarea></div>
+        <div class="field"><label>Should the agent remember this?</label><select class="input" id="rjK"><option value="">No, just this once (e.g. already done)</option>${who ? `<option value="client">Yes, for ${esc(who)} only</option>` : ''}<option value="all">Yes, for everything it does</option></select></div>`,
+      actions: [{ label: 'Cancel' }, { label: 'Reject', cls: 'btn-danger', onClick: async (m) => {
+        const note = m.querySelector('#rjN').value.trim(), keep = m.querySelector('#rjK').value;
+        if (keep && note.length < 3) { toast('Write what the agent should remember'); return false; }
+        if (keep) { const { error } = await db.from('agent_lessons').insert({ body: note, contact_id: keep === 'client' ? p.contact_id : null, proposal_id: id }); if (error) { fail(error); return false; } }
+        await decide(id, false, null, note); if (keep) toast('Rejected. The agent will remember this.'); } }] }); };
+
+  // ---- Teach the agent: general rules, or facts and corrections about one client. Used from the next time it reads.
+  const allPeople = async () => (people = people || (await db.from('contacts').select('id, full_name').order('full_name').limit(5000)).data || []);
+  const teachForm = async ({ id = null, body = '', contact_id = null, title = 'Teach the agent' } = {}, after) => {
+    await allPeople();
+    modal({ title, icon: 'book', sub: 'Write it the way you would tell a new assistant.',
+      body: `<div class="field"><label>What should it know or do differently?</label><textarea class="input" id="tcB" rows="4" maxlength="1000" placeholder="e.g. This client is applying alone. The spouse is not part of the application.">${esc(body)}</textarea></div>
+        <div class="field"><label>This is about</label><select class="input" id="tcC"><option value="">Everything the agent does</option>${people.map((c) => `<option value="${c.id}" ${c.id === contact_id ? 'selected' : ''}>${esc(c.full_name)} only</option>`).join('')}</select></div>`,
+      actions: [{ label: 'Cancel' }, { label: 'Save', cls: 'btn-gold', onClick: async (m) => {
+        const row = { body: m.querySelector('#tcB').value.trim(), contact_id: m.querySelector('#tcC').value || null };
+        if (row.body.length < 3) { toast('Write what the agent should remember'); return false; }
+        const { error } = id ? await db.from('agent_lessons').update(row).eq('id', id) : await db.from('agent_lessons').insert(row);
+        if (error) { fail(error); return false; }
+        toast('Saved. The agent uses it from now on.'); if (after) await after(row); } }] });
+  };
+  const teachTab = async (body) => {
+    const { data, error } = await db.from('agent_lessons').select('*, contacts(full_name)').order('created_at', { ascending: false }); if (error) throw error;
+    const rows = data || [], part = (h, l, none) => `<div class="card td-box" style="margin-bottom:12px"><h3 class="ag-h3">${h}</h3>${l.length ? `<ul class="td-l">${l.map((x) => `<li class="tc-r${x.active ? '' : ' off'}"><div>${x.contacts ? `<a href="#/contacts/${x.contact_id}"><b>${esc(x.contacts.full_name)}</b></a>: ` : ''}${esc(x.body)}
+        <small>${fmtDate(x.created_at)}${x.proposal_id ? ' · from a proposal you rejected' : ''}${x.active ? '' : ' · turned off, not used'}</small></div>
+        <span class="cl-bt"><button class="btn btn-ghost btn-sm" data-ed="${x.id}">Change</button><button class="btn btn-ghost btn-sm" data-tg="${x.id}">${x.active ? 'Turn off' : 'Turn on'}</button><button class="btn btn-ghost btn-sm" data-rm="${x.id}">Delete</button></span></li>`).join('')}</ul>` : `<p class="dk-muted">${none}</p>`}</div>`;
+    body.innerHTML = `<div class="card ag-ctl"><div class="cl-top"><div><b>Teach the agent</b><small>It reads this list every time, before it reviews a client, an email, a payment or writes a letter.</small></div>
+        <button class="btn btn-gold" id="tcN">${icon('plus')} Add something</button></div>
+      <ul class="ag-chk" style="margin-top:12px"><li><b>A rule:</b> "Always ask for the passport and the refusal letter first."</li><li><b>About one client:</b> "The brother pays for this file."</li><li><b>Your style:</b> "Keep email replies under 80 words and sign as Graceful Immigration."</li></ul>
+      <p class="dk-muted" style="margin:10px 0 0">If a date, name or amount is wrong on the client's file, correct it there: flags and amounts come straight from your records. It is used from the next reading; proposals already waiting do not change. Names you write here go to the AI; phone, ID numbers and emails are taken out.</p></div>
+      ${part('For everything it does', rows.filter((x) => !x.contact_id), 'No rules yet.')}${part('About one client', rows.filter((x) => x.contact_id), 'Nothing yet. You can also click "Correct it" on a client in the Clients tab.')}`;
+    const again = () => (document.body.contains(body) && tab === 'teach' ? teachTab(body) : null), of = (b, k) => rows.find((x) => x.id === b.dataset[k]);
+    const run = (q) => q.then(({ error: e }) => { if (e) throw e; return again(); }).catch(fail);
+    body.querySelector('#tcN').onclick = () => teachForm({}, again).catch(fail);
+    body.querySelectorAll('[data-ed]').forEach((b) => (b.onclick = () => { const x = of(b, 'ed'); teachForm({ id: x.id, body: x.body, contact_id: x.contact_id, title: 'Change this' }, again).catch(fail); }));
+    body.querySelectorAll('[data-tg]').forEach((b) => (b.onclick = () => { const x = of(b, 'tg'); run(db.from('agent_lessons').update({ active: !x.active }).eq('id', x.id)); }));
+    body.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = async () => { const x = of(b, 'rm'); if (await confirmBox('Delete this?', 'The agent will no longer know it.', 'Delete', true)) run(db.from('agent_lessons').delete().eq('id', x.id)); }));
+  };
 
   // ---- Review a case
   const review = async (body) => {
@@ -413,7 +455,7 @@ export async function render(el) {
   const activity = async (body) => {
     const { data, error } = await db.from('agent_log').select('*, cases(case_number)').order('at', { ascending: false }).limit(300);
     if (error) throw error;
-    const AC = { read: 'Read', propose: 'Proposed', approve: 'You approved', reject: 'You rejected', fail: 'Could not be done', setting: 'Settings changed', run: 'Run' };
+    const AC = { read: 'Read', propose: 'Proposed', approve: 'You approved', reject: 'You rejected', fail: 'Could not be done', setting: 'Settings changed', teach: 'You taught it', run: 'Run' };
     body.innerHTML = `<div class="card"><table class="table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Case</th><th>Detail</th></tr></thead><tbody>
       ${(data || []).map((r) => `<tr><td>${fmtDateTime(r.at)}</td><td>${r.actor === 'agent' ? 'Agent' : 'You'}</td><td>${AC[r.action] || esc(r.action)}</td>
         <td>${r.cases ? `<a href="#/cases/${r.case_id}">${esc(r.cases.case_number)}</a>` : '—'}</td><td>${esc(r.detail)}</td></tr>`).join('') || '<tr><td colspan="5" class="dk-muted">Nothing yet.</td></tr>'}</tbody></table></div>`;
@@ -465,6 +507,7 @@ const CSS = `<style>
 .ag-act{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 .ag-h3{display:flex;gap:8px;align-items:center;margin:0 0 6px}
 .ag-row{display:flex;gap:8px;margin-top:10px}
+.tc-r{display:flex;gap:12px;align-items:flex-start}.tc-r>div{flex:1;min-width:0}.tc-r small{display:block;color:var(--muted)}.tc-r.off>div{opacity:.55}@media (max-width:640px){.tc-r{flex-direction:column}}
 .ag-over{margin-top:14px;background:#f5f8fc;border-radius:10px;padding:10px 14px}
 .ag-busy{margin-top:12px}
 .ag-mail{background:#f8fafc;border:1px solid #e3e7ee;border-radius:10px;padding:10px 12px;margin:0 0 10px}.ag-mail small{color:var(--muted)}
