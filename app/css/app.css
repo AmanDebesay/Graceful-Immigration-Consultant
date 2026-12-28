@@ -345,6 +345,10 @@ table.t{width:100%;border-collapse:collapse}
 .bellmenu{min-width:340px;max-height:420px;overflow:auto}
 .bm-h{font-weight:700;color:var(--navy);padding:8px 10px}
 .bm-i{align-items:flex-start!important}.bm-i svg{color:var(--gold-d);margin-top:2px}.bm-i small{display:block;color:var(--muted);font-size:12px}
+.bm-top{display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:-6px;background:#fff;z-index:1}
+.bm-r{display:flex;align-items:flex-start}.bm-r .bm-i{flex:1;min-width:0}
+.bellmenu button.bm-clear{width:auto;padding:5px 12px;border:1px solid #C9D6F2;border-radius:8px;background:#F3F7FF;color:#1D4ED8;font-size:13px;font-weight:600;cursor:pointer}.bellmenu button.bm-clear:hover{background:#E3ECFF}
+.bellmenu button.bm-x{flex:none;width:30px;height:30px;padding:0;margin-top:4px;border:0;border-radius:8px;background:none;color:var(--muted);font-size:19px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer}.bellmenu button.bm-x:hover{background:#EEF2FA;color:var(--navy)}
 .bm-i.red svg{color:var(--red)}
 .user-chip{padding:4px 6px 4px 16px;border-left:1px solid #E6DFD1;border-radius:0}
 .user-chip > svg{width:16px;height:16px;color:var(--muted)}

@@ -434,16 +434,36 @@ function setupBell() {
       can('crm.view') ? db.from('key_dates').select('id, doc_type, expires_on, contacts(full_name)').lte('expires_on', in30).order('expires_on').limit(5) : { data: [] },
     ]);
     const item = (href, ico, title, sub, cls = '') => `<a href="${href}" class="bm-i ${cls}">${icon(ico)}<span>${title}<small>${sub}</small></span></a>`;
-    const html = [
-      ...myNotes.slice(0, 8).map((x) => item(x.link || '#/', { goal: 'award', script: 'pen' }[x.kind] || 'bell', `🔔 ${esc(x.title)}`, esc(x.body || '')).replace('<a ', `<a data-note="${x.id}" `)),
+    // Notifications can be cleared; what is under "Still to do" leaves the list when it is done or read.
+    let notes = [...myNotes];
+    const todo = [
       ...unreadComments.filter((x) => !myNotes.some((n) => (n.link || '').includes(x.entity_id))).slice(0, 6).map((x) => item(x.entity === 'goal' ? `#/goals?u=${x.goal_user}&c=${x.entity_id}` : `#/scripts/${x.entity_id}`, 'chat',
         `${x.kind === 'question' ? '❓ ' : '💬 '}${esc(state.staff.find((s) => s.id === x.author_id)?.full_name || 'Team')} · ${esc(x.title || '')}`, esc(x.body), x.kind === 'question' ? 'red' : '')),
       ...(a.data || []).map((x) => item(`#/assessments/${x.id}`, 'clipboard', `New assessment — ${esc(x.contacts?.full_name || 'Unknown')}`, `${x.triage_level === 'RED' ? 'URGENT · ' : ''}${fmtDate(x.created_at)}`, x.triage_level === 'RED' ? 'red' : '')),
       ...(t.data || []).map((x) => item('#/tasks', 'checksq', esc(x.title), `Due ${fmtDate(x.due_date)}`)),
       ...(k.data || []).map((x) => item('#/', 'file', `${esc(x.doc_type)} expiring — ${esc(x.contacts?.full_name || '')}`, fmtDate(x.expires_on))),
     ];
-    d.innerHTML = `<div class="bm-h">Notifications</div>${html.join('') || '<div class="dk-muted" style="padding:12px">Nothing needs your attention right now.</div>'}`;
-    d.onclick = (ev) => { const a = ev.target.closest('a'); if (!a) return; if (a.dataset.note) import('./notifications.js').then((m) => m.markRead([a.dataset.note])); d.remove(); };
+    const paint = () => {
+      const list = notes.slice(0, 8).map((x) => `<div class="bm-r">${item(esc(x.link || '#/'), { goal: 'award', script: 'pen' }[x.kind] || 'bell', `🔔 ${esc(x.title)}`, esc(x.body || '')).replace('<a ', `<a data-note="${x.id}" `)}<button type="button" class="bm-x" data-clear="${x.id}" title="Clear" aria-label="Clear: ${esc(x.title)}">×</button></div>`).join('');
+      d.innerHTML = `<div class="bm-h bm-top"><span>Notifications</span>${notes.length ? '<button type="button" class="bm-clear" data-clear="all">Clear all</button>' : ''}</div>`
+        + (list || `<div class="dk-muted" style="padding:12px">${todo.length ? 'No new notifications.' : 'Nothing needs your attention right now.'}</div>`)
+        + (todo.length ? `<div class="bm-h">Still to do</div>${todo.join('')}` : '');
+    };
+    paint();
+    d.onclick = async (ev) => {
+      const c = ev.target.closest('[data-clear]');
+      if (c) {
+        ev.stopPropagation();   // keep the list open
+        const before = notes, all = c.dataset.clear === 'all';
+        notes = all ? [] : notes.filter((x) => String(x.id) !== c.dataset.clear); paint();
+        try { const m = await import('./notifications.js'); await (all ? m.clearAll(before[0].created_at) : m.clearOne(c.dataset.clear)); }
+        catch { notes = before; paint(); toast('Could not clear. Check your connection and try again.'); }
+        return;
+      }
+      const a = ev.target.closest('a'); if (!a) return;
+      if (a.dataset.note) import('./notifications.js').then((m) => m.markRead([a.dataset.note]));
+      d.remove();
+    };
   };
 }
 

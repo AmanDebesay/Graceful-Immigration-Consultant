@@ -10,6 +10,15 @@ export async function unreadNotes() {
 }
 export const markRead = (ids) => (ids.length ? db.from('user_notifications').update({ read_at: new Date().toISOString() }).in('id', ids).then(() => window.dispatchEvent(new Event('refresh-counts'))) : Promise.resolve());
 
+/** The bell's Clear buttons: mine only. "Clear all" also clears older ones not shown, but nothing newer than the newest one listed. */
+async function clear(filter) {
+  const { error } = await filter(db.from('user_notifications').update({ read_at: new Date().toISOString() }).eq('user_id', state.profile.id).is('read_at', null));
+  if (error) throw error;
+  window.dispatchEvent(new Event('refresh-counts'));
+}
+export const clearOne = (id) => clear((q) => q.eq('id', id));
+export const clearAll = (upTo) => clear((q) => q.lte('created_at', upTo));
+
 /** On sign-in: "Hey Diyna 👋 — check what has been assigned to you". Once per session. */
 export async function welcome() {
   try { if (sessionStorage.getItem('gi_notes_shown')) return; } catch { /* private window */ }
