@@ -8,8 +8,17 @@ type Data = { env: Record<string, any>; signers: Record<string, any>[]; fields: 
 export async function stampPdf(lib: Lib, bytes: Uint8Array, d: Data): Promise<Uint8Array> {
   const { PDFDocument, StandardFonts, rgb } = lib;
   const { env, signers, fields, events, from, when } = d;
-  const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  let pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
   try { pdf.getForm().flatten(); } catch { /* no form */ }
+  // A PDF that was updated after it was made can hold objects with a generation number other than 0 (e.g. files with
+  // "Content Credentials"). pdf-lib then writes an index that is one place off, and Adobe's reader refuses the file:
+  // copy the pages into a clean document first.
+  if (pdf.context.enumerateIndirectObjects().some(([ref]: any) => ref.generationNumber !== 0)) {
+    const clean = await PDFDocument.create();
+    for (const p of await clean.copyPages(pdf, pdf.getPageIndices())) clean.addPage(p);
+    const title = pdf.getTitle(); if (title) clean.setTitle(title);
+    pdf = clean;
+  }
   const helv = await pdf.embedFont(StandardFonts.Helvetica), bold = await pdf.embedFont(StandardFonts.HelveticaBold), ital = await pdf.embedFont(StandardFonts.TimesRomanItalic);
   const navy = rgb(0.04, 0.16, 0.36), ink = rgb(0.1, 0.12, 0.17), grey = rgb(0.4, 0.44, 0.5);
   const pages: PDFPage[] = pdf.getPages();

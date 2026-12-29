@@ -13,7 +13,7 @@ const IRCC = [['na', 'Not an IRCC form'], ['yes', 'IRCC form: e-signature accept
 const STATUS = { draft: ['Draft', 'n'], sent: ['Waiting', 'y'], completed: ['Completed', 'g'], declined: ['Declined', 'r'], voided: ['Void', 'n'], expired: ['Expired', 'r'] };
 const SSTATUS = { waiting: ['Not yet sent', 'n'], sent: ['Emailed', 'y'], viewed: ['Opened', 'y'], signed: ['Signed', 'g'], declined: ['Declined', 'r'] };
 const EV = { sent: 'Sent for signature', emailed: 'Signing link emailed', reminded: 'Reminder emailed', opened: 'Opened the link', code_sent: 'Email code sent', code_verified: 'Email code confirmed',
-  code_wrong: 'Wrong code entered', signed: 'Signed', declined: 'Declined', voided: 'Voided or cancelled', extended: 'Expiry extended', expired: 'Link expired', completed: 'Completed: signed PDF made', copy_sent: 'Signed copy emailed (sent by you)' };
+  code_wrong: 'Wrong code entered', signed: 'Signed', declined: 'Declined', voided: 'Voided or cancelled', extended: 'Expiry extended', expired: 'Link expired', completed: 'Completed: signed PDF made', remade: 'Signed PDF made again (the earlier file is kept)', copy_sent: 'Signed copy emailed (sent by you)' };
 
 const CSS = `<style id="esCss">
 .es{display:flex;flex-direction:column;gap:16px}
@@ -246,6 +246,7 @@ function detail(el, env, signers, fields, events) {
         ${send && env.status === 'completed' && env.contact_id && !env.drive_item_id ? `<button class="btn" id="file">${icon('folder')} Save to client documents</button>` : ''}
         ${send ? `<button class="btn" id="again">${icon('plus')} Copy as new</button><button class="btn" id="tpl">${icon('layers')} Save as template</button>` : ''}
         ${send && env.status === 'completed' ? `<button class="btn" id="voidSigned">${icon('x')} Void</button>` : ''}
+        ${state.profile.role === 'owner' && env.status === 'completed' ? `<button class="btn" id="remake" title="Use this if the signed PDF will not open">${icon('pen')} Make the signed PDF again</button>` : ''}
         ${state.profile.role === 'owner' ? `<button class="btn" id="delEnv" title="Delete this document completely">${icon('trash')} Delete</button>` : ''}
       </div></div>
     ${env.status === 'declined' ? `<div class="es-err"><b>Declined.</b> ${esc(signers.filter((s) => s.status === 'declined').map((s) => `${s.name}: ${s.decline_reason || ''}`).join(' · '))}</div>` : ''}
@@ -273,7 +274,23 @@ function detail(el, env, signers, fields, events) {
   </div>`;
   const open = async (path) => { const { data, error } = await db.storage.from('esign').createSignedUrl(path, 600); if (error) return fail(error); window.open(data.signedUrl, '_blank', 'noopener'); };
   const reload = () => envelope(el, env.id);
-  el.querySelector('#dlSigned')?.addEventListener('click', () => open(env.final_path));
+  // Saved as a file: a page opened on the link stops working after 10 minutes, and some browsers' own PDF viewer is picky.
+  el.querySelector('#dlSigned')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const { data, error } = await db.storage.from('esign').download(env.final_path); if (error) throw error;
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));
+      a.download = `${String(env.title).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 100) || 'Document'} - signed.pdf`;
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast('Signed PDF saved to your Downloads folder');
+    } catch (x) { fail(x); }
+    b.disabled = false;
+  });
+  el.querySelector('#remake')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    if (!(await confirmBox('Make the signed PDF again', 'Use this if the signed PDF will not open. It is built again from the same original and the same signatures. The earlier file is kept, and the audit trail and the certificate show the new fingerprint.', 'Make it again'))) return;
+    b.disabled = true;
+    try { await callFn('esign', { action: 'remake', id: env.id }); toast('Signed PDF made again. You can download it now.'); reload(); } catch (x) { fail(x); b.disabled = false; }
+  });
   // The certificate of completion is the record kept in the dashboard; made again if it is missing (documents signed before it existed).
   el.querySelector('#dlCert')?.addEventListener('click', async (e) => {
     const path = `${env.id}/certificate.pdf`;
@@ -312,7 +329,7 @@ function detail(el, env, signers, fields, events) {
     actions: [{ label: 'Go back' }, { label: 'Delete', cls: 'btn-danger', onClick: async (m) => {
       if (!m.querySelector('#dsure').checked) throw new Error('Tick the box to confirm.');
       const { data: paths, error } = await db.rpc('esign_delete', { p_id: env.id, p_reason: m.querySelector('#dr').value }); if (error) throw error;
-      if (paths?.length) await db.storage.from('esign').remove(paths).catch(() => {});
+      if (paths?.length) await db.storage.from('esign').remove([...paths, `${env.id}/signed-previous.pdf`]).catch(() => {});
       toast('Document deleted'); location.hash = '#/esign';
     } }] }));
   el.querySelector('#fin')?.addEventListener('click', async (e) => { e.target.disabled = true; try { await callFn('esign', { action: 'finalize', id: env.id }); toast('Signed PDF made'); reload(); } catch (x) { fail(x); e.target.disabled = false; } });

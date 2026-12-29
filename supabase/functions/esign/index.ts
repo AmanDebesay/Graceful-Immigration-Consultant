@@ -127,7 +127,7 @@ Deno.serve(async (req) => {
   }
 
   // ── Staff actions ──
-  if (["send", "remind", "finalize", "file", "send_copy", "certificate"].includes(action)) {
+  if (["send", "remind", "finalize", "file", "send_copy", "certificate", "remake"].includes(action)) {
     const caller = await callerProfile(req, admin);
     if (!caller || caller.role === "client" || !(await hasPerm(admin, caller.role, "esign.send"))) return json(req, { error: "Not allowed" }, 403);
     const { env, signers, fields } = await load(String(body.id ?? ""));
@@ -162,6 +162,22 @@ Deno.serve(async (req) => {
         if (env.status === "completed" && env.final_path) return json(req, { ok: true });
         if (env.status !== "sent" || signers.some((s) => s.status !== "signed")) throw new Error("Not everyone has signed yet.");
         await finalize(env, signers, fields);
+        return json(req, { ok: true });
+      }
+      if (action === "remake") {
+        // The owner makes the signed PDF again from the saved signatures (e.g. a file that would not open). The file it
+        // replaces is kept as signed-previous.pdf, and both fingerprints go into the audit trail.
+        if (caller.role !== "owner") throw new Error("Only the owner can make the signed PDF again.");
+        if (env.status !== "completed" || !env.final_path) throw new Error("The document is not complete yet.");
+        const { data: old } = await admin.storage.from("esign").download(env.final_path);
+        if (old) { const { error } = await admin.storage.from("esign").upload(`${env.id}/signed-previous.pdf`, old, { contentType: "application/pdf", upsert: true }); if (error) throw error; }
+        const { out, digest } = await buildSigned(env, signers, fields);
+        const { error: ue } = await admin.storage.from("esign").upload(env.final_path, out, { contentType: "application/pdf", upsert: true });
+        if (ue) throw ue;
+        const { error: de } = await admin.from("sign_envelopes").update({ final_sha256: digest, updated_at: new Date().toISOString() }).eq("id", env.id);
+        if (de) throw de;
+        await event(env.id, "remade", null, { previous_sha256: env.final_sha256, sha256: digest }, caller.id, false);
+        await makeCertificate(env, signers, digest);
         return json(req, { ok: true });
       }
       if (action === "certificate") {
@@ -352,12 +368,17 @@ Deno.serve(async (req) => {
   }
 
   // ── The signed PDF: signatures written onto the pages, a footer on every page, and a certificate at the end ──
-  async function finalize(env: Env, signers: Signer[], fields: Field[]) {
+  async function buildSigned(env: Env, signers: Signer[], fields: Field[]) {
     const { data: file, error } = await admin.storage.from("esign").download(env.original_path);
     if (error || !file) throw new Error("The original PDF could not be read.");
     const { data: events } = await admin.from("sign_events").select("kind, signer_id, created_at, ip, detail").eq("envelope_id", env.id).order("created_at");
     const out = await stampPdf({ PDFDocument, StandardFonts, rgb }, new Uint8Array(await file.arrayBuffer()), { env, signers, fields, events: events ?? [], from: await senderName(env), when });
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", out))).map((b) => b.toString(16).padStart(2, "0")).join("");
+    return { out, digest };
+  }
+
+  async function finalize(env: Env, signers: Signer[], fields: Field[]) {
+    const { out, digest } = await buildSigned(env, signers, fields);
     const path = `${env.id}/signed.pdf`;
     const { error: ue } = await admin.storage.from("esign").upload(path, out, { contentType: "application/pdf", upsert: true });
     if (ue) throw ue;
