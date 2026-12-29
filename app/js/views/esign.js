@@ -278,7 +278,10 @@ function detail(el, env, signers, fields, events) {
   el.querySelector('#dlSigned')?.addEventListener('click', async (e) => {
     const b = e.currentTarget; b.disabled = true;
     try {
-      const { data, error } = await db.storage.from('esign').download(env.final_path); if (error) throw error;
+      const { data: u, error } = await db.storage.from('esign').createSignedUrl(env.final_path, 60); if (error) throw error;
+      const res = await fetch(u.signedUrl, { cache: 'no-store' });   // never an earlier copy kept by the browser
+      if (!res.ok) throw new Error('The signed PDF could not be downloaded. Please try again.');
+      const data = await res.blob();
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));
       a.download = `${String(env.title).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 100) || 'Document'} - signed.pdf`;
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast('Signed PDF saved to your Downloads folder');
