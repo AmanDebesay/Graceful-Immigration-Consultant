@@ -18,7 +18,7 @@ export async function render(el) {
     <p class="dk-muted" style="margin:0 0 12px;font-size:13px">${icon('folder')} Files are kept in OneDrive, one folder per client (date + client name). Every time a file is opened it is recorded in the audit log.</p>
     <div id="crumbs"></div><div id="body"><div class="card"><div class="loading">Loading…</div></div></div>`;
 
-  const { data, error } = await db.from('client_documents').select('*, contacts(id, full_name, drive_folder_name), cases(id, case_number)').order('created_at', { ascending: false }).limit(5000);
+  const { data, error } = await db.from('client_documents').select('*, contacts(id, full_name, drive_folder_name), cases(id, case_number), client_folders(name)').order('created_at', { ascending: false }).limit(5000);
   if (error) { el.querySelector('#body').innerHTML = `<div class="alert err">${esc(error.message)}</div>`; return; }
   let docs = data || [];
 
@@ -27,7 +27,7 @@ export async function render(el) {
 
   const table = (rows, withClient) => rows.length ? `<div class="card"><div class="table-wrap"><table class="t"><thead><tr><th>File</th>${withClient ? '<th>Client</th>' : ''}<th>Folder</th><th>Added</th><th></th></tr></thead><tbody>
     ${rows.map((d) => `<tr><td><a href="#" data-open="${d.id}"><b>${esc(d.name)}</b></a><br><small style="color:var(--muted)">${d.doc_type ? `${esc(d.doc_type)} · ` : ''}${size(d.size || 0)}${d.cases ? ` · <a href="#/cases/${d.cases.id}">${esc(d.cases.case_number)}</a>` : ''}</small></td>
-      ${withClient ? `<td>${d.contacts ? `<a href="#/contacts/${d.contacts.id}">${esc(d.contacts.full_name)}</a>` : '—'}</td>` : ''}<td>${esc(DOC_CAT[d.category] || d.category)}</td>
+      ${withClient ? `<td>${d.contacts ? `<a href="#/contacts/${d.contacts.id}">${esc(d.contacts.full_name)}</a>` : '—'}</td>` : ''}<td>${esc(d.client_folders?.name || DOC_CAT[d.category] || d.category)}</td>
       <td>${fmtDateTime(d.created_at)}${d.uploaded_by ? `<br><small style="color:var(--muted)">${esc(staffName(d.uploaded_by))}</small>` : ''}</td>
       <td style="text-align:right;white-space:nowrap"><button class="btn btn-sm" data-open="${d.id}">Open</button>${canUploadDocs() ? ` <button class="btn btn-ghost btn-sm" data-edit="${d.id}" aria-label="Edit" title="Edit or replace">${icon('edit')}</button>` : ''}${canDeleteDocs() ? ` <button class="btn btn-ghost btn-sm" data-del="${d.id}" aria-label="Delete">${icon('trash')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`
     : `<div class="card"><div class="empty">${icon('folder')}<div>${docs.length ? 'Nothing here.' : 'No documents yet. Upload here, from a client’s Documents tab, a case, or a checklist item. Signed agreements are saved automatically.'}</div></div></div>`;
@@ -84,7 +84,7 @@ export async function render(el) {
   };
   // After an upload, reload the list but stay in the same folder
   async function reload() {
-    const { data: fresh } = await db.from('client_documents').select('*, contacts(id, full_name, drive_folder_name), cases(id, case_number)').order('created_at', { ascending: false }).limit(5000);
+    const { data: fresh } = await db.from('client_documents').select('*, contacts(id, full_name, drive_folder_name), cases(id, case_number), client_folders(name)').order('created_at', { ascending: false }).limit(5000);
     docs = fresh || docs; if (client) client = docs.find((d) => d.contact_id === client.id)?.contacts || client; draw();
   }
   el.querySelector('#vw').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { view = b.dataset.v; store.set('gi_docs_view', view); draw(); } };

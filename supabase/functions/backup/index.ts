@@ -4,7 +4,7 @@ import { adminClient, callerProfile, corsHeaders, json } from "../_shared/common
 import { driveConfig, ensureFolder, putFile } from "../_shared/drive.ts";
 
 const TABLES = ["contacts", "companies", "cases", "agreements", "agreement_signers", "agreement_events", "pathway_assessments", "intake_submissions",
-  "appointments", "tasks", "deadlines", "key_dates", "notes", "activities", "calls", "client_documents", "submission_letters", "case_checklists",
+  "appointments", "tasks", "deadlines", "key_dates", "notes", "activities", "calls", "client_documents", "client_folders", "submission_letters", "case_checklists",
   "invoices", "invoice_lines", "payments", "payment_applications", "trust_transactions", "expenses", "bills", "journal_entries", "journal_lines",
   "accounts", "reconciliations", "month_closes", "profiles", "org_settings"];
 

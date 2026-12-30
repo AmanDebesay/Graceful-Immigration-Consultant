@@ -27,7 +27,7 @@ const CSS = `<style>
 .fx-tree .fx-folder{transform:scale(.55);margin:-6px -8px}
 .fx-main{display:flex;flex-direction:column;min-width:0}
 .fx-bar{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #EDE5D3;flex-wrap:wrap}
-.fx-path{flex:1;display:flex;gap:4px;align-items:center;background:#F8F5EF;border:1px solid #EDE5D3;border-radius:8px;padding:5px 10px;font-size:13px;min-width:180px;overflow:hidden;white-space:nowrap}
+.fx-path{flex:1;display:flex;gap:4px;align-items:center;background:#F8F5EF;border:1px solid #EDE5D3;border-radius:8px;padding:5px 10px;font-size:13px;min-width:180px;flex-wrap:wrap}
 .fx-path a{color:#0B2A5C}.fx-path span{color:#98A2B3}.fx-bar input{max-width:170px;padding:6px 10px}
 .fx-area{flex:1;padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px;align-content:start;user-select:none}
 .fx-item{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 6px;border-radius:10px;border:1px solid transparent;cursor:default;text-align:center;font-size:12.5px;line-height:1.25;background:none;font-family:inherit;color:inherit}
@@ -53,56 +53,99 @@ const CSS = `<style>
 .rq-bar{height:5px;border-radius:4px;background:#EEF0F5;overflow:hidden}.rq-bar i{display:block;height:100%;background:var(--c);border-radius:4px}
 </style>`;
 
-/** Explorer for one client's documents. ctx: { contact: {id, full_name, drive_folder_name}, docs, caseId?, onRoot? (link "All clients"), reload } */
-export function explorer(el, ctx) {
-  let folder = null, sel = null, view = (() => { try { return localStorage.getItem('gi_fx_view') || 'icons'; } catch { return 'icons'; } })(), q = '';
-  const docs = () => ctx.docs;
+// After an upload the page draws the explorer again: it opens at the folder the person was in.
+let keep = null;
+
+/** Explorer for one client's documents. ctx: { contact: {id, full_name, drive_folder_name}, docs, caseId?, onRoot? (link "All clients"), reload }
+ * A place is null (the client's folder), a standard folder's key, or the id of a folder staff made (client_folders). */
+export async function explorer(el, ctx) {
+  let at = null, sel = null, went = 0, view = (() => { try { return localStorage.getItem('gi_fx_view') || 'icons'; } catch { return 'icons'; } })(), q = '';
+  const { data: made, error } = await db.from('client_folders').select('id, parent_id, category, name, created_by, created_at').eq('contact_id', ctx.contact.id).order('name').limit(2000);
+  if (error) fail(error);
+  let own = made || [];
+  if (keep?.contact === ctx.contact.id && (NO[keep.at] || own.some((f) => f.id === keep.at))) at = keep.at;
+  keep = null;
+  const reload = () => { keep = { contact: ctx.contact.id, at }; return ctx.reload(); };
+  const docs = () => ctx.docs, row = (id) => own.find((f) => f.id === id);
   const name = ctx.contact?.drive_folder_name || ctx.contact?.full_name || 'Client';
+  const label = (p) => (NO[p] ? `${NO[p]} ${DOC_CAT[p]}` : row(p)?.name || name);
+  const up = (p) => { const f = row(p); return f ? f.parent_id || f.category || null : null; };
+  const kids = (p) => own.filter((f) => (f.parent_id || f.category || null) === p).map((f) => f.id);
+  const filesIn = (p) => docs().filter((d) => (row(d.folder_id) ? d.folder_id === p : d.category === p));
+  const deep = (p) => [...filesIn(p), ...kids(p).flatMap(deep)];
+  const trail = (p) => (p ? [...trail(up(p)), p] : []);
+  const tops = () => [...FOLDERS, ...kids(null)];
+  const count = (p) => { const n = deep(p).length, k = kids(p).length; return n ? `${n} item${n > 1 ? 's' : ''}` : k ? `${k} folder${k > 1 ? 's' : ''}` : 'Empty'; };
   const draw = () => {
-    const inF = folder ? docs().filter((d) => d.category === folder) : [];
-    const shown = (folder ? inF : []).filter((d) => !q || `${d.name} ${d.doc_type || ''}`.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name));
-    const s = docs().find((d) => d.id === sel);
+    const path = trail(at), hit = (t) => !q || t.toLowerCase().includes(q);
+    const subs = at ? kids(at).filter((k) => hit(label(k))) : tops();
+    const shown = (at ? filesIn(at) : []).filter((d) => hit(`${d.name} ${d.doc_type || ''}`)).sort((a, b) => a.name.localeCompare(b.name));
+    const s = docs().find((d) => d.id === sel), mine = row(at);
+    const branch = (k, lvl) => { const n = deep(k).length; return `<button class="sub ${at === k ? 'on' : ''}" style="padding-left:${16 + lvl * 12}px" data-go="${k}">${folderIcon(!n && !kids(k).length)}<span>${esc(label(k))}</span><small>${n || ''}</small></button>${path.includes(k) ? kids(k).map((c) => branch(c, lvl + 1)).join('') : ''}`; };
     el.innerHTML = `${CSS}<div class="fx">
-      <nav class="fx-tree"><button data-go="root" class="${folder ? '' : 'on'}">${folderIcon(false)}<span>${esc(name)}</span></button>
-        ${FOLDERS.map((k) => { const n = docs().filter((d) => d.category === k).length; return `<button class="sub ${folder === k ? 'on' : ''}" data-go="${k}">${folderIcon(!n)}<span>${NO[k]} ${esc(DOC_CAT[k])}</span><small>${n || ''}</small></button>`; }).join('')}</nav>
+      <nav class="fx-tree"><button data-go="root" class="${at ? '' : 'on'}">${folderIcon(false)}<span>${esc(name)}</span></button>${tops().map((k) => branch(k, 0)).join('')}</nav>
       <section class="fx-main"><div class="fx-bar">
-        <div class="fx-path">${icon('folder')}${ctx.onRoot ? '<a href="#" data-go="all">All clients</a><span>›</span>' : ''}<a href="#" data-go="root">${esc(name)}</a>${folder ? `<span>›</span><b>${NO[folder]} ${esc(DOC_CAT[folder])}</b>` : ''}</div>
-        <input class="input" id="fxq" placeholder="Search" value="${esc(q)}" ${folder ? '' : 'hidden'}>
+        <div class="fx-path">${icon('folder')}${ctx.onRoot ? '<a href="#" data-go="all">All clients</a><span>›</span>' : ''}<a href="#" data-go="root">${esc(name)}</a>${path.map((p, i) => `<span>›</span>${i === path.length - 1 ? `<b>${esc(label(p))}</b>` : `<a href="#" data-go="${p}">${esc(label(p))}</a>`}`).join('')}</div>
+        <input class="input" id="fxq" placeholder="Search" value="${esc(q)}" ${at ? '' : 'hidden'}>
         <div class="seg"><button data-v="icons" class="${view === 'icons' ? 'on' : ''}" title="Large icons">▦</button><button data-v="details" class="${view === 'details' ? 'on' : ''}" title="Details">☰</button></div>
-        ${canUploadDocs() ? `<button class="btn btn-sm btn-gold" id="fxup">${icon('plus')} Upload</button>` : ''}</div>
-        <div class="fx-area" id="fxa">${!folder ? (view === 'icons' ? FOLDERS.map((k) => { const n = docs().filter((d) => d.category === k).length;
-            return `<button class="fx-item" data-open-f="${k}">${folderIcon(!n, true)}<span class="nm">${NO[k]} ${esc(DOC_CAT[k])}</span><small>${n ? `${n} item${n > 1 ? 's' : ''}` : 'Empty'}</small></button>`; }).join('')
-          : `<table class="fx-list"><thead><tr><th>Name</th><th>Items</th><th>Last added</th></tr></thead><tbody>${FOLDERS.map((k) => { const f = docs().filter((d) => d.category === k); return `<tr data-open-f="${k}"><td>${folderIcon(!f.length)} ${NO[k]} ${esc(DOC_CAT[k])}</td><td>${f.length}</td><td>${f[0] ? fmtDate(f.map((d) => d.created_at).sort().pop()) : ''}</td></tr>`; }).join('')}</tbody></table>`)
-          : !shown.length ? `<div class="fx-empty">${q ? 'No matches' : 'This folder is empty.'}${canUploadDocs() && !q ? '<br>Drag files here or press Upload.' : ''}</div>`
-          : view === 'icons' ? shown.map((d) => `<button class="fx-item ${d.id === sel ? 'sel' : ''}" data-f="${d.id}" title="${esc(d.name)}">${fileIcon(d)}<span class="nm">${esc(d.name)}</span><small>${size(d.size)}</small></button>`).join('')
-          : `<table class="fx-list"><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Added</th></tr></thead><tbody>${shown.map((d) => `<tr class="${d.id === sel ? 'sel' : ''}" data-f="${d.id}"><td>${fileIcon(d)} ${esc(d.name)}</td><td>${esc(d.doc_type || KIND(d)[0])}</td><td>${size(d.size)}</td><td>${fmtDateTime(d.created_at)}</td></tr>`).join('')}</tbody></table>`}</div></section>
+        ${canUploadDocs() ? `<button class="btn btn-sm" id="fxnew">${icon('plus')} New folder</button><button class="btn btn-sm btn-gold" id="fxup">${icon('upload')} Upload</button>` : ''}</div>
+        <div class="fx-area" id="fxa">${!subs.length && !shown.length ? `<div class="fx-empty">${q ? 'No matches' : 'This folder is empty.'}${canUploadDocs() && !q ? '<br>Drag files here, press Upload, or make a folder inside it.' : ''}</div>`
+          : view === 'icons' ? subs.map((k) => `<button class="fx-item" data-go="${k}" title="${esc(label(k))}">${folderIcon(!deep(k).length && !kids(k).length, true)}<span class="nm">${esc(label(k))}</span><small>${count(k)}</small></button>`).join('')
+            + shown.map((d) => `<button class="fx-item ${d.id === sel ? 'sel' : ''}" data-f="${d.id}" title="${esc(d.name)}">${fileIcon(d)}<span class="nm">${esc(d.name)}</span><small>${size(d.size)}</small></button>`).join('')
+          : `<table class="fx-list"><thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Added</th></tr></thead><tbody>${subs.map((k) => { const f = deep(k); return `<tr data-go="${k}" style="cursor:pointer"><td>${folderIcon(!f.length && !kids(k).length)} ${esc(label(k))}</td><td>Folder</td><td>${count(k)}</td><td>${f.length ? fmtDate(f.map((d) => d.created_at).sort().pop()) : ''}</td></tr>`; }).join('')}
+            ${shown.map((d) => `<tr class="${d.id === sel ? 'sel' : ''}" data-f="${d.id}"><td>${fileIcon(d)} ${esc(d.name)}</td><td>${esc(d.doc_type || KIND(d)[0])}</td><td>${size(d.size)}</td><td>${fmtDateTime(d.created_at)}</td></tr>`).join('')}</tbody></table>`}</div></section>
       <aside class="fx-det">${s ? `<div class="pv">${fileIcon(s, true)}</div><h4>${esc(s.name)}</h4><dl><dt>Type</dt><dd>${esc(s.doc_type || DOC_CAT[s.category])}</dd><dt>Size</dt><dd>${size(s.size)}</dd><dt>Added</dt><dd>${fmtDateTime(s.created_at)}</dd>
           ${s.uploaded_by ? `<dt>By</dt><dd>${esc(staffName(s.uploaded_by))}</dd>` : '<dt>By</dt><dd>Client (portal)</dd>'}${s.cases?.case_number ? `<dt>Case</dt><dd>${esc(s.cases.case_number)}</dd>` : ''}</dl>
-          <div class="acts"><button class="btn btn-sm btn-gold" data-act="open">Open</button>${canUploadDocs() ? '<button class="btn btn-sm" data-act="edit">Rename / replace</button>' : ''}${canDeleteDocs() ? `<button class="btn btn-sm btn-ghost" data-act="del" title="Delete">${icon('trash')}</button>` : ''}</div>`
-        : `<div class="pv">${folderIcon(false, true)}</div><h4>${folder ? `${NO[folder]} ${esc(DOC_CAT[folder])}` : esc(name)}</h4><p class="dk-muted" style="margin:0">${folder ? `${inF.length} item${inF.length === 1 ? '' : 's'}` : `${docs().length} files in ${FOLDERS.filter((k) => docs().some((d) => d.category === k)).length} folders`}. Click a file to see its details; double-click to open it.</p><small class="dk-muted">Stored in OneDrive. Opening a file is recorded in the audit log.</small>`}</aside></div>`;
+          <div class="acts"><button class="btn btn-sm btn-gold" data-act="open">Open</button>${canUploadDocs() ? '<button class="btn btn-sm" data-act="edit">Rename / replace</button><button class="btn btn-sm" data-act="move">Move to…</button>' : ''}${canDeleteDocs() ? `<button class="btn btn-sm btn-ghost" data-act="del" title="Delete">${icon('trash')}</button>` : ''}</div>`
+        : `<div class="pv">${folderIcon(false, true)}</div><h4>${esc(label(at))}</h4><p class="dk-muted" style="margin:0">${at ? count(at) : `${docs().length} files in ${tops().filter((k) => deep(k).length).length} folders`}. Click a file to see its details; double-click to open it.</p>
+          ${mine ? `<div class="acts">${canUploadDocs() ? '<button class="btn btn-sm" data-act="fren">Rename folder</button>' : ''}${canDeleteDocs() && !kids(at).length && !filesIn(at).length ? `<button class="btn btn-sm btn-ghost" data-act="fdel" title="Delete this empty folder">${icon('trash')}</button>` : ''}</div>` : ''}<small class="dk-muted">Stored in OneDrive. Opening a file is recorded in the audit log.</small>`}</aside></div>`;
   };
+  const folderBox = (title, value, btn, save) => modal({ title, icon: 'folder', body: `<div class="field"><label>Folder name</label><input class="input" id="nf" maxlength="80" value="${esc(value)}" placeholder="e.g. Bank statements 2026"></div>${btn === 'Create' ? `<small class="dk-muted">Inside ${esc(label(at))}</small>` : ''}`,
+    onOpen: (m) => { const i = m.querySelector('#nf'); i.focus(); i.select(); i.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); [...m.querySelectorAll('.modal-f .btn')].pop().click(); } }; },
+    actions: [{ label: 'Cancel' }, { label: btn, cls: 'btn-gold', onClick: async (m) => { const n = m.querySelector('#nf').value.trim(); if (!n) throw new Error('Type a folder name.'); await save(n); } }] });
+  const sorted = () => own.sort((a, b) => a.name.localeCompare(b.name));
+  const upload = (files) => uploadDialog({ contactId: ctx.contact.id, caseId: ctx.caseId, folderName: ctx.contact.drive_folder_name, category: NO[at] ? at : NO[trail(at)[0]] ? trail(at)[0] : undefined,
+    folderId: row(at) ? at : null, intoName: row(at) ? trail(at).map(label).join(' › ') : '', files }, reload);
   draw();
   el.onclick = (e) => {
-    const go = e.target.closest('[data-go]'), of = e.target.closest('[data-open-f]'), f = e.target.closest('[data-f]'), v = e.target.closest('[data-v]'), act = e.target.closest('[data-act]');
-    if (go) { e.preventDefault(); if (go.dataset.go === 'all') return ctx.onRoot(); folder = go.dataset.go === 'root' ? null : go.dataset.go; sel = null; q = ''; return draw(); }
-    if (of) { folder = of.dataset.openF; sel = null; return draw(); }
+    const go = e.target.closest('[data-go]'), f = e.target.closest('[data-f]'), v = e.target.closest('[data-v]'), act = e.target.closest('[data-act]');
+    if (e.detail > 1 && Date.now() - went < 700) return;   // the second click of a double-click on a folder
+    if (go) { e.preventDefault(); went = Date.now(); if (go.dataset.go === 'all') return ctx.onRoot(); at = go.dataset.go === 'root' ? null : go.dataset.go; sel = null; q = ''; return draw(); }
     if (f) { sel = f.dataset.f; return draw(); }
     if (v) { view = v.dataset.v; try { localStorage.setItem('gi_fx_view', view); } catch { /* storage off */ } return draw(); }
-    if (e.target.closest('#fxup')) return uploadDialog({ contactId: ctx.contact.id, caseId: ctx.caseId, folderName: ctx.contact.drive_folder_name, category: folder || undefined }, ctx.reload);
+    if (e.target.closest('#fxup')) return upload();
+    if (e.target.closest('#fxnew')) return folderBox('New folder', '', 'Create', async (n) => {
+      const f2 = await callFn('files', { action: 'folder_create', contact_id: ctx.contact.id, name: n, ...(row(at) ? { parent_id: at } : { category: at }) });
+      own.push(f2); sorted(); at = f2.id; sel = null; q = ''; toast('Folder created'); draw();
+    });
+    if (act?.dataset.act === 'fren') { const f2 = row(at); return folderBox('Rename folder', f2.name, 'Save', async (n) => {
+      Object.assign(f2, await callFn('files', { action: 'folder_rename', contact_id: ctx.contact.id, id: f2.id, name: n })); sorted(); toast('Folder renamed'); draw(); }); }
+    if (act?.dataset.act === 'fdel') return (async () => {
+      const f2 = row(at); if (!(await confirmBox('Delete folder', `Delete the empty folder “${f2.name}”? It is removed from OneDrive too.`, 'Delete', true))) return;
+      try { await callFn('files', { action: 'folder_delete', contact_id: ctx.contact.id, id: f2.id }); at = up(f2.id); own = own.filter((x) => x.id !== f2.id); toast('Folder deleted'); draw(); } catch (err) { fail(err); }
+    })();
     if (act) {
       const d = docs().find((x) => x.id === sel); if (!d) return;
       if (act.dataset.act === 'open') return openDoc(d.id);
-      if (act.dataset.act === 'edit') return editDoc(d, (row) => { Object.assign(d, row); draw(); });
+      if (act.dataset.act === 'edit') return editDoc(d, (r) => { Object.assign(d, r); draw(); });
+      if (act.dataset.act === 'move') {
+        const here = row(d.folder_id) ? d.folder_id : d.category, opts = (k, lvl) => `<option value="${k}" ${k === here ? 'selected' : ''}>${'\u00a0'.repeat(lvl * 4)}${esc(label(k))}</option>${kids(k).map((c) => opts(c, lvl + 1)).join('')}`;
+        return modal({ title: 'Move to folder', icon: 'folder', body: `<p class="dk-muted" style="margin-top:0">${esc(d.name)}</p><div class="field"><label>Folder</label><select class="input" id="mv">${tops().map((k) => opts(k, 0)).join('')}</select></div>`,
+          actions: [{ label: 'Cancel' }, { label: 'Move', cls: 'btn-gold', onClick: async (m) => {
+            const to = m.querySelector('#mv').value; if (to === here) return;
+            Object.assign(d, await callFn('files', { action: 'move', id: d.id, ...(NO[to] ? { category: to } : { folder_id: to }) })); sel = null; toast(`Moved to ${label(to)}`); draw();
+          } }] });
+      }
       if (act.dataset.act === 'del') return (async () => {
         if (!(await confirmBox('Delete document', `Move “${d.name}” to the OneDrive recycle bin and remove it from this list?`, 'Delete', true))) return;
         try { await callFn('files', { action: 'delete', id: d.id }); ctx.docs = ctx.docs.filter((x) => x.id !== d.id); sel = null; toast('Document deleted'); draw(); } catch (err) { fail(err); }
       })();
     }
   };
-  el.ondblclick = (e) => { const f = e.target.closest('[data-f]'); if (f) openDoc(f.dataset.f); };
+  el.ondblclick = (e) => { const f = e.target.closest('[data-f]'); if (f && Date.now() - went > 700) openDoc(f.dataset.f); };
   el.oninput = (e) => { if (e.target.id === 'fxq') { q = e.target.value.trim().toLowerCase(); const pos = e.target.selectionStart; draw(); const i = el.querySelector('#fxq'); i.focus(); i.setSelectionRange(pos, pos); } };
-  el.ondragover = (e) => { if (folder && canUploadDocs()) e.preventDefault(); };
-  el.ondrop = (e) => { if (!folder || !canUploadDocs()) return; e.preventDefault(); uploadDialog({ contactId: ctx.contact.id, caseId: ctx.caseId, folderName: ctx.contact.drive_folder_name, category: folder, files: [...e.dataTransfer.files] }, ctx.reload); };
+  el.ondragover = (e) => { if (at && canUploadDocs()) e.preventDefault(); };
+  el.ondrop = (e) => { if (!at || !canUploadDocs()) return; e.preventDefault(); upload([...e.dataTransfer.files]); };
 }
 
 /** Requested documents (from the case checklists) as status cards, with "Remind client". */

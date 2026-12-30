@@ -6,6 +6,8 @@
 //   open            → short-lived download link
 //   update          → change a document's name, type or folder (the file is renamed/moved in OneDrive too)
 //   replace_session / replace_done → upload a new version of a file (OneDrive keeps the old one in version history)
+//   folder_create / folder_rename / folder_delete → folders staff make in a client's documents (only an empty one can be deleted)
+//   move            → put a document in another folder of the same client
 //   delete          → move to the OneDrive recycle bin and remove from the list
 //   save_agreement  → save a signed agreement's signed copy to "01 Agreements"
 //   save_ircc_form  → copy IRCC's current official PDF of a form into the client's "03 Forms & submissions"
@@ -14,7 +16,7 @@
 //                     there under its IRCC-style name (IMM5476_Given_Family.pdf)
 import { adminClient, callerProfile, corsHeaders, hasPerm, json } from "../_shared/common.ts";
 import { graphConfigured } from "../_shared/m365.ts";
-import { cleanName, clientFolder, deleteItem, driveConfig, getItem, replaceSession, rootFolder, saveAgreementToDrive, SUBFOLDER, updateItem, uploadSession, uploadSessionReplace } from "../_shared/drive.ts";
+import { cleanName, clientFolder, deleteItem, driveConfig, ensureFolder, getItem, replaceSession, rootFolder, saveAgreementToDrive, SUBFOLDER, updateItem, uploadSession, uploadSessionReplace } from "../_shared/drive.ts";
 import { fillXfa, readTemplate } from "../_shared/xfa.js";
 import { missingRequired } from "../_shared/xfa-check.js";
 import * as IMM5476 from "../_shared/forms/imm5476.js";
@@ -51,6 +53,7 @@ async function officialPdf(admin: any, code: string) {
 const ext = (n: string) => (/\.[A-Za-z0-9]{1,8}$/.exec(n) || [""])[0];
 const stem = (n: string) => n.slice(0, n.length - ext(n).length);
 
+const MAX_DEPTH = 6;   // folders inside folders
 const MAX = 250 * 1024 * 1024;
 const BLOCKED = /\.(exe|bat|cmd|com|msi|scr|ps1|vbs|js|jar|sh|dll)$/i;
 
@@ -86,8 +89,99 @@ Deno.serve(async (req) => {
     return out;
   }
 
+  // Folders staff made. The row must belong to this client; a folder removed in OneDrive is made again when it is needed.
+  async function folderRow(contactId: string, id: unknown) {
+    const { data } = await admin.from("client_folders").select("*").eq("id", String(id)).maybeSingle();
+    if (!data || data.contact_id !== contactId) throw new Error("That folder was not found. Reload the page.");
+    return data;
+  }
+  async function customFolder(contactId: string, id: unknown, depth = 0): Promise<{ user: string; folderId: string }> {
+    if (depth > MAX_DEPTH) throw new Error("That folder is too deep.");
+    const row = await folderRow(contactId, id), { user } = await driveConfig(admin);
+    if ((await getItem(user, row.drive_item_id))?.folder) return { user, folderId: row.drive_item_id };
+    const up = row.parent_id ? await customFolder(contactId, row.parent_id, depth + 1) : await place(contactId, row.category);
+    const made = await ensureFolder(user, up.folderId, row.name);
+    const { error } = await admin.from("client_folders").update({ drive_item_id: made }).eq("id", row.id);
+    if (error) throw error;
+    return { user, folderId: made };
+  }
+  // A standard folder, or the client's own folder when no category is given
+  async function place(contactId: string, category: string | null) {
+    const f = await clientFolder(admin, contactId, category ?? "documents");
+    return { user: f.user, folderId: category ? f.folderId : f.clientId };
+  }
+  const target = (contactId: string, category: string) => (body.folder_id ? customFolder(contactId, body.folder_id) : place(contactId, category));
+  const folderName = (x: unknown) => {
+    const n = cleanName(String(x ?? "")).replace(/^[. ]+/, "").slice(0, 80).trim();
+    if (!n) throw new Error("Type a folder name.");
+    return n;
+  };
+  // No two folders with the same name in the same place, and no copy of a standard folder
+  async function nameFree(contactId: string, parentId: string | null, category: string | null, name: string, except?: string) {
+    if (!parentId && !category && Object.values(SUBFOLDER).some((s) => s.toLowerCase() === name.toLowerCase())) throw new Error("That is the name of a standard folder. Choose another name.");
+    const { data, error } = await admin.from("client_folders").select("id, name, parent_id, category").eq("contact_id", contactId);
+    if (error) throw error;
+    if ((data ?? []).some((f) => f.id !== except && f.parent_id === parentId && f.category === category && f.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already a folder named “${name}” here.`);
+    return data ?? [];
+  }
+
   try {
     switch (body.action) {
+      case "folder_create": {
+        if (!(await canUpload())) return json(req, { error: "You don't have permission to add folders to client documents." }, 403);
+        const contactId = String(body.contact_id ?? ""), name = folderName(body.name);
+        const parentId = body.parent_id ? String(body.parent_id) : null, category = !parentId && body.category ? String(body.category) : null;
+        if (category && !SUBFOLDER[category]) return json(req, { error: "Folder not found." }, 400);
+        if (parentId) await folderRow(contactId, parentId);
+        const all = await nameFree(contactId, parentId, category, name);
+        let depth = 1; for (let p = parentId; p; p = all.find((f) => f.id === p)?.parent_id ?? null) if (++depth > MAX_DEPTH) return json(req, { error: `Folders can go ${MAX_DEPTH} levels deep.` }, 400);
+        const up = parentId ? await customFolder(contactId, parentId) : await place(contactId, category);
+        const made = await ensureFolder(up.user, up.folderId, name);
+        const { data, error } = await admin.from("client_folders").insert({ contact_id: contactId, parent_id: parentId, category, name, drive_item_id: made, created_by: caller.id }).select().single();
+        if (error) throw error.code === "23505" ? new Error(`There is already a folder named “${name}” here.`) : error;
+        await admin.from("audit_log").insert({ actor_id: caller.id, action: "folder_created", entity: "contact", entity_id: contactId, details: { name } });
+        return json(req, data);
+      }
+      case "folder_rename": {
+        if (!(await canUpload())) return json(req, { error: "You don't have permission to change client folders." }, 403);
+        const contactId = String(body.contact_id ?? ""), row = await folderRow(contactId, body.id), name = folderName(body.name);
+        if (name === row.name) return json(req, row);
+        await nameFree(contactId, row.parent_id, row.category, name, row.id);
+        const f = await customFolder(contactId, row.id);
+        const item = await updateItem(f.user, f.folderId, { name });
+        const { data, error } = await admin.from("client_folders").update({ name: item.name }).eq("id", row.id).select().single();
+        if (error) throw error;
+        await admin.from("audit_log").insert({ actor_id: caller.id, action: "folder_renamed", entity: "contact", entity_id: contactId, details: { name: data.name, old_name: row.name } });
+        return json(req, data);
+      }
+      case "folder_delete": {
+        if (!(await can("documents.delete"))) return json(req, { error: "You don't have permission to delete client folders." }, 403);
+        const contactId = String(body.contact_id ?? ""), row = await folderRow(contactId, body.id);
+        const [d, s] = await Promise.all([admin.from("client_documents").select("id").eq("folder_id", row.id).limit(1), admin.from("client_folders").select("id").eq("parent_id", row.id).limit(1)]);
+        if (d.error || s.error) throw d.error ?? s.error;
+        if (d.data?.length || s.data?.length) return json(req, { error: "This folder isn't empty. Move or delete what is in it first." }, 400);
+        const { user } = await driveConfig(admin), item = await getItem(user, row.drive_item_id);
+        if (item && item.folder?.childCount !== 0) return json(req, { error: "This folder has files in OneDrive that aren't listed here. Look at it in OneDrive first." }, 400);
+        if (item) await deleteItem(user, row.drive_item_id);
+        const { error } = await admin.from("client_folders").delete().eq("id", row.id);
+        if (error) throw error;
+        await admin.from("audit_log").insert({ actor_id: caller.id, action: "folder_deleted", entity: "contact", entity_id: contactId, details: { name: row.name } });
+        return json(req, { ok: true });
+      }
+      case "move": {
+        if (!(await canUpload())) return json(req, { error: "You don't have permission to move client documents." }, 403);
+        const { data: d } = await admin.from("client_documents").select("*").eq("id", body.id).maybeSingle();
+        if (!d) return json(req, { error: "Document not found." }, 404);
+        const category = body.folder_id ? d.category : String(body.category ?? "");
+        if (!SUBFOLDER[category]) return json(req, { error: "Choose a folder." }, 400);
+        const to = await target(d.contact_id, category);
+        const item = await updateItem(to.user, d.drive_item_id, { folderId: to.folderId });
+        const { data, error } = await admin.from("client_documents").update({ category, folder_id: body.folder_id ?? null, name: item.name, web_url: item.webUrl }).eq("id", d.id).select().single();
+        if (error) throw error;
+        const into = body.folder_id ? (await folderRow(d.contact_id, body.folder_id)).name : SUBFOLDER[category];
+        await admin.from("audit_log").insert({ actor_id: caller.id, action: "document_updated", entity: "contact", entity_id: d.contact_id, details: { name: data.name, moved_to: into } });
+        return json(req, data);
+      }
       case "status": {
         const { data } = await admin.from("integration_settings").select("files_drive_user, files_root").eq("id", 1).single();
         return json(req, { configured: graphConfigured() && !!data?.files_drive_user, user: data?.files_drive_user ?? null, root: data?.files_root ?? null });
@@ -106,7 +200,7 @@ Deno.serve(async (req) => {
         if (!(size > 0) || size > MAX) return json(req, { error: "Files must be between 1 byte and 250 MB." }, 400);
         if (!SUBFOLDER[category]) return json(req, { error: "Choose a document type." }, 400);
         await links(contactId);
-        const f = await clientFolder(admin, contactId, category);
+        const f = await target(contactId, category);
         const s = await uploadSession(f.user, f.folderId, name);
         return json(req, { upload_url: s.uploadUrl });
       }
@@ -186,11 +280,12 @@ Deno.serve(async (req) => {
         if (!(await canUpload())) return json(req, { error: "You don't have permission to upload client documents." }, 403);
         const contactId = String(body.contact_id ?? ""), category = String(body.category ?? "documents");
         const l = await links(contactId);
-        const f = await clientFolder(admin, contactId, category);
+        if (!SUBFOLDER[category]) return json(req, { error: "Choose a document type." }, 400);
+        const f = await target(contactId, category);
         const item = await getItem(f.user, String(body.item_id ?? ""));
         if (!item || item.parentReference?.id !== f.folderId) return json(req, { error: "The uploaded file wasn't found in the client's folder." }, 400);
         const { data, error } = await admin.from("client_documents").insert({
-          contact_id: contactId, ...l, category, doc_type: String(body.doc_type ?? "").trim().slice(0, 120) || null, name: item.name, drive_item_id: item.id, web_url: item.webUrl,
+          contact_id: contactId, ...l, category, folder_id: body.folder_id ?? null, doc_type: String(body.doc_type ?? "").trim().slice(0, 120) || null, name: item.name, drive_item_id: item.id, web_url: item.webUrl,
           size: item.size, mime: item.file?.mimeType ?? null, uploaded_by: caller.id,
         }).select().single();
         if (error) throw error;
@@ -217,13 +312,15 @@ Deno.serve(async (req) => {
         if (BLOCKED.test(wanted)) return json(req, { error: "This type of file can't be stored." }, 400);
         const change: { name?: string; folderId?: string } = {};
         if (wanted !== d.name) change.name = wanted;
-        if (category !== d.category) change.folderId = (await clientFolder(admin, d.contact_id, category)).folderId;
+        // In a folder staff made, a document stays there whatever its type
+        const moves = category !== d.category && !d.folder_id;
+        if (moves) change.folderId = (await clientFolder(admin, d.contact_id, category)).folderId;
         let item: any = null;
         if (change.name || change.folderId) item = await updateItem((await driveConfig(admin)).user, d.drive_item_id, change);
         const { data, error } = await admin.from("client_documents").update({ category, doc_type: docType, ...(item ? { name: item.name, web_url: item.webUrl } : {}) }).eq("id", d.id).select().single();
         if (error) throw error;
         await admin.from("audit_log").insert({ actor_id: caller.id, action: "document_updated", entity: "contact", entity_id: d.contact_id,
-          details: { name: data.name, ...(d.name !== data.name ? { old_name: d.name } : {}), ...(d.doc_type !== docType ? { old_type: d.doc_type, type: docType } : {}), ...(d.category !== category ? { moved_to: SUBFOLDER[category] } : {}) } });
+          details: { name: data.name, ...(d.name !== data.name ? { old_name: d.name } : {}), ...(d.doc_type !== docType ? { old_type: d.doc_type, type: docType } : {}), ...(moves ? { moved_to: SUBFOLDER[category] } : {}) } });
         return json(req, data);
       }
       case "replace_session": {

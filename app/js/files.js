@@ -52,9 +52,9 @@ export async function putChunks(url, file, onProgress) {
 }
 
 /** Uploads one file into the client's OneDrive folder and adds it to their documents. */
-export async function uploadFile(file, { contactId, category = 'documents', docType = null, caseId = null, checklistItemId = null, agreementId = null }, onProgress) {
+export async function uploadFile(file, { contactId, category = 'documents', docType = null, caseId = null, checklistItemId = null, agreementId = null, folderId = null }, onProgress) {
   if (!file.size) throw new Error(`“${file.name}” is empty.`);
-  const ctx = { contact_id: contactId, category, case_id: caseId, checklist_item_id: checklistItemId, agreement_id: agreementId };
+  const ctx = { contact_id: contactId, category, case_id: caseId, checklist_item_id: checklistItemId, agreement_id: agreementId, folder_id: folderId };
   const { upload_url } = await callFn('files', { action: 'upload_session', ...ctx, file_name: file.name, size: file.size });
   const item = await putChunks(upload_url, file, onProgress);
   return callFn('files', { action: 'register', ...ctx, doc_type: docType, item_id: item.id });
@@ -115,7 +115,7 @@ export function editDoc(d, done) {
 export function uploadDialog(ctx, done) {
   modal({
     title: 'Upload documents',
-    body: `<p style="margin-bottom:10px;font-size:13px;color:var(--muted)">Files go to the client's OneDrive folder${ctx.folderName ? ` <b>${esc(ctx.folderName)}</b>` : ' (created automatically, named by date and client name)'}.</p>
+    body: `<p style="margin-bottom:10px;font-size:13px;color:var(--muted)">Files go to the client's OneDrive folder${ctx.folderName ? ` <b>${esc(ctx.folderName)}</b>` : ' (created automatically, named by date and client name)'}${ctx.intoName ? `, in <b>${esc(ctx.intoName)}</b>` : ''}.</p>
       ${typeField(ctx.category || '')}
       <div class="field"><label>Files (up to 250 MB each)</label>${ctx.files?.length ? `<p style="margin:0 0 6px"><b>${ctx.files.length} dropped file${ctx.files.length > 1 ? 's' : ''}:</b> ${ctx.files.map((f) => esc(f.name)).join(', ')}</p>` : ''}<input class="input" type="file" id="fs" multiple></div><div id="prog" style="font-size:13px"></div>`,
     onOpen: wireType,
@@ -126,7 +126,7 @@ export function uploadDialog(ctx, done) {
       const prog = m.querySelector('#prog'), out = [];
       for (const [i, f] of files.entries()) {
         prog.textContent = `Uploading ${i + 1} of ${files.length}: ${f.name}…`;
-        out.push(await uploadFile(f, { contactId: ctx.contactId, caseId: ctx.caseId, checklistItemId: ctx.checklistItemId, agreementId: ctx.agreementId, category, docType }, (p) => { prog.textContent = `Uploading ${i + 1} of ${files.length}: ${f.name} — ${Math.round(p * 100)}%`; }));
+        out.push(await uploadFile(f, { contactId: ctx.contactId, caseId: ctx.caseId, checklistItemId: ctx.checklistItemId, agreementId: ctx.agreementId, folderId: ctx.folderId, category, docType }, (p) => { prog.textContent = `Uploading ${i + 1} of ${files.length}: ${f.name} — ${Math.round(p * 100)}%`; }));
       }
       toast(files.length > 1 ? `${files.length} files uploaded` : 'File uploaded'); done?.(out);
     } }],
