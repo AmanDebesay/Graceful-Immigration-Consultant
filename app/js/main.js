@@ -32,6 +32,7 @@ const NAV = [
   { path: '/pd', label: 'My Development', icon: 'trend', show: () => isStaff() },
   { path: '/meetings', label: 'Meetings', icon: 'users', show: () => isStaff(), count: 'meetings_new', red: true },
   { path: '/my-documents', label: 'My Documents', icon: 'folder', show: () => isStaff(), count: 'docs_to_sign', red: true },
+  { path: '/shared-files', label: 'Shared Files', icon: 'folder', show: () => isStaff() },
   { path: '/my-invoices', label: 'My Invoices', icon: 'dollar', show: () => isStaff() && !!state.isContractor },
   { group: 'IRCC' },
   { path: '/ircc', label: 'IRCC Portal', icon: 'globe', show: () => can('crm.view') },
@@ -117,11 +118,12 @@ const SUBTITLE = {
   '/scripts': 'Video scripts for review and approval.', '/resources': 'Laws, regulations and research links.', '/file-prep': 'Prepare files to fit IRCC upload limits.',
   '/team': 'Staff, roles and what each person can see.', '/staff-agreements': 'Agreements with staff and contractors.', '/settings': 'Business details, pricing and preferences.',
   '/ircc-mail': 'Emails from IRCC, filed in each client’s folder by their numbers.', '/compliance': 'CPD hours and the yearly compliance pack for the College.', '/business-files': 'Licences, insurance and other business records.', '/audit': 'Who changed what, and when.', '/activity-log': 'What the team has been working on.',
+  '/shared-files': 'The team’s shared documents, kept in SharePoint.',
   '/account': 'Your profile, photo and sign-in.',
 };
 
 // Pages the marketing role sees (everything else is hidden and redirected to Marketing).
-const MARKETING_PAGES = new Set(['/marketing', '/marketing-files', '/assistant', '/updates', '/guide', '/chat', '/teams', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents', '/scripts', '/pd', '/my-invoices']);
+const MARKETING_PAGES = new Set(['/marketing', '/marketing-files', '/assistant', '/updates', '/guide', '/chat', '/teams', '/worktime', '/tasks', '/email', '/calendar', '/goals', '/meetings', '/activity-log', '/my-documents', '/shared-files', '/scripts', '/pd', '/my-invoices']);
 const marketingAllowed = (p) => MARKETING_PAGES.has(p) || [...MARKETING_PAGES].some((x) => p.startsWith(x + '/'));
 const isMarketingOnly = () => state.profile?.role === 'marketing';
 
@@ -145,6 +147,7 @@ const ROUTES = [
   [/^\/health$/, 'health', 'Practice Health'],
   [/^\/board$/, 'board', 'Case Board'],
   [/^\/marketing-files$/, 'marketing-files', 'Marketing Files'],
+  [/^\/shared-files$/, 'shared-files', 'Shared Files'],
   [/^\/my-documents$/, 'my-documents', 'My Documents'],
   [/^\/pd$/, 'pd', 'My Development'],
   [/^\/my-invoices$/, 'my-invoices', 'My Invoices'],

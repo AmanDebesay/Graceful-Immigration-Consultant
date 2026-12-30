@@ -93,6 +93,24 @@ export const updateItem = (user: string, id: string, change: { name?: string; fo
     method: "PATCH", body: JSON.stringify({ ...(change.name ? { name: change.name } : {}), ...(change.folderId ? { parentReference: { id: change.folderId } } : {}) }),
   });
 export const getItem = (user: string, id: string) => g(`${base(user)}/items/${enc(id)}`, {}, true);
+/** Copies a file (Microsoft does it in the background; this waits for it). root: "/users/…/drive" or "/drives/…". Returns the new item's id. */
+export async function copyFile(root: string, id: string, to: { driveId: string; folderId: string }, name: string): Promise<string> {
+  const res = await fetch(`https://graph.microsoft.com/v1.0${root}/items/${enc(id)}/copy?@microsoft.graph.conflictBehavior=rename`, {
+    method: "POST", headers: { Authorization: `Bearer ${await graphToken()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ parentReference: { driveId: to.driveId, id: to.folderId }, name }),
+  });
+  const at = res.headers.get("Location");
+  if (!res.ok || !at) throw new Error(`Microsoft couldn't copy the file: ${(await res.json().catch(() => null))?.error?.message ?? res.status}`);
+  for (let i = 0; i < 60; i++) {
+    await new Promise((r) => setTimeout(r, i < 6 ? 400 : 1000));
+    const s = await (await fetch(at)).json().catch(() => null);
+    if (s?.status === "completed" && s.resourceId) return s.resourceId;
+    if (s?.status === "failed") throw new Error(`Microsoft couldn't copy the file: ${s.error?.message ?? "unknown reason"}`);
+  }
+  throw new Error("The copy is taking longer than usual. Look in OneDrive in a few minutes before you copy it again.");
+}
+export const userDrive = base;
+export const copyName = (n: string) => { const e = (/\.[A-Za-z0-9]{1,8}$/.exec(n) || [""])[0]; return `${n.slice(0, n.length - e.length)} - Copy${e}`; };
 export const deleteItem = (user: string, id: string) => g(`${base(user)}/items/${enc(id)}`, { method: "DELETE" }, true);
 export const rootFolder = async (admin: SupabaseClient) => {
   const cfg = await driveConfig(admin);

@@ -10,7 +10,9 @@ export const A = {
   portal_invited: ['Invited to client portal', 'monitor', 'blue', 'clients'], portal_document_shared: ['Shared in client portal', 'monitor', 'blue', 'documents'],
   portal_document_unshared: ['Removed from client portal', 'monitor', 'gold', 'documents'], document_opened: ['Document opened', 'file', 'navy', 'documents'],
   document_deleted: ['Document deleted', 'trash', 'red', 'documents'], document_updated: ['Document renamed or moved', 'edit', 'blue', 'documents'],
-  folder_created: ['Folder created', 'folder', 'green', 'documents'], folder_renamed: ['Folder renamed', 'edit', 'blue', 'documents'], folder_moved: ['Folder moved', 'folder', 'blue', 'documents'], folder_deleted: ['Empty folder deleted', 'trash', 'red', 'documents'],
+  folder_created: ['Folder created', 'folder', 'green', 'documents'], folder_renamed: ['Folder renamed', 'edit', 'blue', 'documents'], folder_moved: ['Folder moved', 'folder', 'blue', 'documents'], folder_deleted: ['Folder deleted', 'trash', 'red', 'documents'],
+  document_copied: ['Document copied', 'file', 'blue', 'documents'], shared_connected: ['SharePoint folder connected', 'folder', 'gold', 'documents'], shared_folder: ['Shared folder created', 'folder', 'green', 'documents'], shared_uploaded: ['Shared file uploaded', 'upload', 'green', 'documents'],
+  shared_renamed: ['Shared item renamed', 'edit', 'blue', 'documents'], shared_moved: ['Shared item moved', 'folder', 'blue', 'documents'], shared_copied: ['Shared file copied', 'file', 'blue', 'documents'], shared_deleted: ['Shared item deleted', 'trash', 'red', 'documents'],
   document_replaced: ['New version uploaded', 'upload', 'blue', 'documents'], ircc_form_saved: ['IRCC form saved to file', 'note', 'green', 'documents'],
   receipt_sent: ['Receipt sent', 'mail', 'green', 'money'], posted: ['Invoice posted', 'coins', 'green', 'money'], quote_invoiced: ['Quote turned into invoice', 'coins', 'green', 'money'],
   month_reconciled: ['Month reconciled', 'checksq', 'green', 'money'], pathway_finalized: ['Pathway assessment finalized', 'route', 'green', 'agreements'],
@@ -21,7 +23,7 @@ const CATS = { clients: 'Clients & cases', security: 'Staff access & security', 
 export const ENTITY = { contact: ['Client', 'user', (id) => `#/contacts/${id}`], case: ['Case', 'briefcase', (id) => `#/cases/${id}`], invoice: ['Invoice', 'file', (id) => `#/invoices/${id}`],
   payment: ['Payment', 'coins', null], profile: ['Staff account', 'shield', null], role: ['Role permissions', 'shield', null], assessment: ['Assessment', 'clipboard', (id) => `#/assessments/${id}`],
   pathway_assessment: ['Pathway assessment', 'route', (id) => `#/pathways/${id}`], agreement: ['Agreement', 'pen', (id) => `#/agreements/${id}`], quote: ['Quote', 'coins', null],
-  month_close: ['Month', 'calendar', null], submission_letter: ['Submission letter', 'pen', (id) => `#/letters/${id}`] };
+  shared_files: ['Shared files', 'folder', () => '#/shared-files'], month_close: ['Month', 'calendar', null], submission_letter: ['Submission letter', 'pen', (id) => `#/letters/${id}`] };
 export const human = (s) => String(s || '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KEY = { to: 'To', from: 'From', name: 'Name', source: 'Source', email: 'Email', total: 'Total', number: 'Number', top_route: 'Recommended route', received_from: 'Received from',

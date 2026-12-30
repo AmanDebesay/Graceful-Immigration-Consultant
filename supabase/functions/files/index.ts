@@ -6,8 +6,9 @@
 //   open            → short-lived download link
 //   update          → change a document's name, type or folder (the file is renamed/moved in OneDrive too)
 //   replace_session / replace_done → upload a new version of a file (OneDrive keeps the old one in version history)
-//   folder_create / folder_rename / folder_delete → folders staff make in a client's documents (only an empty one can be deleted)
+//   folder_create / folder_rename / folder_delete → folders staff make in a client's documents (with_contents: the documents in it too)
 //   folder_move     → put a folder staff made in another folder of the same client, with everything in it
+//   copy            → a copy of a document, in a folder of the same client
 //   move            → put a document in another folder of the same client
 //   delete          → move to the OneDrive recycle bin and remove from the list
 //   save_agreement  → save a signed agreement's signed copy to "01 Agreements"
@@ -17,7 +18,7 @@
 //                     there under its IRCC-style name (IMM5476_Given_Family.pdf)
 import { adminClient, callerProfile, corsHeaders, hasPerm, json } from "../_shared/common.ts";
 import { graphConfigured } from "../_shared/m365.ts";
-import { cleanName, clientFolder, deleteItem, driveConfig, ensureFolder, getItem, replaceSession, rootFolder, saveAgreementToDrive, SUBFOLDER, updateItem, uploadSession, uploadSessionReplace } from "../_shared/drive.ts";
+import { cleanName, clientFolder, copyFile, copyName, deleteItem, driveConfig, ensureFolder, getItem, replaceSession, rootFolder, saveAgreementToDrive, SUBFOLDER, updateItem, uploadSession, uploadSessionReplace, userDrive } from "../_shared/drive.ts";
 import { fillXfa, readTemplate } from "../_shared/xfa.js";
 import { missingRequired } from "../_shared/xfa-check.js";
 import * as IMM5476 from "../_shared/forms/imm5476.js";
@@ -181,16 +182,39 @@ Deno.serve(async (req) => {
       case "folder_delete": {
         if (!(await can("documents.delete"))) return json(req, { error: "You don't have permission to delete client folders." }, 403);
         const contactId = String(body.contact_id ?? ""), row = await folderRow(contactId, body.id);
-        const [d, s] = await Promise.all([admin.from("client_documents").select("id").eq("folder_id", row.id).limit(1), admin.from("client_folders").select("id").eq("parent_id", row.id).limit(1)]);
-        if (d.error || s.error) throw d.error ?? s.error;
-        if (d.data?.length || s.data?.length) return json(req, { error: "This folder isn't empty. Move or delete what is in it first." }, 400);
-        const { user } = await driveConfig(admin), item = await getItem(user, row.drive_item_id);
-        if (item && item.folder?.childCount !== 0) return json(req, { error: "This folder has files in OneDrive that aren't listed here. Look at it in OneDrive first." }, 400);
+        const all = await admin.from("client_folders").select("id, name, parent_id, drive_item_id").eq("contact_id", contactId);
+        if (all.error) throw all.error;
+        const tree = [row]; for (let i = 0; i < tree.length; i++) tree.push(...(all.data ?? []).filter((f) => f.parent_id === tree[i].id));
+        const { data: docs, error: de } = await admin.from("client_documents").select("id, name, folder_id").in("folder_id", tree.map((f) => f.id)).limit(1000);
+        if (de) throw de;
+        if ((docs!.length || tree.length > 1) && body.with_contents !== true) return json(req, { error: "This folder isn't empty. Move or delete what is in it first." }, 400);
+        if (docs!.length >= 1000) return json(req, { error: "There are too many files in this folder. Delete them in parts." }, 400);
+        // Nothing the dashboard doesn't know about may go with it
+        const { user } = await driveConfig(admin), items = await Promise.all(tree.map((f) => getItem(user, f.drive_item_id))), item = items[0];
+        const stray = tree.find((f, i) => items[i] && items[i].folder?.childCount > docs!.filter((d) => d.folder_id === f.id).length + tree.filter((c) => c.parent_id === f.id).length);
+        if (stray) return json(req, { error: `“${stray.name}” has files in OneDrive that aren't listed here. Look at it in OneDrive first.` }, 400);
         if (item) await deleteItem(user, row.drive_item_id);
-        const { error } = await admin.from("client_folders").delete().eq("id", row.id);
+        if (docs!.length) { const { error } = await admin.from("client_documents").delete().in("id", docs!.map((d) => d.id)); if (error) throw error; }
+        const { error } = await admin.from("client_folders").delete().in("id", tree.map((f) => f.id));
         if (error) throw error;
-        await admin.from("audit_log").insert({ actor_id: caller.id, action: "folder_deleted", entity: "contact", entity_id: contactId, details: { name: row.name } });
-        return json(req, { ok: true });
+        await admin.from("audit_log").insert({ actor_id: caller.id, action: "folder_deleted", entity: "contact", entity_id: contactId, details: { name: row.name, ...(docs!.length ? { documents: docs!.map((d) => d.name).slice(0, 200) } : {}) } });
+        return json(req, { ok: true, documents: docs!.map((d) => d.id) });
+      }
+      case "copy": {
+        if (!(await canUpload()) || !(await can("documents.view"))) return json(req, { error: "You don't have permission to copy client documents." }, 403);
+        const { data: d } = await admin.from("client_documents").select("*").eq("id", body.id).maybeSingle();
+        if (!d) return json(req, { error: "Document not found." }, 404);
+        const category = body.folder_id ? d.category : String(body.category ?? "");
+        if (!SUBFOLDER[category]) return json(req, { error: "Choose a folder." }, 400);
+        const to = await target(d.contact_id, category), src = await getItem(to.user, d.drive_item_id);
+        if (!src) return json(req, { error: "This file is no longer in OneDrive." }, 404);
+        const newId = await copyFile(userDrive(to.user), src.id, { driveId: src.parentReference.driveId, folderId: to.folderId }, src.parentReference.id === to.folderId ? copyName(src.name) : src.name);
+        const item = await getItem(to.user, newId); if (!item) throw new Error("The copy wasn't found in OneDrive.");
+        const { data, error } = await admin.from("client_documents").insert({ contact_id: d.contact_id, case_id: d.case_id, category, folder_id: body.folder_id ?? null, doc_type: d.doc_type,
+          name: item.name, drive_item_id: item.id, web_url: item.webUrl, size: item.size, mime: item.file?.mimeType ?? d.mime, uploaded_by: caller.id }).select().single();
+        if (error) throw error;
+        await admin.from("audit_log").insert({ actor_id: caller.id, action: "document_copied", entity: "contact", entity_id: d.contact_id, details: { name: data.name, from: d.name } });
+        return json(req, data);
       }
       case "move": {
         if (!(await canUpload())) return json(req, { error: "You don't have permission to move client documents." }, 403);

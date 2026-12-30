@@ -57,7 +57,8 @@ export async function render(el) {
       // Inside a client's folder: the File Explorer view (sub-folders on the left, files as icons, details on the right)
       body.innerHTML = '<div id="fxh"></div>';
       import('../doc-explorer.js').then((X) => X.explorer(body.querySelector('#fxh'), { contact: client, docs: docs.filter((d) => d.contact_id === client.id),
-        onRoot: () => { client = null; sub = null; draw(); }, reload })).catch(fail);
+        onRoot: () => { client = null; sub = null; draw(); }, reload,
+        changed: ({ add, remove }) => { if (add) docs = [add, ...docs]; if (remove) docs = docs.filter((d) => !remove.includes(d.id)); } })).catch(fail);
       return;
     } else {
       const own = docs.filter((d) => d.contact_id === client.id);
