@@ -5,7 +5,21 @@ export const SUPABASE_URL = 'https://bmzhcprthrocbqluxpwa.supabase.co';
 export const SUPABASE_KEY = 'sb_publishable_ZcaXkELPK820lTD41ffw2Q_iMTta3uT';
 export const FN_URL = `${SUPABASE_URL}/functions/v1`;
 
+// Reading again after a dropped connection: two more tries, then a plain message. Only reads (GET, HEAD) are repeated,
+// so nothing is ever saved twice.
+async function steadyFetch(input, init = {}) {
+  const read = /^(GET|HEAD)$/i.test(init.method || input?.method || 'GET');
+  for (let i = 0; ; i++) {
+    try { return await fetch(input, init); } catch (e) {
+      if (!read || e?.name === 'AbortError' || init.signal?.aborted) throw e;
+      if (i === 2) { const x = new Error('The internet connection dropped. Check your Wi-Fi, then reload the page.'); x.name = 'No connection'; throw x; }
+      await new Promise((r) => setTimeout(r, i ? 2500 : 800));
+    }
+  }
+}
+
 export const db = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  global: { fetch: steadyFetch },
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'implicit' },
 });
 
