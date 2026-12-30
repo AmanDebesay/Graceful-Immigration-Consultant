@@ -113,20 +113,34 @@ export function editDoc(d, done) {
 
 /** Upload dialog: several files at once, with a type (sub-folder) and progress. */
 export function uploadDialog(ctx, done) {
+  // ctx.dirs (file → folder path) and ctx.dirFor(path) → folder id: files from a folder dropped from the computer
+  const sent = new WeakSet();   // already uploaded, when the person presses Upload again after a problem
   modal({
     title: 'Upload documents',
     body: `<p style="margin-bottom:10px;font-size:13px;color:var(--muted)">Files go to the client's OneDrive folder${ctx.folderName ? ` <b>${esc(ctx.folderName)}</b>` : ' (created automatically, named by date and client name)'}${ctx.intoName ? `, in <b>${esc(ctx.intoName)}</b>` : ''}.</p>
-      ${typeField(ctx.category || '')}
-      <div class="field"><label>Files (up to 250 MB each)</label>${ctx.files?.length ? `<p style="margin:0 0 6px"><b>${ctx.files.length} dropped file${ctx.files.length > 1 ? 's' : ''}:</b> ${ctx.files.map((f) => esc(f.name)).join(', ')}</p>` : ''}<input class="input" type="file" id="fs" multiple></div><div id="prog" style="font-size:13px"></div>`,
+      ${typeField(ctx.category || '', ctx.docType || '')}
+      <div class="field"><label>Files (up to 250 MB each)</label>${ctx.files?.length ? `<p style="margin:0 0 6px"><b>${ctx.files.length} dropped file${ctx.files.length > 1 ? 's' : ''}:</b> ${ctx.files.slice(0, 12).map((f) => esc(ctx.dirs?.get(f) ? `${ctx.dirs.get(f)}/${f.name}` : f.name)).join(', ')}${ctx.files.length > 12 ? ` and ${ctx.files.length - 12} more` : ''}</p>` : ''}<input class="input" type="file" id="fs" multiple></div><div id="prog" style="font-size:13px"></div>`,
     onOpen: wireType,
     actions: [{ label: 'Cancel' }, { label: 'Upload', cls: 'btn-gold', onClick: async (m) => {
       const files = [...m.querySelector('#fs').files, ...(ctx.files || [])];
       const { category, docType } = readType(m);
       if (!files.length) throw new Error('Choose at least one file.');
       const prog = m.querySelector('#prog'), out = [];
+      const bad = []; let row = 0;
       for (const [i, f] of files.entries()) {
+        if (sent.has(f)) continue;
         prog.textContent = `Uploading ${i + 1} of ${files.length}: ${f.name}…`;
-        out.push(await uploadFile(f, { contactId: ctx.contactId, caseId: ctx.caseId, checklistItemId: ctx.checklistItemId, agreementId: ctx.agreementId, folderId: ctx.folderId, category, docType }, (p) => { prog.textContent = `Uploading ${i + 1} of ${files.length}: ${f.name} — ${Math.round(p * 100)}%`; }));
+        try {
+          const dir = ctx.dirs?.get(f), folderId = dir ? await ctx.dirFor(dir) : ctx.folderId;
+          out.push(await uploadFile(f, { contactId: ctx.contactId, caseId: ctx.caseId, checklistItemId: ctx.checklistItemId, agreementId: ctx.agreementId, folderId, category, docType }, (p) => { prog.textContent = `Uploading ${i + 1} of ${files.length}: ${f.name} — ${Math.round(p * 100)}%`; }));
+          sent.add(f); row = 0;
+        } catch (e) { bad.push([f.name, e.message]); if (++row === 3) break; }   // three in a row: stop, something is wrong
+      }
+      if (bad.length) {
+        const left = files.filter((f) => !sent.has(f)).length;
+        prog.innerHTML = `<div class="alert err">${left} of ${files.length} not uploaded. ${bad.slice(0, 5).map(([n, w]) => `<br><b>${esc(n)}</b>: ${esc(w)}`).join('')}<br>Press Upload to try those again.</div>`;
+        if (out.length) done?.(out);
+        return false;
       }
       toast(files.length > 1 ? `${files.length} files uploaded` : 'File uploaded'); done?.(out);
     } }],

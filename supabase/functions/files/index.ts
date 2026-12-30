@@ -7,6 +7,7 @@
 //   update          → change a document's name, type or folder (the file is renamed/moved in OneDrive too)
 //   replace_session / replace_done → upload a new version of a file (OneDrive keeps the old one in version history)
 //   folder_create / folder_rename / folder_delete → folders staff make in a client's documents (only an empty one can be deleted)
+//   folder_move     → put a folder staff made in another folder of the same client, with everything in it
 //   move            → put a document in another folder of the same client
 //   delete          → move to the OneDrive recycle bin and remove from the list
 //   save_agreement  → save a signed agreement's signed copy to "01 Agreements"
@@ -152,6 +153,29 @@ Deno.serve(async (req) => {
         const { data, error } = await admin.from("client_folders").update({ name: item.name }).eq("id", row.id).select().single();
         if (error) throw error;
         await admin.from("audit_log").insert({ actor_id: caller.id, action: "folder_renamed", entity: "contact", entity_id: contactId, details: { name: data.name, old_name: row.name } });
+        return json(req, data);
+      }
+      case "folder_move": {
+        if (!(await canUpload())) return json(req, { error: "You don't have permission to move client folders." }, 403);
+        const contactId = String(body.contact_id ?? ""), row = await folderRow(contactId, body.id);
+        const parentId = body.parent_id ? String(body.parent_id) : null, category = !parentId && body.category ? String(body.category) : null;
+        if (category && !SUBFOLDER[category]) return json(req, { error: "Folder not found." }, 400);
+        if (parentId) await folderRow(contactId, parentId);
+        if (parentId === row.parent_id && category === row.category) return json(req, row);
+        const all = await nameFree(contactId, parentId, category, row.name, row.id);
+        let above = 0;
+        for (let p = parentId; p; p = all.find((f) => f.id === p)?.parent_id ?? null) {
+          if (p === row.id) return json(req, { error: "A folder can't be moved into itself." }, 400);
+          if (++above > MAX_DEPTH) break;
+        }
+        const height = (id: string, n = 0): number => n > MAX_DEPTH ? n : 1 + Math.max(0, ...all.filter((f) => f.parent_id === id).map((f) => height(f.id, n + 1)));
+        if (above + height(row.id) > MAX_DEPTH) return json(req, { error: `Folders can go ${MAX_DEPTH} levels deep.` }, 400);
+        const f = await customFolder(contactId, row.id), to = parentId ? await customFolder(contactId, parentId) : await place(contactId, category);
+        const item = await updateItem(f.user, f.folderId, { folderId: to.folderId });
+        const { data, error } = await admin.from("client_folders").update({ parent_id: parentId, category, name: item.name }).eq("id", row.id).select().single();
+        if (error) throw error;
+        const into = parentId ? all.find((x) => x.id === parentId)?.name : category ? SUBFOLDER[category] : "the client's main folder";
+        await admin.from("audit_log").insert({ actor_id: caller.id, action: "folder_moved", entity: "contact", entity_id: contactId, details: { name: data.name, moved_to: into } });
         return json(req, data);
       }
       case "folder_delete": {

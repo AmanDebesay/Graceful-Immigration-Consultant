@@ -10,7 +10,7 @@ export const A = {
   portal_invited: ['Invited to client portal', 'monitor', 'blue', 'clients'], portal_document_shared: ['Shared in client portal', 'monitor', 'blue', 'documents'],
   portal_document_unshared: ['Removed from client portal', 'monitor', 'gold', 'documents'], document_opened: ['Document opened', 'file', 'navy', 'documents'],
   document_deleted: ['Document deleted', 'trash', 'red', 'documents'], document_updated: ['Document renamed or moved', 'edit', 'blue', 'documents'],
-  folder_created: ['Folder created', 'folder', 'green', 'documents'], folder_renamed: ['Folder renamed', 'edit', 'blue', 'documents'], folder_deleted: ['Empty folder deleted', 'trash', 'red', 'documents'],
+  folder_created: ['Folder created', 'folder', 'green', 'documents'], folder_renamed: ['Folder renamed', 'edit', 'blue', 'documents'], folder_moved: ['Folder moved', 'folder', 'blue', 'documents'], folder_deleted: ['Empty folder deleted', 'trash', 'red', 'documents'],
   document_replaced: ['New version uploaded', 'upload', 'blue', 'documents'], ircc_form_saved: ['IRCC form saved to file', 'note', 'green', 'documents'],
   receipt_sent: ['Receipt sent', 'mail', 'green', 'money'], posted: ['Invoice posted', 'coins', 'green', 'money'], quote_invoiced: ['Quote turned into invoice', 'coins', 'green', 'money'],
   month_reconciled: ['Month reconciled', 'checksq', 'green', 'money'], pathway_finalized: ['Pathway assessment finalized', 'route', 'green', 'agreements'],
