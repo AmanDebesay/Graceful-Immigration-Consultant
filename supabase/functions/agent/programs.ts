@@ -165,10 +165,11 @@ const chatSchema = (base: any) => {
 export async function caseChat(admin: any, cfg: any, userId: string, body: any, askAI: AskAI, f: any, baseSchema: unknown): Promise<{ error?: string; thrown?: unknown; messages?: any[] }> {
   const cs = f.cs, refs: Record<string, Ref> = { ...f.refs }, text = cut(body.text, 6000).trim();
   if (!text) return { error: "Write a message." };
-  const [{ data: chat }, { data: progs }, { data: checks }, { data: drafts }, { data: forms }] = await Promise.all([
+  const [{ data: chat }, { data: progs }, { data: checks }, { data: drafts }, { data: forms }, { data: pas }] = await Promise.all([
     admin.from("agent_chats").select("messages").eq("case_id", cs.id).maybeSingle(), admin.from("ircc_programs").select("*").in("id", ["_shared", cs.program ?? "_shared"]),
     admin.from("case_checks").select("item, value, note, data, updated_at").eq("case_id", cs.id).eq("program", cs.program ?? ""),
-    admin.from("ircc_form_drafts").select("code, status, edition, updated_at").eq("case_id", cs.id), admin.from("ircc_forms").select("code, title, edition")]);
+    admin.from("ircc_form_drafts").select("code, status, edition, updated_at").eq("case_id", cs.id), admin.from("ircc_forms").select("code, title, edition"),
+    admin.from("pathway_assessments").select("number, status, case_id, result, updated_at").eq("contact_id", cs.contact_id).order("updated_at", { ascending: false }).limit(10)]);
   const history = ((chat?.messages ?? []) as any[]).slice(-16), p = ((progs ?? []) as any[]).find((x) => x.id === cs.program && x.id !== "_shared"), sh = ((progs ?? []) as any[]).find((x) => x.id === "_shared")?.content ?? {};
   let t = "";
   if (p) {
@@ -187,6 +188,10 @@ export async function caseChat(admin: any, cfg: any, userId: string, body: any, 
   } else t += "## PROGRAM CHECK\nNo program is chosen on this case yet (Program check tab).\n";
   const ed = new Map(((forms ?? []) as any[]).map((x) => [x.code, x.edition]));
   if (drafts?.length) t += `## IRCC FORMS PREPARED IN THE DASHBOARD\n${(drafts as any[]).filter((x) => x.status !== "dismissed").map((x) => `${x.code}: ${x.status === "approved" ? "filled and saved" : "waiting for review"} ${d10(x.updated_at)}, edition ${x.edition || "?"}${ed.get(x.code) && x.edition && ed.get(x.code) !== x.edition ? ` (IRCC's current edition is ${ed.get(x.code)})` : ""}`).join("\n")}\n`;
+
+  // The client's assessment: linked to this case first, else the newest one that isn't about another case
+  const pa = ((pas ?? []) as any[]).find((x) => x.case_id === cs.id) ?? ((pas ?? []) as any[]).find((x) => !x.case_id);
+  if (pa?.result) t += `## CLIENT ASSESSMENT ${pa.number} (${pa.status}, ${d10(pa.updated_at)})\n${(pa.result.facts ?? []).map((x: any) => `${cut(x[0], 200)} ${cut(x[1], 300)}`).join("\n")}\nOptions ranked by the assessment's fixed rules:\n${(pa.result.ranked ?? []).slice(0, 12).map((x: any) => `${x.name}: ${({ rec: "recommended", poss: "possible", weak: "less likely", block: "blocked" } as any)[x.tier] ?? x.tier}${x.block ? ` (${cut(x.block, 300)})` : ""}`).join("\n")}\n`;
 
   // The documents attached here, and in the last few messages, are read in full
   const content: any[] = [], now = (Array.isArray(body.document_ids) ? body.document_ids : []).map(String).slice(0, 8), before = history.slice(-6).flatMap((m) => (m.files ?? []).map((x: any) => String(x.id)));

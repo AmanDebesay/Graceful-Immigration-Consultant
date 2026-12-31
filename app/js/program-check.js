@@ -3,6 +3,7 @@
 // per case; documents and forms are the case checklist itself (one list, with files, the client's link and the RCIC's final review).
 import { db, state, can, esc, icon, fmtDate, staffName, rpc, toast, fail, modal, today } from './core.js';
 import { APP_TYPES } from './crm.js';
+import { suggest } from './program-match.js';
 
 export const P_STATUS = { open: ['Open', 'ok'], paused: ['Paused', 'hi'], closed: ['Closed', 'hi'], check: ['Check intake', 'wait'], referral: ['By referral', 'wait'], seasonal: ['Seasonal', 'wait'] };
 export const statusChip = (s) => { const [l, c] = P_STATUS[s] || [s, 'na']; return `<span class="cv-chip ${c}">${esc(l)}</span>`; };
@@ -31,6 +32,7 @@ export const PC_CSS = `
 .pc-full{grid-column:1/-1}.pc-note{width:100%;border:0;border-bottom:1px dashed #D0D5DD;background:none;font:inherit;font-size:13px;padding:4px 2px;color:#344054}.pc-note:focus{outline:0;border-bottom:1px solid var(--gold)}
 .pc-how summary{cursor:pointer;font-size:12.5px;font-weight:600;color:#1849A9}.pc-how>div{background:#F9FAFB;border-radius:10px;padding:10px 14px;margin-top:6px;font-size:13px}.pc-how ul{margin:2px 0 8px;padding-left:18px}.pc-how b{font-size:12.5px}.pc-how b.av{color:#B42318}
 .pc-fix{background:#FEF3F2;border:1px solid #FECDCA;color:#7A271A;border-radius:10px;padding:8px 12px;font-size:13px}
+.pc-says{display:flex;gap:7px;align-items:flex-start;font-size:12.5px;color:#194185;background:#EFF8FF;border-radius:8px;padding:6px 10px}.pc-says .svg{width:15px;height:15px;flex:none;margin-top:1px}
 .pc-flag{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid #F2F4F7;font-size:13.5px}.pc-flag:last-child{border:0}.pc-flag .svg{width:18px;height:18px;flex:none;margin-top:1px}.pc-flag.red .svg{color:#D92D20}.pc-flag.amber .svg{color:#DC6803}.pc-flag button{margin-left:auto;flex:none}
 .pc-files{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.pc-files a{display:inline-flex;gap:5px;align-items:center;font-size:12.5px;background:#EFF8FF;color:#175CD3;border-radius:8px;padding:3px 9px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}.pc-files a .svg{width:14px;height:14px}
 .pc-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.pc-sum button{border:1px solid var(--line,#E4E7EC);background:#fff;border-radius:12px;padding:12px;text-align:left;font:inherit;cursor:pointer}.pc-sum button:hover{border-color:var(--gold);background:#FFFBF0}.pc-sum b{display:block;font-size:20px;color:var(--navy)}.pc-sum span{font-size:12.5px;font-weight:600;color:#475467}
@@ -52,19 +54,20 @@ export async function loadCheck(c) {
   const get = async (q) => { const { data, error } = await q; if (error) throw error; return data || []; };
   const { data: row } = await db.from('cases').select('program').eq('id', c.id).single();
   const program = row?.program || null;
-  const [progs, checks, lists, people, drafts, forms] = await Promise.all([
+  const [progs, checks, lists, people, drafts, forms, pa] = await Promise.all([
     get(db.from('ircc_programs').select('*').in('id', ['_shared', program || '_shared'])),
     program ? get(db.from('case_checks').select('*').eq('case_id', c.id).eq('program', program)) : [],
     get(db.from('case_checklists').select('id, name, stage, case_checklist_items(*)').eq('case_id', c.id).order('created_at')),
     get(db.from('contacts').select('id, full_name, passport_expiry:profile->>passport_expiry, status_expiry:profile->>status_expiry').or(`id.eq.${c.contact_id},file_of.eq.${c.contact_id}`)),
     get(db.from('ircc_form_drafts').select('id, code, status, edition, case_id, updated_at').eq('contact_id', c.contact_id).neq('status', 'dismissed').order('updated_at', { ascending: false })),
     get(db.from('ircc_forms').select('code, title, edition, pdf_url, page_url')),
+    import('./program-assess.js').then((m) => m.caseAssessment(c)),
   ]);
   const p = progs.find((x) => x.id === program && x.id !== '_shared') || null, shared = progs.find((x) => x.id === '_shared')?.content || {};
   const sources = p ? (await get(db.from('ircc_sources').select('key, title, url, as_of, checked_at, changed_at, change_note, error, reviewed_at, reviewed_by').in('key', p.sources))).sort((a, b) => p.sources.indexOf(a.key) - p.sources.indexOf(b.key)) : [];
   const items = lists.flatMap((l) => (l.case_checklist_items || []).map((i) => ({ ...i, list: l.id, locked: l.stage === 'approved' }))).sort((a, b) => a.sort - b.sort);
   const files = items.length && can('documents.view') ? await get(db.from('client_documents').select('id, name, checklist_item_id').eq('contact_id', c.contact_id).not('checklist_item_id', 'is', null)) : [];
-  return { c, p, shared, sources, lists, items, files, people, forms, drafts: drafts.filter((d) => !d.case_id || d.case_id === c.id), answers: Object.fromEntries(checks.map((x) => [x.item, x])), sent: SENT.includes(c.status) };
+  return { c, p, pa, shared, sources, lists, items, files, people, forms, drafts: drafts.filter((d) => !d.case_id || d.case_id === c.id), answers: Object.fromEntries(checks.map((x) => [x.item, x])), sent: SENT.includes(c.status) };
 }
 const codesIn = (t) => [...String(t).matchAll(/\((?:[^()]*?)(IMM|CIT) ?[^()]*\)/g)].flatMap((m) => [...m[0].matchAll(/\b(\d{4})\b/g)].map((x) => m[1] + x[1])).filter((x) => !/^...(19|20)\d\d$/.test(x));
 const docOf = (x, i) => (i.program_key && x.p && i.program_key.startsWith(`${x.p.id}:`) ? x.p.content.docs.find((d) => `${x.p.id}:${d.id}` === i.program_key) : null);
@@ -88,6 +91,10 @@ export function checkFlags(x) {
   for (const s of x.sources) if (srcChanged(s)) red(`The IRCC page “${s.title}” changed on ${fmtDate(s.changed_at)}: ${s.change_note || 'compare it with this list.'}`, 'fees');
   const no = p.content.elig.filter((e) => a[e.id]?.value === 'n'), adm = (x.shared.adm || []).filter((e) => a[e.id]?.value === 'y'), uns = [...p.content.elig, ...(x.shared.adm || [])].filter((e) => a[e.id]?.value === 'u');
   no.forEach((e) => red(`Eligibility not met: ${e.t}`, 'elig')); adm.forEach((e) => red(`Admissibility concern: ${e.h}. ${e.fix}`, 'adm'));
+  // the assessment and the answers here disagree
+  const differ = [...p.content.elig, ...(x.shared.adm || [])].filter((e) => { const v = a[e.id]?.value, s = suggest(e, x.pa?.answers); return v && s && !s.soft && s.v !== 'u' && v !== 'u' && s.v !== v; });
+  differ.forEach((e) => amber(`The assessment and the answer here disagree: ${e.h || e.t}`, e.h ? 'adm' : 'elig'));
+  if (!sent && !x.pa && can('pathway.view')) amber('No assessment for this client yet. It shows which programs fit best.', 'assess');
   if (uns.length) amber(`${uns.length} eligibility or admissibility answer${uns.length > 1 ? 's are' : ' is'} “Not sure”.`, a[uns[0].id] && uns[0].h ? 'adm' : 'elig');
   if (!sent) {
     for (const d of x.drafts) { const f = x.forms.find((y) => y.code === d.code); if (f?.edition && d.edition && f.edition !== d.edition) red(`${d.code.replace(/^(IMM|CIT)/, '$1 ')} was prepared on edition ${d.edition}. IRCC now uses ${f.edition}: prepare it again.`, 'forms'); }
@@ -105,9 +112,10 @@ export function checkFlags(x) {
 export function checkPanel(box, x, { reload, section = 'sum', onFlags = () => {} }) {
   const { c, p, shared } = x, edit = can('checklists.work'), rcic = can('cases.approve'), up = can('documents.upload');
   if (!p) {
-    box.innerHTML = `<style>${PC_CSS}</style><div class="card"><div class="card-b" style="text-align:center;padding:38px 20px"><div style="color:var(--navy)">${icon('route')}</div>
-      <h3 style="margin:8px 0 6px;color:var(--navy)">Choose the immigration program</h3><p class="dk-muted" style="max-width:560px;margin:0 auto 16px">You get its eligibility questions, admissibility check, documents, forms, information to collect, money needed and government fees. The lists follow the official IRCC pages.</p>
-      ${edit && can('crm.edit') ? '<button class="btn btn-gold" id="pcPick">Choose the program</button>' : '<p class="dk-muted">The case manager or RCIC chooses it.</p>'}</div></div>`;
+    box.innerHTML = `<style>${PC_CSS}</style><div class="card"><div class="card-b"><div class="pc-top"><div style="min-width:0;flex:1"><h3>Which program is best for this client?</h3>
+      <small class="dk-muted">Do the assessment and see what fits, or choose the program if you already know it. Then you get its questions, documents, forms, money and fees.</small></div>
+      <div class="r">${edit && can('crm.edit') ? '<button class="btn" id="pcPick">I know the program</button>' : '<small class="dk-muted">The case manager or RCIC chooses it.</small>'}</div></div></div></div><div id="pcBody" style="margin-top:18px"></div>`;
+    import('./program-assess.js').then((m) => m.assessSection(box.querySelector('#pcBody'), x, { reload })).catch(fail);
     box.querySelector('#pcPick')?.addEventListener('click', () => pickProgram(c, null, reload).catch(fail));
     return { show() {} };
   }
@@ -115,7 +123,7 @@ export function checkPanel(box, x, { reload, section = 'sum', onFlags = () => {}
   const mainSrc = x.sources[0];
   const docs = () => x.items.filter((i) => i.stage !== 'review' && !isForm(x, i)), forms = () => x.items.filter((i) => i.stage !== 'review' && isForm(x, i)), dn = (l) => [l.filter((i) => i.status !== 'todo').length, l.length];
   const miss = missingDocs(x), missD = miss.filter((d) => !d.f), missF = miss.filter((d) => d.f), money = shared.money?.[p.content.money];
-  const SEC = () => [['sum', 'Overview', null], ['elig', 'Eligibility', n(p.content.elig)], ['adm', 'Admissibility', n(shared.adm || [])], ['docs', 'Documents', x.items.length ? dn(docs()) : [0, missD.length]], ['forms', 'Forms', x.items.length ? dn(forms()) : [0, missF.length]],
+  const SEC = () => [['sum', 'Overview', null], ['assess', 'Assessment', null], ['elig', 'Eligibility', n(p.content.elig)], ['adm', 'Admissibility', n(shared.adm || [])], ['docs', 'Documents', x.items.length ? dn(docs()) : [0, missD.length]], ['forms', 'Forms', x.items.length ? dn(forms()) : [0, missF.length]],
     ['info', 'Information', null], ...(p.content.home ? [['home', 'Ties to home', n(shared.home || [])]] : []), ...(money ? [['money', 'Money', null]] : []), ['fees', 'Fees & IRCC pages', null]];
   let cur = SEC().some(([k]) => k === section) ? section : 'sum';
   box.innerHTML = `<style>${PC_CSS}</style><div class="card"><div class="card-b"><div class="pc-top"><div style="min-width:0;flex:1"><h3>${esc(p.name)} ${statusChip(p.status)}</h3>
@@ -142,7 +150,14 @@ export function checkPanel(box, x, { reload, section = 'sum', onFlags = () => {}
   const by = (id) => (x.answers[id]?.value ? `${esc(staffName(x.answers[id].updated_by))}, ${fmtDate(x.answers[id].updated_at)}` : '');
   const YN = [['y', 'Yes'], ['n', 'No', 'bad'], ['u', 'Not sure', 'mid']], AY = [['n', 'No'], ['y', 'Yes', 'bad'], ['u', 'Not sure', 'mid']], HX = [['h', x.sent ? 'Filed' : 'Have it'], ['x', x.sent ? 'Not filed' : 'Need it', 'bad'], ['a', 'Not needed', 'off']];
   const qrow = (i, opts) => `<div class="pc-r" data-q="${i.id}"><div class="t">${i.h ? `<b>${esc(i.h)}</b><br>` : ''}${esc(i.t)}<div class="by">${by(i.id)}</div></div>${seg(i.id, opts, val(i.id), !edit)}
-    ${i.fix ? `<div class="pc-fix pc-full" ${['y', 'u'].includes(val(i.id)) ? '' : 'hidden'}>${esc(i.fix)}</div>` : ''}${how(i)}<input class="pc-note pc-full" placeholder="Note" value="${esc(x.answers[i.id]?.note || '')}" maxlength="2000" ${edit ? '' : 'disabled'} aria-label="Note"></div>`;
+    ${i.fix ? `<div class="pc-fix pc-full" ${['y', 'u'].includes(val(i.id)) ? '' : 'hidden'}>${esc(i.fix)}</div>` : ''}${says(i)}${how(i)}<input class="pc-note pc-full" placeholder="Note" value="${esc(x.answers[i.id]?.note || '')}" maxlength="2000" ${edit ? '' : 'disabled'} aria-label="Note"></div>`;
+  // what the client's assessment says about a requirement
+  const sugs = (l) => l.map((i) => [i, suggest(i, x.pa?.answers)]).filter(([i, s]) => s && !s.soft && !val(i.id) && (s.v !== 'n' || !i.h));
+  const says = (i) => { const s = suggest(i, x.pa?.answers), v = val(i.id); return s && v !== s.v && !(s.soft && v) ? `<div class="pc-says pc-full">${icon('clipboard')}<span>Assessment${v ? ' says otherwise' : ''}: <b>${{ y: 'Yes', n: 'No', u: 'Not sure' }[s.v]}</b>. ${esc(s.why)}</span></div>` : ''; };
+  const fillBtn = (l) => { const n = sugs(l).length; return edit && n ? `<button class="btn btn-sm btn-gold" id="pcFill">${icon('clipboard')} Fill in ${n} from the assessment</button>` : ''; };
+  const wireFill = (l, k) => body.querySelector('#pcFill')?.addEventListener('click', async (e) => { e.target.disabled = true; const s = sugs(l); let ok = 0;
+    for (const [i, a] of s) if (await save(i.id, { value: a.v, note: x.answers[i.id]?.note || `${x.pa.number}: ${a.why}` })) ok++; else break;
+    if (ok) toast(`${ok} answer${ok > 1 ? 's' : ''} filled in. Check each one.`); show(k); });
   const wireQ = () => body.querySelectorAll('[data-q]').forEach((r) => {
     const id = r.dataset.q;
     r.querySelectorAll('[data-v]').forEach((b) => (b.onclick = async () => {
@@ -190,8 +205,9 @@ export function checkPanel(box, x, { reload, section = 'sum', onFlags = () => {}
         <div class="card" style="margin-top:18px"><div class="card-b"><div class="pc-sum">${SEC().filter(([, , m]) => m).map(([k, l, m]) => `<button data-go="${k}"><b>${m[0]} / ${m[1]}</b><span>${l}</span><div class="cv-bar" style="margin:8px 0 0"><i style="width:${m[1] ? Math.round((m[0] / m[1]) * 100) : 0}%"></i></div></button>`).join('')}</div></div></div>
         ${p.content.notes?.length ? `<div style="margin-top:18px">${card(`${icon('info')} Good to know`, '', `<ul style="margin:6px 0;padding-left:20px;line-height:1.6">${p.content.notes.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`)}</div>` : ''}`;
       body.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => show(fl[+b.dataset.f].go))); body.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => show(b.dataset.go))); },
-    elig: () => { body.innerHTML = card('Who can apply', 'The RCIC decides if the client is eligible', p.content.elig.map((i) => qrow(i, YN)).join('')); wireQ(); },
-    adm: () => { body.innerHTML = card('Admissibility check', '“Yes” means there is a concern to deal with first', (shared.adm || []).map((i) => qrow(i, AY)).join('')); wireQ(); },
+    assess: async () => (await import('./program-assess.js')).assessSection(body, x, { reload, go: show }),
+    elig: () => { body.innerHTML = card('Who can apply', 'The RCIC decides if the client is eligible', p.content.elig.map((i) => qrow(i, YN)).join(''), fillBtn(p.content.elig)); wireQ(); wireFill(p.content.elig, 'elig'); },
+    adm: () => { body.innerHTML = card('Admissibility check', '“Yes” means there is a concern to deal with first', (shared.adm || []).map((i) => qrow(i, AY)).join(''), fillBtn(shared.adm || [])); wireQ(); wireFill(shared.adm || [], 'adm'); },
     home: () => { body.innerHTML = card('Proof they will go home', '', `<p class="dk-muted" style="margin:4px 0">Officers look at the length of stay, means of support, ties to the home country, purpose of the trip, credibility of the documents and past compliance. No single document is enough.</p>${(shared.home || []).map((i) => qrow(i, HX)).join('')}`); wireQ(); },
     docs: () => { const l = x.lists[0]; body.innerHTML = card('Documents', '', listPart(docs(), missD, `document${missD.length === 1 ? '' : 's'}`), l ? `<a class="btn btn-sm" href="#/checklists/${l.id}">${icon('checksq')} Checklist, client requests and RCIC review</a>` : ''); wireD(); },
     forms: () => { body.innerHTML = card('IRCC forms', 'Always IRCC’s current edition', listPart(forms(), missF, `form${missF.length === 1 ? '' : 's'}`)); wireD(); },

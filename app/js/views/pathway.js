@@ -31,6 +31,7 @@ export async function render(el, [id], { setTitle }) {
         <button class="btn btn-sm btn-gold" id="sumUse">Use in client summary</button></div>
       <div id="sumBody" hidden style="margin-top:12px;white-space:pre-wrap;line-height:1.55;font-size:14px;max-height:340px;overflow:auto;border-top:1px solid var(--line,#E4E7EC);padding-top:12px"></div>
       <small class="dk-muted" style="display:block;margin-top:8px">Drafted automatically from the results. Read it and edit it before giving it to the client.</small></div></div>
+    <div class="card" id="fits" style="margin-bottom:12px"></div>
     <iframe id="pm" title="Pathway map" style="width:100%;height:calc(100vh - var(--tabh,0px) - 190px);min-height:620px;border:1px solid var(--line,#E4E7EC);border-radius:12px;background:#fff"></iframe>
     <p style="color:var(--muted);font-size:12px;margin-top:8px">Decision support for the RCIC, not legal advice. Confirm every authority, time limit and policy on the official source before advising or filing.</p>`;
 
@@ -39,12 +40,14 @@ export async function render(el, [id], { setTitle }) {
   let cs = a.result?.client_summary || {}; // what goes on the client's copy (names, message, sections)
   const fileNo = a.cases?.case_number || a.number;
   const firstName = () => cs.first_name || (a.contacts?.full_name || '').trim().split(/\s+/)[0] || '';
-  let draft = a.result?.auto_summary || '', sumT = null;
+  let draft = a.result?.auto_summary || '', sumT = null, drawFits = null;
+  import('../program-assess.js').then((m) => { drawFits = m.assessmentFits(el.querySelector('#fits'), a); refreshSum(); }).catch(fail);
   const TIER = { rec: 'Highly recommended', poss: 'Possible' };
   function refreshSum() {
     if (!tool) return;
     const r = tool.getResult(), top = r.ranked.find((x) => x.tier === 'rec') || r.ranked.find((x) => x.tier === 'poss');
     draft = draftSummary(r, firstName(), tool.getFacts());
+    drawFits?.(tool.getState().answers, r.ranked, r.flags).catch(fail);
     el.querySelector('#sumTop').innerHTML = !r.ranked.length ? 'Answer the questions below and the summary drafts itself.' : top ?`<b>${esc(top.name)}</b> · <span class="badge ${top.tier === 'rec' ? 'b-GREEN' : 'b-gold'}">${TIER[top.tier]}</span>` : 'No open option yet. Keep answering, or check the blocked routes.';
     el.querySelector('#sumBody').textContent = draft;
   }
