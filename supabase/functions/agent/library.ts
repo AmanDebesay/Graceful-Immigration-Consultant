@@ -27,10 +27,10 @@ export const LAW_FOR: Record<string, string[]> = {
   work_permit: ["IRPR 200", "IRPR 201", "IRPR 182", "IRPR 203", "IRPR 205", "IRPR 186"], study_permit: ["IRPR 216", "IRPR 217", "IRPR 220", "IRPA 22", "IRPR 182"], visitor: ["IRPR 179", "IRPR 181", "IRPA 22", "IRPR 182"],
   spousal: ["IRPR 4", "IRPR 117", "IRPR 124", "IRPR 125", "IRPR 130", "IRPR 131", "IRPR 133"], trp: ["IRPA 24", "pdi-trp"], extension: ["IRPR 181", "IRPR 183"], status: [], atip: [], general: ["IRPA 11", "IRPA 16"] };
 
-const plain = (h: string) => h.replace(/<(script|style|nav|HistoricalNote)\b[\s\S]*?<\/\1>/gi, " ").replace(/<\/(p|li|tr|h\d|td|th|div|Text|Label|Definition|Paragraph|Subsection|Subparagraph)>/gi, "$&\n").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ")
+export const plain = (h: string) => h.replace(/<(script|style|nav|HistoricalNote)\b[\s\S]*?<\/\1>/gi, " ").replace(/<\/(p|li|tr|h\d|td|th|div|Text|Label|Definition|Paragraph|Subsection|Subparagraph)>/gi, "$&\n").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ")
   .replace(/&nbsp;|\u00a0/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&rsquo;/g, "'").replace(/&quot;/g, '"').replace(/[ \t\r]+/g, " ").replace(/ ?\n[ \n]*/g, "\n").trim();
-const sha = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))).map((b) => b.toString(16).padStart(2, "0")).join("");
-async function read(url: string) {
+export const sha = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))).map((b) => b.toString(16).padStart(2, "0")).join("");
+export async function read(url: string) {
   const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (public page reader)" }, signal: AbortSignal.timeout(40000) });
   if (!r.ok) throw new Error(`The page answered ${r.status}`);
   return r.text();
@@ -46,7 +46,7 @@ export function lawSection(xml: string, no: string) {
   return "";
 }
 
-const NOTE_SCHEMA = { type: "object", additionalProperties: false, required: ["matters", "note"], properties: {
+export const NOTE_SCHEMA = { type: "object", additionalProperties: false, required: ["matters", "note"], properties: {
   matters: { type: "boolean", description: "false when only layout, dates of update, menus or wording without effect changed" }, note: S("What changed and who it affects, in at most 3 short plain sentences") } };
 
 export async function readLibrary(admin: any, userId: string | null, askAI: AskAI) {

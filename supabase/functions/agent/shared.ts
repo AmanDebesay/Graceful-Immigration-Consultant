@@ -1,5 +1,5 @@
 // Small helpers shared by the agent's parts.
-export type Ref = { source: string; label: string; date: string; link: string };
+export type Ref = { source: string; label: string; date: string; link: string; id?: string };
 export type AskAI = (admin: any, userId: string | null, system: string, content: any, schema: unknown, effort: string) => Promise<{ out?: any; thrown?: unknown; error?: string }>;
 export const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Edmonton" });
 export const cut = (x: unknown, n: number) => String(x ?? "").replace(/\s+\n/g, "\n").slice(0, n);

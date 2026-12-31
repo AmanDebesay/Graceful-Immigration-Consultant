@@ -83,7 +83,7 @@ export async function render(el, [id], { setTitle }) {
         <div class="cv-col">
           <div class="card"><div class="card-h"><h3>${icon('file')} Case information</h3>${edit ? `<button class="btn btn-sm" id="ed">${icon('pen')} Edit</button>` : ''}</div><div class="card-b" style="padding-top:2px">
             <table class="cv-kv"><tbody>
-              ${kv('Case type', `<span class="cv-chip">${esc(c.application_type || '—')}</span>`)}${kv('Principal applicant', esc(principal.full_name || '—'))}
+              ${kv('Program', '<span id="ovProg">…</span>')}${kv('Case type', `<span class="cv-chip">${esc(c.application_type || '—')}</span>`)}${kv('Principal applicant', esc(principal.full_name || '—'))}
               ${kv('UCI', esc(c.uci || 'N/A'))}${kv('IRCC file no.', esc(c.ircc_file_number || 'N/A'))}${kv('Assigned to', esc(staffName(c.assigned_to)))}
               ${kv('Opened', fmtDate(c.opened_on))}${kv('Target / deadline', `<span style="color:${c.deadline && c.deadline < today() ? 'var(--red)' : 'inherit'}">${c.deadline ? fmtDate(c.deadline) : '—'}</span>`)}
               ${c.submitted_on ? kv('Submitted', fmtDate(c.submitted_on)) : ''}
@@ -123,6 +123,7 @@ export async function render(el, [id], { setTitle }) {
       ${edit ? '<div class="card" id="timeBox" style="margin-top:18px"></div>' : ''}
     </div>
 
+    <div data-pane="check" hidden style="margin-top:18px"><div class="empty">Loading…</div></div>
     <div data-pane="people" hidden style="margin-top:18px"><div class="card" id="appInfo" hidden></div>
       ${kit ? '' : `<div class="card"><div class="card-b">${people.map((p) => `<div class="cv-person"><span class="cv-av">${initials(p.full_name)}</span><div style="flex:1"><a href="#/contacts/${p.id}"><b>${esc(p.full_name)}</b></a><br><small class="dk-muted">${esc(p.roleLabel)}</small></div></div>`).join('')}</div></div>`}</div>
     <div data-pane="forms" hidden style="margin-top:18px">
@@ -145,12 +146,36 @@ export async function render(el, [id], { setTitle }) {
       ${events.length ? `<div class="cv-tl">${events.map((e) => `<div class="cv-li"><span style="flex:1">${esc(e.text)}</span><small class="dk-muted" style="white-space:nowrap">${when(e.at)}</small></div>`).join('')}</div>` : '<div class="empty" style="padding:14px">Nothing yet.</div>'}</div></div></div>
   </div>`;
 
+  // ── program check: eligibility, admissibility, documents, forms… and the chat window with what needs attention ──
+  let ck = null, ckView = null, ckSec = 'sum', chat = null;
+  const drawCheck = async (sec) => {
+    const pane = el.querySelector('[data-pane="check"]'); if (sec) ckSec = sec;
+    if (!ck) return;
+    if (ckView) return ckView.show(ckSec);
+    const { checkPanel } = await import('../program-check.js');
+    ckView = checkPanel(pane, ck, { section: ckSec, reload: (s) => loadCk(s).catch(fail), onFlags: (f) => chat?.setFlags(f) });
+  };
+  const loadCk = async (sec) => {
+    const { loadCheck, checkFlags } = await import('../program-check.js');
+    ck = await loadCheck(c); ckView = null; if (!el.isConnected || !el.querySelector('#ovProg')) return;
+    el.querySelector('#ovProg').innerHTML = ck.p ? `<a href="javascript:void 0" data-prog>${esc(ck.p.name)}</a>` : edit ? '<button class="btn btn-sm btn-gold" data-prog>Choose the program</button>' : 'Not chosen';
+    el.querySelector('[data-prog]')?.addEventListener('click', () => show('check'));
+    chat?.setFlags(checkFlags(ck));
+    if (sec) ckSec = sec; if (!el.querySelector('[data-pane="check"]').hidden) await drawCheck();
+  };
+  if (can('crm.view') || can('checklists.work')) import('../agent-chat.js').then(({ mountChat }) => {
+    chat = mountChat(el.querySelector('.cv'), c, { goTo: (sec) => { ckSec = sec; show('check'); el.querySelector('.cv-tabs').scrollIntoView({ behavior: 'smooth', block: 'start' }); },
+      changed: (kind) => (['case_update', 'milestone', 'task'].includes(kind) ? window.dispatchEvent(new Event('crm-changed')) : loadCk().catch(fail)) });
+    return loadCk();
+  }).catch((e) => { fail(e); const h = el.querySelector('[data-pane="check"]'); if (h) h.innerHTML = '<div class="alert err">The program check could not be loaded. Reload the page.</div>'; });
+
   // ── tabs ──
   const panes = new Set();
   const show = (k) => {
     el.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === k));
     el.querySelectorAll('[data-pane]').forEach((p) => (p.hidden = p.dataset.pane !== k));
     try { sessionStorage.setItem(`gi_case_tab_${id}`, k); } catch { /* storage off */ }
+    if (k === 'check') drawCheck();
     if (panes.has(k)) return; panes.add(k);
     if (k === 'people' && can('crm.view')) import('../app-info.js').then(({ appInfoPanel }) => appInfoPanel(el.querySelector('#appInfo'), c)).catch(fail);
     if (k === 'forms' && el.querySelector('#docs')) import('../files.js').then(({ documentsPanel }) => documentsPanel(el.querySelector('#docs'), { contactId: c.contact_id, caseId: id })).catch(fail);

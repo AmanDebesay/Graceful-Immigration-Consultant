@@ -1,7 +1,7 @@
 // Shared look of the case pages (case overview, checklist): header, tabs, cards, chips, menus.
 // Case page: a header with the main actions, tabs, and an overview laid out as cards (progress, case information, people,
 // document checklist, recent activity, quick actions, open tasks, billing, time on the case).
-export const TABS = [['overview', 'Overview'], ['people', 'Clients & Family'], ['forms', 'Forms & Documents'], ['checklists', 'Checklists'], ['comms', 'Communication'],
+export const TABS = [['overview', 'Overview'], ['check', 'Program check'], ['people', 'Clients & Family'], ['forms', 'Forms & Documents'], ['checklists', 'Checklists'], ['comms', 'Communication'],
   ['tasks', 'Tasks'], ['notes', 'Notes'], ['billing', 'Billing'], ['history', 'History']];
 export const CSS = `
 .cv-head{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-bottom:6px}

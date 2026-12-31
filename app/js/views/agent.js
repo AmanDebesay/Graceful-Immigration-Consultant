@@ -9,7 +9,7 @@ import { TYPES, newLetterData } from '../letter-templates.js';
 
 const KIND = { task: ['Task', 'checksq'], deadline: ['Deadline', 'clock'], note: ['File note', 'note'], milestone: ['Timeline stage', 'flag'], case_update: ['Case update', 'briefcase'],
   new_client: ['New client', 'user'], email_reply: ['Email reply', 'mail'], file_email: ['File email', 'folder'], save_document: ['Save document', 'folder'],
-  open_case: ['Open a case', 'briefcase'], trust_payment: ['Pay from trust', 'bank'], record_payment: ['Payment received', 'dollar'], invoice: ['Invoice', 'file'], journal: ['Accounting entry', 'coins'], draft: ['Draft', 'pen'], request_docs: ['Request documents', 'upload'], other: ['Other', 'sparkle'] };
+  open_case: ['Open a case', 'briefcase'], trust_payment: ['Pay from trust', 'bank'], record_payment: ['Payment received', 'dollar'], invoice: ['Invoice', 'file'], journal: ['Accounting entry', 'coins'], draft: ['Draft', 'pen'], request_docs: ['Request documents', 'upload'], check_answer: ['Program check answer', 'checksq'], program_update: ['Program list correction', 'route'], other: ['Other', 'sparkle'] };
 const DL = { ircc_letter: 'IRCC letter response', medical: 'Medical', biometrics: 'Biometrics', passport: 'Passport / ID', imm5744: 'IMM 5744', status_check: 'Status check', court: 'Federal Court', internal: 'Internal', agreement_end: 'Agreement end', other: 'Other' };
 const AFTER = { open: 'Opened', in_progress: 'Preparing', submitted: 'Submitted to IRCC', decision_pending: 'Awaiting decision' };
 const PERMS = [
@@ -312,6 +312,8 @@ export async function render(el) {
       <label class="check" style="margin-top:6px"><input type="checkbox" data-f="move" ${v.move === false ? '' : 'checked'}><span>Also move it in Outlook to <b>Clients / the client's name</b></span></label>`;
     if (p.kind === 'email_reply') { const m = mails[v.mail_id]; return `${f('reply', `Reply sent from ${esc(m?.mailbox || 'your mailbox')} to ${esc(m?.sender || '')}`, `<textarea class="input" data-f="reply" rows="8">${esc(v.reply)}</textarea>`)}
       <small class="dk-muted">Approving sends this reply straight away, in the same Outlook conversation, and saves it in Sent Items${p.contact_id ? ' and the client\'s history' : ''}.</small>`; }
+    if (p.kind === 'check_answer') { const doc = String(v.item || '').startsWith('doc:') || !['y', 'n', 'u'].includes(v.value); return `${kv([['Question', v.label]])}<div class="ag-grid">${f('value', 'Answer', sel('value', doc ? { h: 'Have it', x: 'Need it', a: 'Not needed' } : { y: 'Yes', n: 'No', u: 'Not sure' }, v.value))}</div>${f('note', 'Note', inp('note', v.note))}`; }
+    if (p.kind === 'program_update') return `${kv([['Now', v.old]])}${v.op === 'remove' ? '<b>This item is removed from the list.</b>' : f('text', 'New wording', `<textarea class="input" data-f="text" rows="2" maxlength="500">${esc(v.text)}</textarea>`)}<small class="dk-muted">Changes the program list used by every case. <a href="#/programs/${esc(v.program)}">See the list</a></small>`;
     if (p.kind === 'note') return f('body', 'Note added to the client file', `<textarea class="input" data-f="body" rows="4">${esc(v.body)}</textarea>`);
     if (p.kind === 'milestone') return `<div class="ag-grid">${f('title', 'Stage', inp('title', v.title))}${f('date', 'Date', inp('date', v.date, 'date'))}${f('after', 'Comes after', sel('after', AFTER, v.after))}</div>
       <label class="check"><input type="checkbox" data-f="done" ${v.done !== false ? 'checked' : ''}><span>Already happened</span></label>`;

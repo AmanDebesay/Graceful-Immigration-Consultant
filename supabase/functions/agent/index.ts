@@ -11,6 +11,8 @@
 //     sent to the AI. The AI summarises, flags and proposes: link the email to the client file, deadlines, tasks, a reply.
 //   action "scan_money": payments without a receipt, new clients who paid, charges to invoice, invoices payable from trust (money.ts).
 //   action "draft_letter": a first draft of a submission letter (draft.ts) · "move_mail": one filed email to the client's Outlook folder
+//   action "chat" {case_id, text, document_ids}: the owner's chat on a case · "check_program": compares a program's list with the official pages ·
+//   "sources": reads the official pages behind the program lists, every night by cron (programs.ts).
 //   What the owner taught it (agent_lessons, "Teach the agent" tab) is added to every request except the public-page reading.
 //   action "library": reads the public laws and IRCC pages (library.ts), every night by cron.
 // Money is recorded only through the Hub's own accounting functions with the owner's own sign-in (their two-step session), so
@@ -24,6 +26,7 @@ import { paymentRow, scanMoney } from "./money.ts";
 import { attachmentsOf, markAnswered, moveToClient, saveAttachments } from "./mailbox.ts";
 import { readLibrary } from "./library.ts";
 import { draftLetter } from "./draft.ts";
+import { applyAnswer, applyUpdate, caseChat, checkProgram, nightly, readSources } from "./programs.ts";
 
 const MODEL = Deno.env.get("AI_STAFF_MODEL") ?? "claude-opus-5-5";
 const DL_KINDS = ["ircc_letter", "medical", "biometrics", "passport", "imm5744", "status_check", "court", "internal", "agreement_end", "other"];
@@ -101,7 +104,7 @@ async function caseFile(admin: any, caseId: string, money: boolean) {
     t += `${tag("L", { source: "Checklist", label: cl.name, date: "", link: `#/checklists/${cl.id}` })} Checklist "${cut(cl.name, 120)}" stage ${cl.stage}\n`;
     for (const it of (cl.case_checklist_items ?? []).slice(0, 120)) {
       const files = (docs ?? []).filter((d: any) => d.checklist_item_id === it.id).length;
-      t += `  ${tag("K", { source: "Checklist item", label: it.label, date: d10(it.done_at), link: `#/checklists/${cl.id}` })} ${it.status}${it.required ? "" : " (optional)"}: ${cut(it.label, 160)}${files ? ` · ${files} file(s)` : ""}${it.note ? ` · note: ${cut(it.note, 200)}` : ""}\n`;
+      t += `  ${tag("K", { source: "Checklist item", label: it.label, date: d10(it.done_at), link: `#/checklists/${cl.id}`, id: it.id })} ${it.status}${it.required ? "" : " (optional)"}: ${cut(it.label, 160)}${files ? ` · ${files} file(s)` : ""}${it.note ? ` · note: ${cut(it.note, 200)}` : ""}\n`;
     }
   }
   if (dls?.length) t += "## Deadlines\n" + dls.map((d: any) => `${tag("D", { source: "Deadline", label: d.title, date: d.due_on, link: "#/deadlines" })} ${d.due_on} ${d.done ? "DONE" : "OPEN"} (${d.owner}, ${d.kind}): ${cut(d.title, 200)}${d.note ? ` · ${cut(d.note, 200)}` : ""}`).join("\n") + "\n";
@@ -466,11 +469,16 @@ Deno.serve(async (req) => {
   // The 15-minute email check (cron, with the shared secret): only that action, and only when the owner allowed it
   const secret = Deno.env.get("IRCC_ALERT_SECRET");
   if (secret && req.headers.get("x-alert-secret") === secret) {
-    if (body.action !== "scan_mail" && body.action !== "library") return json(req, { error: "Not allowed" }, 403);
+    if (!["scan_mail", "library", "sources"].includes(body.action)) return json(req, { error: "Not allowed" }, 403);
     if (!cfg?.enabled || !Deno.env.get("ANTHROPIC_API_KEY")) return json(req, { ok: true, skipped: true });
     if (body.action === "library") {
       // @ts-ignore EdgeRuntime is provided by Supabase
       if (cfg.can_web) EdgeRuntime.waitUntil(readLibrary(admin, null, askAI).catch((e) => console.error("library", e)));
+      return json(req, { ok: true, started: !!cfg.can_web });
+    }
+    if (body.action === "sources") {
+      // @ts-ignore EdgeRuntime is provided by Supabase
+      if (cfg.can_web) EdgeRuntime.waitUntil(nightly(admin, askAI).catch((e) => console.error("sources", e)));
       return json(req, { ok: true, started: !!cfg.can_web });
     }
     // Emails, money, then up to two clients still waiting for a review the owner asked for (when the page was closed midway)
@@ -502,7 +510,7 @@ Deno.serve(async (req) => {
     const { data: claimed } = await admin.from("agent_proposals").update({ status: "approved", decided_by: caller.id, decided_at: new Date().toISOString() })
       .eq("id", p.id).eq("status", "pending").select("id").maybeSingle();
     if (!claimed) return json(req, { error: "This proposal was already decided." }, 409);
-    const edited = body.payload && typeof body.payload === "object" ? { ...p.payload, ...body.payload, ...Object.fromEntries(["mail_id", "mail_ids", "key", "etransfer_id", "charge_id", "invoice_id", "data", "type", "files"].map((k) => [k, p.payload?.[k]])) } : p.payload;
+    const edited = body.payload && typeof body.payload === "object" ? { ...p.payload, ...body.payload, ...Object.fromEntries(["mail_id", "mail_ids", "key", "etransfer_id", "charge_id", "invoice_id", "data", "type", "files", "program", "section", "op", "item_id", "item", "old"].map((k) => [k, p.payload?.[k]])) } : p.payload;
     const pl = edited as Record<string, any>;
     // Case, client and money changes run as the owner (their own two-step session), so every permission, audit entry and accounting rule applies
     const mine = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: req.headers.get("authorization")! } }, auth: { persistSession: false, autoRefreshToken: false } });
@@ -652,6 +660,11 @@ Deno.serve(async (req) => {
         const { data, error: e } = await mine.from("submission_letters").insert({ contact_id: contactId, case_id: p.case_id, type: pl.type, title: cut(pl.title, 200).trim() || "Submission letter", data: pl.data }).select("id, number").single();
         if (e) throw e;
         result = { letter_id: data.id, number: data.number };
+      } else if (p.kind === "check_answer") {
+        if (!cs) throw new Error("The case was not found.");
+        result = await applyAnswer(mine, cs.id, pl);
+      } else if (p.kind === "program_update") {
+        result = await applyUpdate(mine, pl);
       } else throw new Error("This kind of action can't be carried out yet.");
     } catch (e) {
       error = String((e as any)?.message ?? e).slice(0, 500);
@@ -762,6 +775,28 @@ Deno.serve(async (req) => {
     // @ts-ignore EdgeRuntime is provided by Supabase
     EdgeRuntime.waitUntil(readLibrary(admin, caller.id, askAI).catch((e) => console.error("library", e)));
     return json(req, { ok: true, started: true });
+  }
+
+  // ---- The official pages behind the program lists: read them all, or compare one program with them (the page watches check_at)
+  if (body.action === "sources" || body.action === "check_program") {
+    if (!cfg.can_web) return json(req, { error: "Looking up public sources is switched off in the agent's permissions." }, 403);
+    if (body.action === "check_program" && !Deno.env.get("ANTHROPIC_API_KEY")) return json(req, { error: "The AI isn't set up yet." }, 503);
+    // @ts-ignore EdgeRuntime is provided by Supabase
+    EdgeRuntime.waitUntil((body.action === "sources" ? readSources(admin, caller.id, askAI) : checkProgram(admin, caller.id, askAI, String(body.program ?? ""))).catch((e: unknown) => console.error(body.action, e)));
+    return json(req, { ok: true, started: true });
+  }
+
+  // ---- The chat on a case
+  if (body.action === "chat") {
+    if (!cfg.can_cases) return json(req, { error: "Reading case files is switched off in the agent's permissions." }, 403);
+    if (!Deno.env.get("ANTHROPIC_API_KEY")) return json(req, { error: "The AI isn't set up yet." }, 503);
+    const f = await caseFile(admin, String(body.case_id ?? ""), false);
+    if (!f) return json(req, { error: "Case not found." }, 404);
+    try {
+      const r = await caseChat(admin, cfg, caller.id, body, askAI, f, SCHEMA);
+      if (r.thrown) return aiFail(req, r.thrown);
+      return r.error ? json(req, { error: r.error }, 400) : json(req, { ok: true, messages: r.messages });
+    } catch (e) { console.error("chat", e); return json(req, { error: String((e as Error).message ?? e).slice(0, 300) }, 500); }
   }
 
   // ---- A first draft of a letter: runs in the background, the page watches for the proposal (run_id)

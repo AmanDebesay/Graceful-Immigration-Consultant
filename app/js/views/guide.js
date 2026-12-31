@@ -74,7 +74,7 @@ const ROLES = {
     intro: 'You turn a complete document file into a complete application, keep cases moving and watch the deadlines.',
     parts: [
       card('Every morning', steps(['<b>Dashboard</b> → <b>Your work queue</b> and <b>Tasks</b>.', '<b>Cases</b>: check <b>Deadlines in 14 days</b>.', '<b>IRCC Portal</b>: check for new IRCC messages or requests on submitted files.'])),
-      card('Opening a case', steps(['Open the client (Contacts) → <b>Case</b>. Choose the application type, priority and deadline.', 'Assign the case. Then click <b>Start checklist</b> on the case and hand the documents part to the assistant (<b>Reassign</b>).'])),
+      card('Opening a case', steps(['Open the client (Contacts) → <b>Case</b>. Choose the application type, the IRCC program, priority and deadline.', 'The case opens on <b>Program check</b>: go through eligibility, admissibility, documents, forms and information. The badge at the bottom right lists what needs attention.', 'Assign the case. Then click <b>Start checklist</b> on the case and hand the documents part to the assistant (<b>Reassign</b>).'])),
       card('Preparing the forms', steps([
         'When the assistant hands off, you get a task “Prepare forms”. Open it.',
         'Read the documents part first, including the notes. If something is missing, click <b>Back to documents</b> with a note.',

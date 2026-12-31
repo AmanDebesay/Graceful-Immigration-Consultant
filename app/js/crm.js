@@ -97,6 +97,7 @@ export async function editCase(c = {}, { contactId } = {}) {
       <div class="row-2"><div class="field">${L('file', 'Case title', 1)}<select class="input" id="tis"></select></div>
         <div class="field">${L('pen', 'Custom title (optional)', 0, 'Title as it will appear in the case list.')}<input class="input" id="ti" value="${esc(c.title || '')}" placeholder="e.g. Outland spousal sponsorship — sponsor & spouse"></div></div>
       <div class="cg-note" id="tyNote" hidden></div>
+      <div class="field" id="pgF" hidden>${L('route', 'IRCC program', 0, 'Opens the eligibility, admissibility, document and form lists for this program.')}<select class="input" id="pg"></select></div>
       <div class="row-2"><div class="field">${L('pulse', 'Status', 1)}<select class="input" id="st">${CASE_STATUS.map(([k, l]) => `<option value="${k}" ${k === (c.status || 'open') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="field">${L('flag', 'Priority')}<div class="nf-in"><i class="nf-dot" id="prDot"></i><select class="input" id="pr">${['normal', 'high', 'urgent', 'low'].map((p) => `<option value="${p}" ${p === (c.priority || 'normal') ? 'selected' : ''}>${p[0].toUpperCase() + p.slice(1)}</option>`).join('')}</select></div></div></div>
       <div class="row-2"><div class="field">${L('user', 'Assigned to')}<div class="nf-in"><span class="nf-av" id="asAv"></span><select class="input" id="as">${staffOptions(c.assigned_to || state.profile.id)}</select></div></div>
@@ -146,6 +147,7 @@ export async function editCase(c = {}, { contactId } = {}) {
       $('#uci').oninput = uci; $('#uci').onblur = () => { $('#uci').value = checkUci($('#uci').value).value; uci(); };
       $('#ctry').onchange = office; $('#vo').oninput = office; $('#cl').addEventListener('change', loadPerson);
       titles(); appNo(); uci(); loadPerson();
+      import('./program-check.js').then(async ({ listPrograms, programOptions }) => { const l = await listPrograms(), dr = () => { $('#pg').innerHTML = programOptions(l, ty(), $('#pg').value || c.program || ''); }; dr(); $('#pgF').hidden = false; $('#ty').addEventListener('change', dr); }).catch(() => {});
       // Look: navy header, priority colour dot, the assignee's photo or initials, a tick on the main button
       const dot = () => { $('#prDot').style.background = { urgent: '#D92D20', high: '#F79009', normal: '#12B76A', low: '#98A2B3' }[$('#pr').value]; };
       const av = () => { const p = state.staff.find((x) => x.id === $('#as').value); $('#asAv').innerHTML = p ? avatarHtml(p, 'avatar nf-avi') : ''; $('#asAv').hidden = !p; };
@@ -160,7 +162,7 @@ export async function editCase(c = {}, { contactId } = {}) {
       m.querySelector('#uci').value = u.value; m.querySelector('#fn').value = an.value;
       const row = { title: v('#ti').trim() || v('#ty'), application_type: v('#ty'), status: v('#st'), priority: v('#pr'), assigned_to: v('#as') || null,
         deadline: v('#dl') || null, submitted_on: v('#so') || null, decision_on: v('#do') || null, ircc_file_number: v('#fn') || null, uci: v('#uci') || null, description: v('#ds') || null,
-        visa_office: v('#vo').trim() || null, applicant_country: v('#ctry') || null, next_action: v('#na').trim() || null, next_action_on: v('#nad') || null };
+        visa_office: v('#vo').trim() || null, applicant_country: v('#ctry') || null, next_action: v('#na').trim() || null, next_action_on: v('#nad') || null, ...(m.querySelector('#pgF').hidden ? {} : { program: v('#pg') || null }) };
       if (!c.id && !v('#cl')) throw new Error('Choose a client.');
       if (row.status === 'submitted' && !row.submitted_on) row.submitted_on = today();
       const END = { refused: 'Refused', withdrawn: 'Withdrawn', closed: 'Closed' };
@@ -172,6 +174,7 @@ export async function editCase(c = {}, { contactId } = {}) {
       if (!c.id) await db.from('contacts').update({ stage: 'retained' }).eq('id', v('#cl'));
       toast(c.id ? 'Case saved' : 'Case opened'); changed();
       if (row.status === 'approved' && c.status !== 'approved') import('./fx.js').then((f) => f.confetti({ message: 'Approved! Congratulations 🎉' })).catch(() => {});
+      if (!c.id && row.program) { try { sessionStorage.setItem(`gi_case_tab_${data.id}`, 'check'); } catch { /* storage off */ } }
       if (!c.id) location.hash = `#/cases/${data.id}`;
     } }],
   });
